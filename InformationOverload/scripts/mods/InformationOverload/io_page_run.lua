@@ -399,7 +399,7 @@ return function(view,cv,popup)
   local held=mod.io_powerdi_busy and mod.io_powerdi_busy()or false
   -- drawn again while greyed, so the buttons come back the moment the import ends
   if held then view.redraw_at=math.min(view.redraw_at or math.huge,(view.now or 0)+.5)end
-  view:_ctl(cv,"base",D.right-150,D.row2,150,34,not held and function()
+  view:_ctl(cv,"base",D.right-150,D.top,150,34,not held and function()
    local event=Managers.event;if not event then return end
    local selected=run.id
    event:trigger("event_show_ui_popup",{title_text_unlocalized="Delete Match",description_text_unlocalized="Delete this match and rebuild records and streaks from the remaining Match History?\n\nThis cannot be undone.",options={
@@ -417,7 +417,7 @@ return function(view,cv,popup)
     end},
     {text="Cancel",no_localization=true,close_on_pressed=true,hotkey="back"}}})
   end or nil,{dis=held,hv={bg=C.fill_h,edge=C.bad}})
-  cv:text("Delete Match",D.right-150,D.row2,150,34,16,held and C.muted or C.bad,"center")
+  cv:text("Delete Match",D.right-150,D.top,150,34,16,held and C.muted or C.bad,"center")
  end
  -- a Havoc 40 win merged from a rejoin has no clock of its own; its time can be typed in here
  if mod.io_manual_time_allowed and mod.io_manual_time_allowed(run)then
