@@ -205,10 +205,11 @@ end
 function Records:record_ally_overview(run)
  local c=run.context;if not c or c.training_history_test or c.difficulty=="psykhanium"or c.difficulty=="TEST ONLY"or run.data_only or type(run.victory)~="boolean"then return end
  local tally=self:running_tallies(c.patch,c.mode);tally.allies=tally.allies or {}
+ local function person_key(p)return p.account_id and "account:"..tostring(p.account_id)or p.steam_id and tostring(p.steam_id)end
  local people=run.operative_clutches
- if not people then people={};for _,person in pairs(c.operative_roster or {})do if person.steam_id and not person.personal then people[person.steam_id]=person end end end
- for _,p in pairs(people)do if p.steam_id then
-  local row=tally.allies[p.steam_id]or {name=p.steam_name,games=0,wins=0,classes={},clutch_wins=0,clutch_episodes=0,failed_clutches_game=0};tally.allies[p.steam_id]=row;row.name=p.steam_name or row.name;row.personal=p.personal==true
+ if not people then people={};for _,person in pairs(c.operative_roster or {})do local id=person_key(person);if id and not person.personal then people[id]=person end end end
+ for _,p in pairs(people)do local id=person_key(p);if id then
+  local row=tally.allies[id]or {name=p.steam_name,games=0,wins=0,classes={},clutch_wins=0,clutch_episodes=0,failed_clutches_game=0};tally.allies[id]=row;row.name=p.steam_name or row.name;row.personal=p.personal==true
   local class_id=p.class or "unknown";local class=row.classes[class_id]or {games=0,wins=0};row.classes[class_id]=class
   row.games=row.games+1;class.games=class.games+1;if run.victory then row.wins=row.wins+1;class.wins=class.wins+1 end
   local clutch=p.clutches

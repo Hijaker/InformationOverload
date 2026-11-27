@@ -1,4 +1,6 @@
 -- Information Overload: one mission's page, also shown as Last Mission.
+-- the clear time of a match another mod saved is the mission length it saved
+local RUN_SOURCE={scores="The mission length Scores saved, as no clock timed this match.",dopamine="The mission length DOPAMINE saved, as no clock timed this match."}
 local mod=get_mod("information_overload")
 local base="InformationOverload/scripts/mods/InformationOverload/"
 local D=mod:io_dofile(base.."io_view_definitions")
@@ -74,7 +76,7 @@ local function shape(tracker,run)
  local marks,opts=run.completion_markers or {},mod.io_display_options and mod.io_display_options()or {}
  local completion=Times.completion(run)
  if Times.estimate(run)then
-  info[#info+1]={"Clear Time",Times.estimate_text(Times.estimate(run)),tip={"Clear Time, Estimated","Estimated from Power DI's data, where its record of the match stops, as no clock timed this match.",
+  info[#info+1]={"Clear Time",Times.estimate_text(Times.estimate(run)),tip={"Clear Time, Estimated",RUN_SOURCE[type(run.imported)=="table"and run.imported.source]or "Estimated from Power DI's data, where its record of the match stops, as no clock timed this match.",
    Times.counts(run,run.completion_time)and "Imported Matches Count For Records is on, so it counts as a clear time."or "An estimate counts for no best clear, record or average."}}
  elseif run.victory and completion and type(completion.seconds)=="number"then
   local t=completion;local chosen=t.source=="mission_clock"and (opts.boss_map_timing and Times.boss_death(run)or marks.victory_request or marks.victory_transition or marks.win_condition~=marks.boss_death and marks.win_condition)

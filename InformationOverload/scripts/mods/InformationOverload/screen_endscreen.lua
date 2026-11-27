@@ -5,7 +5,7 @@ return function(mod,api,collectors)
  local Defs=mod:io_dofile(base.."io_view_definitions")
  local M={id="endscreen",name="End Screen",place="Mission",icon="endscreen",rows={
   {key="endscreen_time_records",label="Mission Time And Records",help="Your clear time and any records you set, under the squad.",kind="toggle",default=true},
-  {key="endscreen_debrief",label="Mission Debrief",help="Hover the time and records for the mission's records, kills, damage and how it compares with your others.",kind="toggle",default=true},
+  {key="endscreen_debrief",label="Mission Debrief",help="Hover the time and records, or press Y (Triangle) on a controller, for the mission's records, kills, damage and how it compares with your others.",kind="toggle",default=true},
   {key="endscreen_mission_clock",label="Minute By Minute",picture="clock",help="A bar for each minute of the mission across the debrief, with each death marked at the time it happened. Off, downs and deaths show on two lanes in the debrief instead.",kind="toggle",default=true},
  }}
  local defaults={};for _,r in ipairs(M.rows)do defaults[r.key]=r.default end
@@ -145,10 +145,10 @@ return function(mod,api,collectors)
   Renderer.script_draw_bitmap(renderer,held.m,Vector3((ox+slot.x)*k,slot.y*k,Z+slot.l+1),Vector3(slot.w*k,slot.h*k,0),col(WHITE,a))
  end
  drop_portraits=function()for r,held in pairs(mats)do pcall(Renderer.destroy_material,r,held.m);mats[r]=nil end end
- local function frame(view,sh,lit,link,link_lit)
-  local key=st.mode..sh..(lit and "l"or "")..(link and "h"or "")..(link_lit and "k"or "")
+ local function frame(view,sh,lit,link,link_lit,pad)
+  local key=st.mode..sh..(lit and "l"or "")..(link and "h"or "")..(link_lit and "k"or "")..(pad and pad.back..pad.keys or "")
   if st.frame and st.frame_key==key then return st.frame end
-  st.frame=card_mod().frame({sh=sh,mode=st.mode,lit=lit,link=link and true or false,link_lit=link_lit,dim=sh-M.HIT[2],measure=function(t,size,font)return width(view,t,size,widths,font)end});st.frame_key=key
+  st.frame=card_mod().frame({sh=sh,mode=st.mode,lit=lit,link=link and true or false,link_lit=link_lit,dim=sh-M.HIT[2],back=pad and pad.back,keys=pad and pad.keys,measure=function(t,size,font)return width(view,t,size,widths,font)end});st.frame_key=key
   return st.frame
  end
  local function rect(renderer,x,y,w,h,c,z,a)Renderer.draw_rect(renderer,Vector3(x,y,z),Vector2(w,h),col(c,a))end
@@ -198,6 +198,29 @@ return function(mod,api,collectors)
   local me=s.card.squad[1]
   if b.n>0 and me then for i,r in ipairs(s.card.avg.rows)do if r.l=="Boss Damage"then s.card.avg.rows[i]=card_mod().avgRow("Boss Damage",me.boss,b.sum/b.n,true,false)end end;s.lay=nil end
  end
+ -- a controller's button as the game writes it in its own hints, from its View action's alias, looked up again twice a second
+ local IU,glyphs,glyphs_at=nil,{},-1
+ local NAMES={hotkey_menu_special_2="Y",back="B",navigate_left="Left",navigate_right="Right",navigate_up="Up"}
+ local function glyph(alias)
+  local now=os.clock();if now>=glyphs_at+.5 then glyphs,glyphs_at={},now end
+  if glyphs[alias]then return glyphs[alias]end
+  if IU==nil then local ok,u=pcall(require,"scripts/managers/input/input_utils");IU=ok and type(u)=="table"and u or false end
+  local ok,s=false,nil;if IU and IU.input_text_for_current_input_device then ok,s=pcall(IU.input_text_for_current_input_device,"View",alias,false)end
+  local g=ok and type(s)=="string"and s~=""and s or "["..NAMES[alias].."]";glyphs[alias]=g;return g
+ end
+ -- On a controller, Y (hotkey_menu_special_2, which the end screen leaves free) opens and locks the debrief and closes it, and B (back) closes it in M.step;
+ -- while it is open the d-pad's left and right step through the plates, and up flips your own card's average between yours and the squad's
+ local function pad_keys(input,lay,Mc)
+  if input_get(input,"hotkey_menu_special_2")==true then st.mode=st.mode=="pinned"and "closed"or "pinned";st.at,st.left=nil,nil end
+  if st.mode=="closed"then return end
+  local d=(input_get(input,"navigate_right_pressed")==true and 1 or 0)-(input_get(input,"navigate_left_pressed")==true and 1 or 0)
+  if d~=0 then local order=card_mod().slotOrder(Mc);local at=1;for j,i in ipairs(order)do if i==lay.sel then at=j end end;st.sel=order[(at-1+d)%#order+1]end
+  if d==0 and input_get(input,"navigate_up_pressed")==true and lay.sel==lay.own then mod:set("endscreen_squad_average",mod:get("endscreen_squad_average")~=true)end
+ end
+ -- the locked card's bar on a controller: B for Back, and the d-pad's buttons centred
+ local function pad_bar(lay)
+  return {back=glyph("back").." Back",keys=glyph("navigate_left")..glyph("navigate_right").." Change Operative"..(lay.sel==lay.own and "     "..glyph("navigate_up").." Change Average"or "")}
+ end
  -- a portrait that fails to draw is told once and the slot stays dark
  local faceless
  local function talk(view,renderer,f,sb,s,input,t,a,k,sw,sh,hx,hy)
@@ -209,7 +232,7 @@ return function(mod,api,collectors)
   local ox=M.origin(sw)
   local seen=mod:get(M.TIP_KEY)==true
   local where=inside(cx,cy,{M.HIT[1],sh-M.HIT[2],M.HIT[3],M.HIT[2]})and "bar"or nil
-  local fr=frame(view,sh,false,s.model.run_id);local plate,hover,swap
+  local fr=frame(view,sh,false,s.model.run_id,nil,pad and pad_bar(lay));local plate,hover,swap
   if not where and st.mode~="closed"then
    local function hot(r)return r and {ox+r[1],r[2],r[3],r[4]}end
    if st.mode=="pinned"and inside(cx,cy,hot(fr.hot.back))then where="back"
@@ -222,6 +245,7 @@ return function(mod,api,collectors)
   local held=sb.state~=nil and sb.S.held(sb.state,os.clock(),sb.finished and sb.finished())and not (sb.hold_layout and sb.hold_layout(true)=="off")
   if held then where=nil end
   local press=input_get(input,"left_pressed")==true
+  if pad and not held then pad_keys(input,lay,s.card)end
   -- a click on a plate shows that operative's card, and locks it
   if not held and press and plate and st.mode~="closed"then st.sel=plate end
   -- a click on the Against heading of your own card flips it between your average and the squad's, kept for next time
@@ -233,9 +257,10 @@ return function(mod,api,collectors)
   if st.mode~="closed"and not seen then mod:set(M.TIP_KEY,true);seen=true end
   if not seen and not held and not pad then tip(view,renderer,sh,t,a,k)end
   local pinned=st.mode=="pinned"
-  put(renderer,pinned and "Click To Unlock"or where=="bar"and "Click To Lock"or "Hover For Debrief",15,hx,hy,pinned and HINT_PIN or where=="bar"and HINT_ON or HINT,a,k,"proxima_nova_medium")
+  local say=pad and glyph("hotkey_menu_special_2")..(pinned and " Close Debrief"or " Open Debrief")or pinned and "Click To Unlock"or where=="bar"and "Click To Lock"or "Hover For Debrief"
+  put(renderer,say,15,hx,hy,pinned and HINT_PIN or where=="bar"and HINT_ON or HINT,a,k,"proxima_nova_medium")
   if st.mode~="closed"and not held then
-   lay=layout(view,f,sb,s,sh);fr=frame(view,sh,where=="back",s.model.run_id,where=="link")
+   lay=layout(view,f,sb,s,sh);fr=frame(view,sh,where=="back",s.model.run_id,where=="link",pad and pad_bar(lay))
    for _,o in ipairs(fr.ops)do op(renderer,o,ox,a,k)end
    for _,o in ipairs(lay.ops)do op(renderer,o,ox,a,k)end
    if not faceless then local ok,err=pcall(portrait,view,renderer,lay,s.card,ox,a);if not ok then faceless=true;mod:error("I/O end screen portrait: %s",tostring(err))end end

@@ -1,7 +1,7 @@
 local mod = get_mod("information_overload")
--- chat lines go out under [I/O] rather than the mod id; io_notify slides a message in from the right
+-- chat lines go out under [I/O] rather than the mod id; io_notify slides a message in from the right, or goes to chat without the event manager
 local echo=mod.echo;mod.echo=function(self,...)rawset(self,"get_name",function()return "I/O"end);local ok,e=pcall(echo,self,...);rawset(self,"get_name",nil);if not ok then error(e)end end
-function mod.io_notify(text)if Managers.event then Managers.event:trigger("event_add_notification_message","default",text,nil,UISoundEvents and UISoundEvents.default_click)end end
+function mod.io_notify(text)local ev=Managers and Managers.event;if ev then ev:trigger("event_add_notification_message","default",text,nil,UISoundEvents and UISoundEvents.default_click)else mod:echo("%s",text)end end
 
 mod.io_weapon_name = mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/weapon_names")
 local Patch = mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/game_patch")
@@ -603,6 +603,7 @@ local tidy_off=false
 mod.update = function(dt)
     dt_now=dt
     if mod.io_step_history_import then mod.io_step_history_import()end
+    if mod.io_report then mod.io_report.step()end
     -- a Power DI import that faults is dropped, rather than faulting every frame; its fault goes to the log, never chat
     if mod.io_step_powerdi then local began=slow_trace.start();local ok,err=pcall(mod.io_step_powerdi);slow_trace.finish("Power DI",began);if not ok then pcall(mod.io_powerdi_fault,err)end end
     -- switched off, only a save already under way is finished
@@ -1300,7 +1301,8 @@ save(true) -- Repair confirmed saved segment pairs before the first dashboard vi
 function mod.io_current()return get_mod("information_overload")==mod end
 local HistoryDeletion=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/history_deletion")
 -- deleting matches, Reset, Restore and Delete Backups wait while a Power DI import runs, as each would change the history or the backups its batches add to
-local POWERDI_RUNNING="A Power DI import is running. Wait for it to finish or Abort it first."
+local POWERDI_RUNNING="An import from other mods is running. Wait for it to finish or Abort it first."
+local POWERDI_BUSY="Unavailable during import."
 mod.io_delete_match=function(id,source)
  if not mod.io_current()then return false end
  if mod.io_powerdi_busy and mod.io_powerdi_busy()then return false,POWERDI_RUNNING end
@@ -1367,7 +1369,7 @@ mod.io_delete_matches=function(ids)
  storage:release_details();return true
 end
 -- One frame: an import's backup of the history it adds to lands in the same commit as the history with them.
--- Import Match History passes {merged,n}: its backup names the matches it adds by number.
+-- Import I/O Match History passes {merged,n}: its backup names the matches it adds by number.
 -- A Power DI import passes {sessions,known}: its backup names the sessions it adds, and the list of imported sessions lands in the same commit.
 local function commit(updated,baseline,import)
  local old,old_baseline,old_friends=tracker.data,history_baseline,friend_summaries
@@ -1408,16 +1410,16 @@ local function commit(updated,baseline,import)
  committed=committed or followed
  -- what it set goes back, but not what something else set while a held commit ran over frames
  if not committed then if import then storage:unstage()end;local function back(key,mine,was)if storage:get(key)==mine then storage:set(key,was)end end
-  if pdi then back(Backup.POWERDI,pdi.known,old_known)end;back("lifetime_records_v1",updated,old);back("history_baseline_v1",baseline,old_baseline);back("friend_summaries_v1",cleared,old_friends);return false,"Reconstruction could not be saved."end
+  if pdi then back(Backup.POWERDI,pdi.known,old_known)end;back("lifetime_records_v1",updated,old);back("history_baseline_v1",baseline,old_baseline);back("friend_summaries_v1",cleared,old_friends);return false,"Statistics could not be saved."end
  if not followed then follow()end
  -- past its catalog commit a held commit stands, so a fault in the tidying after is logged rather than reported as a failure
  local function tidy_up()storage:pause();mod.io_friend_stats();psyk.drop();storage:flush()end
  if storage.job and storage.job.hold then local done,err=storage:try(tidy_up);if not done and mod.info then mod:info("I/O commit: after its catalog committed: %s",tostring(err))end else tidy_up()end
  storage:release_details()
  if pdi or not import then return true end
- return true,Backup.matches(import.n).." added from the Import folder."
+ return true,Backup.matches(import.n).." imported."
 end
-local NOTHING_NEW="No new matches were found in the Import folder."
+local NOTHING_NEW="Nothing new to import."
 -- the folder's matches this PC holds in no history or backup, added to a copy of its history; nil when none are new
 local function merge_folder(data,pause)
  local merged,ids,n=HistoryImport.merge(storage,HistoryImport.read(storage,pause),data.run_history,Backup.top(storage,data,history_baseline),pause)
@@ -1427,9 +1429,9 @@ local function merge_folder(data,pause)
 end
 local PowerDI
 mod.io_reconstruct_history=function(import_folder)
- if job then return false,"A match history import is already running."end
- if PowerDI and PowerDI.busy()then return false,"A Power DI import is already running."end
- if busy()then return false,"Finish the current mission and resolve any pending result first."end
+ if job then return false,"Import already running."end
+ if PowerDI and PowerDI.busy()then return false,POWERDI_BUSY end
+ if busy()then return false,"Finish active mission."end
  tracker:finish_blo_trial()
  local added
  local ok,updated,baseline=pcall(function()
@@ -1458,9 +1460,9 @@ local function begin(started)
  return active
 end
 mod.io_start_history_import=function()
- if job then return false,"A match history import is already running."end
- if PowerDI and PowerDI.busy()then return false,"A Power DI import is already running."end
- if busy()then return false,"Finish the current mission and resolve any pending result first."end
+ if job then return false,"Import already running."end
+ if PowerDI and PowerDI.busy()then return false,POWERDI_BUSY end
+ if busy()then return false,"Finish active mission."end
  tracker:finish_blo_trial()
  job=begin(now())
  return true
@@ -1477,7 +1479,7 @@ mod.io_step_history_import=function()
  end
  if not mod:is_enabled()or busy()or tracker.data~=active.data or tracker.data.run_sequence~=active.sequence
   or tracker.data.history_policy_revision~=active.revision or history_policy~=active.policy then
-  job=nil;mod:echo("Match history import cancelled because the active game or history changed.");return
+  job=nil;mod.io_notify("Import cancelled.");return
  end
  active.slice_start=now()
  local stage=active.stage
@@ -1489,7 +1491,7 @@ mod.io_step_history_import=function()
  local save_ms=0
  if ok and not updated then
   mod:info("Match History Import: complete, nothing new, %d slices, read %.1f ms, elapsed %.1f ms",active.slices,active.read,now()-active.started)
-  mod:echo("%s",NOTHING_NEW);return
+  mod.io_notify(NOTHING_NEW);return
  end
  if ok then
   -- a player tracked or untracked while it ran stays as the player left them
@@ -1500,7 +1502,7 @@ mod.io_step_history_import=function()
  end
  mod:info("Match History Import: %s, %d matches, %d slices, %d of them over 3 ms, read %.1f ms, rebuild %.1f ms, longest slice %.1f ms, save/finalize %.1f ms in one frame, elapsed %.1f ms",
   ok and "complete"or "failed",active.matches or 0,active.slices,active.over,active.read,active.rebuild,active.peak,save_ms,now()-active.started)
- if ok then mod:echo("%s",updated or "Statistics rebuilt.")else mod:echo("%s",(tostring(updated):gsub("^.-:%d+: ","")))end
+ if ok then mod.io_notify(updated or "Statistics rebuilt.")else mod.io_notify((tostring(updated):gsub("^.-:%d+: ","")))end
 end
 -- the bytes a commit wrote for the imported matches: their own files, and each patch's lines file shared out by its matches; nil when one was not written
 local function written_for(sizes,sessions)
@@ -1514,17 +1516,23 @@ local function written_for(sizes,sessions)
  for p,k in pairs(ours)do local l=entry.history_lines and entry.history_lines[p];local n=l and sizes[l.file];if n then total=total+n*k/count[p]end end
  return math.floor(total+.5)
 end
--- Import From Power DI adds to the history rather than replacing it, rebuilt as Rebuild Statistics does and saved in one commit with its backup
+-- Import From Other Mods adds to the history rather than replacing it, rebuilt as Rebuild Statistics does and saved in one commit with its backup
 PowerDI=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/power_di_import")({storage=storage,Backup=Backup,
  data=function()return tracker.data end,baseline=function()return history_baseline end,
+ -- SoloPlay's matches, so another mod's copy of one I/O already has is not brought in
+ solo=function()return solo_tracker.data end,
  current=function(d)while replayed[d]and d~=tracker.data do d=replayed[d]end;return d end,
  busy=busy,other=function()return job~=nil end,idle=function()return rebuild_job==nil end,
  enabled=function()return mod:is_enabled()end,policy=function()return history_policy end,
- patch=function()return game_patch()end,trim=function(run)Records.trim_saved(run)end,
+ trim=function(run)Records.trim_saved(run)end,
  -- the game's save folder, where Power DI's files sit, opened read-only to see which are still there; nil where it cannot be reached
  save_folder=function()local lua=Mods and Mods.lua;local io,os=lua and lua.io,lua and lua.os;local app=os and os.getenv and os.getenv("APPDATA")
   if not io or not io.open or type(app)~="string"or app==""then return nil end;local dir=app:gsub("\\","/").."/Fatshark/Darktide/"
   return function(name)return io.open(dir..name,"rb")end end,
+ -- the other stats mods' saves, listed and read only from their own folders
+ saves={list=function()local a=storage.a;return a and a.list_other and a.list_other()or {}end,read=function(path,limit)local a=storage.a;return a and a.read_other and a.read_other(path,limit)or nil end},
+ -- the player's own account, which tells their figures from their teammates' in Scores and Scoreboard saves
+ account=function()local ok,id=pcall(function()local p=Managers.player:local_player(1);return p and p:account_id()end);return ok and id or nil end,
  rebuild=function(d,pause)
   local updated,baseline=HistoryImport.rebuild(Records,HistoryRecalculation,d,history_policy,nil,MissionSegments,history_baseline,pause)
   -- a player tracked or untracked while it ran stays as the player left them
@@ -1555,39 +1563,39 @@ mod.dashboard_model=part("Dashboard",function()return mod:io_dofile("Information
 part("Views",function()mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/io_register")(mod)end)
 
 local reset_popup_token
-local function reset_allowed(doing)
+local function reset_allowed()
     local manager=Managers.state and Managers.state.mission
     local name=manager and manager:mission_name()
     local mission=name and Missions[name]
     if name and not (mission and mission.is_hub) and not name:find("training") and not name:find("shooting_range") then
-        mod:echo("Return to the hub or Psykhanium before %s.",doing);return false
+        mod.io_notify("Return to the hub.");return false
     end
     return true
 end
-local function confirm(doing,title,body,label,fn)
-    if not reset_allowed(doing) then return end
+local function confirm(title,body,label,fn)
+    if not reset_allowed() then return end
     local event=Managers.event
-    if not event then mod:echo("The confirmation could not be shown, so nothing changed.");return end
+    if not event then mod.io_notify("Confirmation unavailable.");return end
     local token={};reset_popup_token=token
     event:trigger("event_show_ui_popup",{title_text_unlocalized="Information Overload: "..title,description_text_unlocalized=body,options={
-        {text=label,no_localization=true,close_on_pressed=true,callback=function()if not mod.io_current()or reset_popup_token~=token or not reset_allowed(doing) then return end;reset_popup_token=nil;fn()end},
+        {text=label,no_localization=true,close_on_pressed=true,callback=function()if not mod.io_current()or reset_popup_token~=token or not reset_allowed() then return end;reset_popup_token=nil;fn()end},
         {text="Cancel",no_localization=true,close_on_pressed=true,hotkey="back",callback=function() if reset_popup_token==token then reset_popup_token=nil end end},
     }})
 end
 local function statistics()return {lifetime=tracker.data,solo=solo_tracker.data,logs=psykhanium_logs.data,baseline=history_baseline,friends=friend_summaries}end
 mod.io_backups=function()return storage.backups and storage:backups()or {}end
 mod.io_request_reset=function()
-    if mod.io_powerdi_busy and mod.io_powerdi_busy()then mod:echo("%s",POWERDI_RUNNING);return end
-    confirm("resetting records","Reset Statistics","Move all saved Information Overload statistics across every patch, character and weapon into a backup? Settings are kept.\n\nRestore Latest Backup in Settings › Data brings them back.","Yes, reset",function()
-        if mod.io_powerdi_busy and mod.io_powerdi_busy()then mod:echo("%s",POWERDI_RUNNING);return end
+    if mod.io_powerdi_busy and mod.io_powerdi_busy()then mod.io_notify(POWERDI_BUSY);return end
+    confirm("Reset Statistics","Move all saved Information Overload statistics across every patch, character and weapon into a backup? Settings are kept.\n\nRestore Latest Backup in Settings › Data brings them back.","Yes, reset",function()
+        if mod.io_powerdi_busy and mod.io_powerdi_busy()then mod.io_notify(POWERDI_BUSY);return end
         boundary();if collectors then collectors:forget_partial()end
         local fresh,err=Backup.reset(storage,Records,HistoryRecalculation,statistics(),os and os.date and os.date("%Y-%m-%d %H:%M:%S"))
-        if not fresh then mod:echo("%s",err);return end
+        if not fresh then mod.io_notify(err);return end
         tracker=fresh.lifetime;history_baseline=fresh.baseline;history_rebuilt_sequence=tracker.data.run_sequence or 0;history_policy_dirty=false;friend_summaries={};friend_signature=nil;lifetime_tracker=tracker;mod.records=tracker
         solo_tracker=fresh.solo;psykhanium_logs=fresh.logs
         psykhanium_session,psykhanium_manager=nil,nil
         psyk.drop();save(true)
-        mod:echo(fresh.kept and "All statistics moved into a backup." or "There were no statistics to move, so no backup was made.")
+        mod.io_notify(fresh.kept and "Stats moves to backup." or "No statistics to backup.")
     end)
 end
 -- matches played on this PC since a backup was made, which restoring it keeps
@@ -1613,9 +1621,9 @@ end
 -- what restoring does to the matches, for the confirm and the Settings row alike
 mod.io_restore_effect=function(list,all)
     -- a backup a Power DI import made takes the matches it imported back out
-    -- and one Import Match History made takes the matches it added back out
+    -- and one Import I/O Match History made takes the matches it added back out
     local taken,added,gone=0,0,0;for i=all and 1 or #list,#list do taken=taken+#(list[i].powerdi or {});added=added+(list[i].added or 0);gone=gone+#(list[i].deleted or {})end
-    local out=taken>0 and added>0 and "The matches imported from Power DI and added from the Import folder are"or taken>0 and (taken==1 and "The match imported from Power DI is"or "The "..taken.." matches imported from Power DI are")
+    local out=taken>0 and added>0 and "The matches imported from other mods and added from the Import folder are"or taken>0 and (taken==1 and "The match imported from other mods is"or "The "..taken.." matches imported from other mods are")
      or added>0 and (added==1 and "The match added from the Import folder is"or "The "..added.." matches added from the Import folder are")
     -- and one Match History's Delete made brings the deleted matches back
     local back=gone>0 and (gone==1 and "The deleted match comes back"or "The "..gone.." deleted matches come back")
@@ -1623,35 +1631,41 @@ mod.io_restore_effect=function(list,all)
      or back and back..", matches played since are kept."or "Matches played since the reset are kept."
 end
 mod.io_request_restore=function(all)
-    if mod.io_powerdi_busy and mod.io_powerdi_busy()then mod:echo("%s",POWERDI_RUNNING);return end
-    local list=mod.io_backups();if not list[1]then mod:echo("There are no backups to restore.");return end
-    if tracker.mission or solo_tracker.mission or collectors and collectors:partial_pending()then mod:echo("Finish the current mission and resolve any pending result first.");return end
+    if mod.io_powerdi_busy and mod.io_powerdi_busy()then mod.io_notify(POWERDI_BUSY);return end
+    local list=mod.io_backups();if not list[1]then mod.io_notify("No backups to restore.");return end
+    if tracker.mission or solo_tracker.mission or collectors and collectors:partial_pending()then mod.io_notify("Finish active mission.");return end
     local body="Bring back "..Backup.describe(list,all).."?\n"..mod.io_restore_effect(list,all)
-    confirm("restoring a backup",all and #list>1 and "Restore All Backups"or "Restore Latest Backup",body.."\nStatistics are rebuilt from all of them.","Restore",function()
-        if mod.io_powerdi_busy and mod.io_powerdi_busy()then mod:echo("%s",POWERDI_RUNNING);return end
+    confirm(all and #list>1 and "Restore All Backups"or "Restore Latest Backup",body.."\nStatistics are rebuilt from all of them.","Restore",function()
+        if mod.io_powerdi_busy and mod.io_powerdi_busy()then mod.io_notify(POWERDI_BUSY);return end
         tracker:finish_blo_trial()
         -- a held Power DI batch still saving is settled first, so the backups and history read here include it
         if storage.settle then storage:settle()end
         local merged,brought=Backup.restore(storage,{R=Records,H=HistoryRecalculation,M=MissionSegments,I=HistoryImport},history_policy,statistics(),all)
-        if not merged then mod:echo("%s",brought);return end
+        if not merged then mod.io_notify(brought);return end
         tracker.data=merged.lifetime;follow_policy(tracker.data);tracker.blo_weapon_trackers={};tracker.dirty=false;solo_tracker.data=merged.solo;solo_tracker.blo_weapon_trackers={};solo_tracker.dirty=false;psykhanium_logs.data=merged.logs;psykhanium_logs.dirty=false
         history_baseline=merged.baseline;history_rebuilt_sequence=merged.lifetime.run_sequence or 0;history_policy_dirty=false;segment_checked_sequence=history_rebuilt_sequence
         friend_summaries={};friend_signature=nil;friend_people=nil;mod.io_friend_stats();psyk.drop();storage:flush();storage:release_details()
-        mod:echo("Backup restored.")
+        mod.io_notify("Backup restored.")
     end)
 end
 mod.io_request_delete_backups=function()
-    if mod.io_powerdi_busy and mod.io_powerdi_busy()then mod:echo("%s",POWERDI_RUNNING);return end
-    local list=mod.io_backups();if not list[1]then mod:echo("There are no backups to delete.");return end
-    confirm("deleting backups","Delete Backups","Delete "..(#list==1 and "the backup"or "all "..#list.." backups").." for good? Your current statistics are kept.\n\nThis cannot be undone.","Yes, delete",function()
-        if mod.io_powerdi_busy and mod.io_powerdi_busy()then mod:echo("%s",POWERDI_RUNNING);return end
-        local ok,err=Backup.delete(storage,tracker.data.run_history);mod:echo("%s",ok and "Backups deleted." or err)
+    if mod.io_powerdi_busy and mod.io_powerdi_busy()then mod.io_notify(POWERDI_BUSY);return end
+    local list=mod.io_backups();if not list[1]then mod.io_notify("No backups to delete.");return end
+    confirm("Delete Backups","Delete "..(#list==1 and "the backup"or "all "..#list.." backups").." for good? Your current statistics are kept.\n\nThis cannot be undone.","Yes, delete",function()
+        if mod.io_powerdi_busy and mod.io_powerdi_busy()then mod.io_notify(POWERDI_BUSY);return end
+        local ok,err=Backup.delete(storage,tracker.data.run_history);mod.io_notify(ok and "Backups deleted." or err)
     end)
 end
 mod:command("io_reset", "Move all saved statistics into a backup, after a confirmation", mod.io_request_reset)
 mod:command("io_restore", "Bring back the latest backup, after a confirmation", function()mod.io_request_restore(false)end)
 
 mod.version="1.1.1"
+-- Settings › Help: a report made on one button and sent on another, only once its popup is confirmed
+mod.io_report=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/io_report").new({adapter=function()return storage.a end,
+ catalog=function()local e=storage.manifest and storage.manifest.entries and storage.manifest.entries.lifetime_records_v1;return e and e.history or {}end,
+ version=function()return mod.version end,game=function()return APPLICATION_SETTINGS and APPLICATION_SETTINGS.game_version or game_patch()end,
+ notify=function(text)mod.io_notify(text)end,chat=function(text)mod:echo(text)end,info=function(...)if mod.info then mod:info(...)end end})
+do local unload=mod.on_unload;mod.on_unload=function(...)pcall(mod.io_report.stop);if unload then return unload(...)end end end
 
 
 -- Draft integration seam for the data interface; no UI/navigation changes.

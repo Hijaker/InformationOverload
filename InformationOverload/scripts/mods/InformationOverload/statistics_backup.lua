@@ -19,6 +19,9 @@ local function store(storage,s)for k,key in pairs(SETS)do storage:set(key,s[k])e
 local function prepare(storage)if storage.prepare_folders then storage:prepare_folders()end end
 -- the missions a backup holds, by session, so a Power DI import can skip them without opening it
 local function instances(d)local out={};for _,run in ipairs(d and d.run_history or {})do local c=run.context;if type(c)=="table"and c.mission_instance~=nil then out[#out+1]=c.mission_instance end end;return out end
+-- and when each match began, its map and result, so another mod's copy of one is skipped by time
+local function times(...)local out={};for _,d in ipairs({...})do for _,run in ipairs(d and d.run_history or {})do local c=type(run.context)=="table"and run.context or {}
+ if type(run.started_at)=="string"then out[#out+1]=run.started_at.."|"..tostring(c.mission_name or "").."|"..(run.victory==true and 1 or 0)end end end;return out end
 local function day(s)local y,m,d=tostring(s or ""):match("^(%d%d%d%d)%-(%d%d)%-(%d%d)");return y and d.."/"..m.."/"..y or "an unknown day"end
 function B.matches(n)return n==1 and "1 match"or tostring(n or 0).." matches"end
 -- "the backup from 27/10/2026, 42 matches" or "all 3 backups, 120 matches"
@@ -44,8 +47,8 @@ end
 -- The highest match number a backup used: the counters carry on from it, so a number is never reused.
 function B.floor(storage,k)local n=0;for _,b in ipairs(storage.backups and storage:backups()or {})do n=math.max(n,b.seq and b.seq[k]or 0)end;return n end
 function B.reset(storage,R,H,state,now)
- if not storage.stash then return nil,"Saving is off, so nothing was reset."end
- store(storage,state);prepare(storage);if not storage:flush()then return nil,"Your statistics could not be saved, so nothing was reset."end
+ if not storage.stash then return nil,"Saving is off. Nothing reset."end
+ store(storage,state);prepare(storage);if not storage:flush()then return nil,"Save failed. Nothing reset."end
  local seq={};for _,k in ipairs({"lifetime","solo","logs"})do seq[k]=math.max(state[k]and state[k].run_sequence or 0,B.floor(storage,k))end
  local out={lifetime=R.new(),solo=R.new(),logs=R.new()}
  for k,n in pairs(seq)do out[k].data.run_sequence=n;out[k].data.counted_entries=3 end
@@ -54,18 +57,18 @@ function B.reset(storage,R,H,state,now)
  life.friend_tracking=H.clone(state.lifetime.friend_tracking);life.friend_tracking_revision=(state.lifetime.friend_tracking_revision or 0)+1
  local baseline=H.baseline(life);baseline.run_sequence=0
  local kept=held(state.lifetime)or held(state.solo)or held(state.logs)or legacy(state.baseline)
- storage:stash(B.KEYS,kept and {made=now,matches=count(state.lifetime)+count(state.solo),logs=count(state.logs),seq=seq,instances=instances(state.lifetime)}or nil)
+ storage:stash(B.KEYS,kept and {made=now,matches=count(state.lifetime)+count(state.solo),logs=count(state.logs),seq=seq,instances=instances(state.lifetime),times=times(state.lifetime,state.solo)}or nil)
  store(storage,{lifetime=out.lifetime.data,solo=out.solo.data,logs=out.logs.data,baseline=baseline})
- if not storage:flush()then storage:unstage();store(storage,state);return nil,"Saving failed, so nothing was reset."end
+ if not storage:flush()then storage:unstage();store(storage,state);return nil,"Save failed. Nothing reset."end
  out.baseline=baseline;out.kept=kept;return out
 end
 -- An import keeps the history it adds to as a backup made in the same commit, naming what it brought in, so restoring it takes them back out:
--- a Power DI import its missions by session, Import Match History its matches by number. Returns the highest number this PC has used.
+-- a Power DI import its missions by session, Import I/O Match History its matches by number. Returns the highest number this PC has used.
 local function added(storage,state,now,field,list,n)
- if not storage.stash then return nil,"Saving is off, so nothing was imported."end
- storage:set(SETS.lifetime,state.lifetime);prepare(storage);if not storage:flush()then return nil,"Your statistics could not be saved, so nothing was imported."end
+ if not storage.stash then return nil,"Saving is off. Nothing imported."end
+ storage:set(SETS.lifetime,state.lifetime);prepare(storage);if not storage:flush()then return nil,"Save failed. Nothing imported."end
  local seq=math.max(state.lifetime.run_sequence or 0,B.floor(storage,"lifetime"))
- local info={made=now,matches=count(state.lifetime),logs=0,seq={lifetime=seq},[field]=list,added=n,instances=instances(state.lifetime)}
+ local info={made=now,matches=count(state.lifetime),logs=0,seq={lifetime=seq},[field]=list,added=n,instances=instances(state.lifetime),times=times(state.lifetime)}
  storage:stash({SETS.lifetime,"friend_summaries_v1"},info);return info,seq
 end
 function B.import(storage,state,now,ids,n)return added(storage,state,now,"merged",ids,n)end
@@ -84,11 +87,11 @@ end
 function B.deleted(storage,state,now,ids)return added(storage,state,now,"deleted",ids)end
 local function imported(run,drop,ids)return drop and type(run.imported)=="table"and drop[run.imported.session]or ids and ids[run.id]or false end
 -- Sets go oldest first, the current statistics last. Matches join by number; a dataset only one set holds anything of is taken whole, so a restore into an empty reset gives back exactly what was saved, and otherwise its statistics are rebuilt from every match.
--- drop names Power DI sessions and ids the numbers of matches Import Match History added; those matches leave every set, and their statistics are rebuilt without them.
+-- drop names Power DI sessions and ids the numbers of matches Import I/O Match History added; those matches leave every set, and their statistics are rebuilt without them.
 function B.merge(d,policy,sets,drop,ids,gone)
  local R,H=d.R,d.H;local now=sets[#sets];local out={}
  for _,s in ipairs(sets)do if held(s.lifetime)and legacy(s.baseline)then
-  assert(not out.baseline,"Two sets of statistics from before match history cannot be combined, so nothing was restored.");out.baseline=s.baseline
+  assert(not out.baseline,"Backups clash. Nothing restored.");out.baseline=s.baseline
  end end
  out.baseline=out.baseline or now.baseline or {schema=R.schema or 1,rows={},run_sequence=0,history_legacy_patches={}}
  for _,k in ipairs({"lifetime","solo","logs"})do
@@ -98,7 +101,7 @@ function B.merge(d,policy,sets,drop,ids,gone)
     for _,run in ipairs(x.run_history or {})do local id=run.id or 0;seq=math.max(seq,id)
      local lost=gone and type(gone[k])=="table"and gone[k][tostring(id)]
      if (k=="lifetime"and imported(run,drop,ids))or (lost and lost==tostring(run.started_at))then dropped=true
-     elseif seen[id]then assert(same(seen[id],run),"Two different matches share number "..tostring(id)..", so nothing was restored.")else seen[id]=run;history[#history+1]=run end
+     elseif seen[id]then assert(same(seen[id],run),"Two matches share #"..tostring(id)..". Nothing restored.")else seen[id]=run;history[#history+1]=run end
     end
     if not empty(x)then full[#full+1]=x end
    end
@@ -141,7 +144,7 @@ function B.merge(d,policy,sets,drop,ids,gone)
 end
 -- Restored backups leave the list; their missing match files go back on the missing list, so one that turns up again is read on the next launch.
 function B.restore(storage,d,policy,state,all)
- local list=storage.backups and storage:backups()or {};if not list[1]then return nil,"There are no backups to restore."end
+ local list=storage.backups and storage:backups()or {};if not list[1]then return nil,"No backups to restore."end
  local first=all and 1 or #list;local brought=0;local drop,ids
  local ok,merged,carry=pcall(function()
   local sets,carry={},{}
@@ -150,7 +153,7 @@ function B.restore(storage,d,policy,state,all)
    for _,id in ipairs(list[i].merged or {})do ids=ids or {};ids[id]=true end
    -- Lost lifetime records are rebuilt from the matches, so only a lifetime with match history can do without them.
    local life=(list[i].entries or {}).lifetime_records_v1
-   for _,r in ipairs(lost)do assert(r.match or r.key=="lifetime_records_v1"and life and life.history_present,"Part of the backup could not be read, so nothing was restored.");if r.match then carry[#carry+1]=r end end
+   for _,r in ipairs(lost)do assert(r.match or r.key=="lifetime_records_v1"and life and life.history_present,"Backup unreadable. Nothing restored.");if r.match then carry[#carry+1]=r end end
    for _,r in ipairs(list[i].missing or {})do carry[#carry+1]=r end
    local s={};for k,key in pairs(SETS)do s[k]=values[key]end;sets[#sets+1]=s
   end
@@ -170,12 +173,12 @@ function B.restore(storage,d,policy,state,all)
   local back={};for _,run in ipairs(merged.lifetime and merged.lifetime.run_history or {})do if type(run.imported)=="table"and run.imported.session~=nil then back[run.imported.session]=true end end
   local left={};for id in pairs(gone.sessions)do if (drop and drop[id])or back[id]then ungone=true else left[id]=true end end;if ungone then storage:set(B.POWERDI_DELETED,{sessions=left})end
  end
- if not storage:flush()then storage:unstage();store(storage,state);if drop and type(known)=="table"then storage:set(B.POWERDI,known)end;if ungone then storage:set(B.POWERDI_DELETED,gone)end;return nil,"Saving failed, so nothing was restored."end
+ if not storage:flush()then storage:unstage();store(storage,state);if drop and type(known)=="table"then storage:set(B.POWERDI,known)end;if ungone then storage:set(B.POWERDI_DELETED,gone)end;return nil,"Save failed. Nothing restored."end
  return merged,brought
 end
 -- A Power DI import only a backup held goes with it, so the next import brings it in again; one the player deleted from the history stays deleted.
 function B.delete(storage,history)
- if not (storage.backups and storage:backups()[1])then return nil,"There are no backups to delete."end
+ if not (storage.backups and storage:backups()[1])then return nil,"No backups to delete."end
  -- a held import still saving is settled first, so its own undo has put the imported list back before it is read here
  if storage.settle then storage:settle()end
  local known=storage:get(B.POWERDI);local changed=false
@@ -188,7 +191,7 @@ function B.delete(storage,history)
   if changed then storage:set(B.POWERDI,{sessions=left})end
  end
  local forgot=storage:get(B.DELETED);if type(forgot)=="table"and next(forgot)then storage:set(B.DELETED,{})end
- if not storage:delete_backups()then if changed then storage:set(B.POWERDI,known)end;if type(forgot)=="table"and next(forgot)then storage:set(B.DELETED,forgot)end;return nil,"Saving failed, so the backups were not deleted."end
+ if not storage:delete_backups()then if changed then storage:set(B.POWERDI,known)end;if type(forgot)=="table"and next(forgot)then storage:set(B.DELETED,forgot)end;return nil,"Save failed. Backups kept."end
  return true
 end
 return B

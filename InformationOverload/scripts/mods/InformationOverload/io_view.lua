@@ -17,7 +17,8 @@ local View=class("InformationOverloadView","BaseView")
 local NAMES={run="Match History",overview="Overview",last="Last Mission",history="Match History",trends="Trends",records="Records",weapons="Weapons",classes="Classes",
  streaks="Streaks",deaths="Deaths",speed="Speedrunning",dossier="Dossier",team="Team",friends="Friends",psyk="Psykhanium",scoreboard="Scoreboard",settings="Settings"}
 local ORDER={"overview","last","history","trends","records","weapons","classes","streaks","deaths","speed","dossier","team","friends","psyk"}
-local PARTS={{"display","Display"},{"counting","Counting"},{"tracked","Tracked Players","friends"},{"data","Data"}}
+-- Help sits next to the cog, so Data stays at the top under the credits
+local PARTS={{"help","Help"},{"display","Display"},{"counting","Counting"},{"tracked","Tracked Players","friends"},{"data","Data"}}
 local PART_NAMES={screens="Screens"};for _,p in ipairs(PARTS)do PART_NAMES[p[1]]=p[2]end;for _,s in ipairs(Screens.list)do PART_NAMES[s.id]=s.name end
 local LOCKED,SEP=D.rgba(169,191,153,.3),D.rgba(60,78,57,.75)
 local CREDITS={{"HijaKer","Data, Records & Tracking"},{"LilyMods","Interface & Layout"}}
@@ -107,10 +108,10 @@ function View:_snap()local v={};for k,x in pairs(self)do if snappable(k,x)then v
 local function put_run(self,s)if s.v["@run"]~=nil then self.io_params=self.io_params or {};self.io_params.run=s.v["@run"]end end
 -- settings sits over the page it was opened from and never goes on the stack, so a step into or out of it moves the stack only between those pages
 local function move(self,s,pop)
- local cur=self.page;if cur=="settings"then cur=self.settings_from or "overview";self.settings_from=nil end
+ local cur=self.page;local was=cur=="settings";if was then cur=self.settings_from or "overview";self.settings_from=nil end
  local to=s.page=="settings"and (s.v["@from"]or cur)or s.page
  if to~=cur then self.page=cur;local i=#self.stack;if pop and self.stack[i]==to then self.stack[i]=nil;if self.io_run_back then self.io_run_back[i]=nil end else self:_push()end end
- self.page=to;if s.page=="settings"then self.settings_from=to;self.page="settings"end
+ self.page=to;if s.page=="settings"then self.settings_from=to;self.page="settings";if not was then self.io_dropped=nil end end
 end
 local function same(a,b)if a.page~=b.page then return false end;for k,x in pairs(a.v)do if b.v[k]~=x then return false end end;for k in pairs(b.v)do if a.v[k]==nil then return false end end;return true end
 -- every click that takes the panel somewhere new, a view inside a page included, leaves where it was for right click to step back to
@@ -162,7 +163,7 @@ function View:_page_top()
   local before=trail();up();if self.page~=page then break end;self:_render();if trail()==before then break end
  end
 end
-function View:_open_settings()if self.page~="settings"then self.settings_from=self.page;self.page="settings"end end
+function View:_open_settings()if self.page~="settings"then self.settings_from=self.page;self.page="settings";self.io_dropped=nil end end
 function View:_leave_settings()self.page=self.settings_from or "overview";self.settings_from=nil end
 -- every way out of Settings during the first open ends the intro as the cog does
 function View:_close_settings()
@@ -735,11 +736,20 @@ local function bound_pressed(held)
  return ok and down==true
 end
 View.bound_pressed=bound_pressed
+-- a click: the model is built again only when it changed what it is built from; a fn that returns true changed nothing it holds
+function View:_press(hit,y)
+ local before=hit and hit.fn and self:_snap()
+ -- a press on a tick box starts a drag that sets every box the pointer passes over the way this press set its own
+ if hit and hit.paint then self.io_paint={v=not hit.state,y=y,page=self.page}end
+ local k0=self:_inputs();local light=hit and hit.fn and hit.fn()
+ if before then self:_came_from(before)end
+ if self.view_name and Managers.ui:view_active(self.view_name)then if light or self:_inputs()==k0 then self:_render()else self:_refresh()end end
+end
 function View:update(dt,t,input)
  local pass_input,pass_draw=View.super.update(self,dt,t,input);self.now=t
  -- the press that opened the panel is still down as it opens, so the key only closes it once it has been let go
  if not self.io_key_armed then self.io_key_armed=not bound_pressed(true)
- elseif self.view_name and bound_pressed()then mod.io_key_closed=os.clock();Managers.ui:close_view(self.view_name,true);return pass_input,pass_draw end
+ elseif self.view_name and not (self.io_modal and self.io_modal.typing)and bound_pressed()then mod.io_key_closed=os.clock();Managers.ui:close_view(self.view_name,true);return pass_input,pass_draw end
  if self.io_move then local x,y=self:_cursor(input);if side("extra_1")then self.io_move=nil;self.io_drag=nil;self:_refresh()else self:_move_input(input,x,y)end;self:_pointer(x,y,t);return pass_input,pass_draw end
  local intro=self.intro
  if intro then local ok,dirty=pcall(intro.tick,intro,self,t);if not ok then self:_intro_broken(dirty)elseif dirty then self:_render()end end
@@ -769,13 +779,8 @@ function View:update(dt,t,input)
   -- Back and the scroll bar leave the way forward as it was
   local hit=self:_top(x,y);if not (hit and (hit.fn==self.io_back_fn or hit.key=="io_bar"))then self.io_fwd=nil end
   if self.dd and (not hit or hit.g~="popup")then self.dd=nil end
-  -- the model is built again only when a click changed what it is built from; a fn that returns true changed nothing it holds
-  local before=hit and hit.fn and self:_snap()
-  -- a press on a tick box starts a drag that sets every box the pointer passes over the way this press set its own
-  if hit and hit.paint then self.io_paint={v=not hit.state,y=y,page=self.page}end
-  local k0=self:_inputs();local light=hit and hit.fn and hit.fn()
-  if before then self:_came_from(before)end
-  if self.view_name and Managers.ui:view_active(self.view_name)then if light or self:_inputs()==k0 then self:_render()else self:_refresh()end end
+  -- a press on something that can be dragged waits to see whether it drags or is a click, which runs on letting go
+  if hit and hit.grab then self.io_grab={x0=x,lx=x,hit=hit,page=self.page}else self:_press(hit,y)end
  elseif pressed(input,"right_pressed")then
   if self.dd then self.dd=nil else self:_step_back()end;self:_render()
  -- the mouse's rear side button is the Back button and its front one goes forward again, as in a browser; neither closes the panel
@@ -794,6 +799,13 @@ function View:update(dt,t,input)
    local room=b.h-b.th;local at=room>0 and math.max(0,math.min(b.max,math.floor((y-held.grab-b.y0)*b.max/room+.5)))or 0
    self.scroll=self.scroll or {};if at~=(self.scroll[self.page]or 0)then self.scroll[self.page]=at;self:_render()end
   end
+ end
+ -- a held grab moves what it holds once the pointer has gone six pixels from the press; let go before that, it is a click
+ local gb=self.io_grab
+ if gb then if gb.page~=self.page then self.io_grab=nil
+  elseif not down(input,"left_hold")then self.io_grab=nil;if not gb.moved then self:_press(gb.hit)else self:_render()end
+  elseif x then if not gb.moved and math.abs(x-gb.x0)>6 then gb.moved=true end
+   if gb.moved and x~=gb.lx then gb.hit.grab(x-gb.lx);self:_render()end;gb.lx=x end
  end
  local pt=self.io_paint
  if pt then if not down(input,"left_hold")or pt.page~=self.page then self.io_paint=nil

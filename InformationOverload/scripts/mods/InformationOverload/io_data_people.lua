@@ -8,6 +8,7 @@ local Imported=mod:io_dofile(base.."imported_records")
 local Times=mod:io_dofile(base.."mission_times")
 local Nav=mod:io_dofile(base.."dashboard_navigation")
 local Sum=mod:io_dofile(base.."psyk_summary")
+local Identity=mod:io_dofile(base.."player_identity")
 local C,DASH=D.c,Overview.dash
 local P={dash=DASH,commas=Overview.commas,compact=Overview.compact,class_names=Overview.class_names}
 P.ARMOUR={{"unarmored","Unarmoured"},{"armored","Flak"},{"berserker","Maniac"},{"super_armor","Carapace"},{"resistant","Unyielding"},{"disgustingly_resilient","Infested"}}
@@ -20,6 +21,19 @@ function P.dm(ts)local _,m,d=tostring(ts or ""):match("^(%d%d%d%d)%-(%d%d)%-(%d%
 function P.mss(s)s=math.max(0,math.floor(s or 0));return string.format("%d:%02d",math.floor(s/60),s%60)end
 -- Character Select's record figures, kept short for that screen whatever Number Format says
 function P.short(n)n=math.floor(n+.5);if n>=1e6 then return string.format("%.2fM",n/1e6)elseif n>=1e4 then return string.format("%.0fK",n/1e3)end;return Overview.commas(n)end
+-- one row per teammate: a row saved under their Steam id before account keys and one under their account since add up
+function P.allies(allies)
+ local by,out={},{}
+ local function most(m,e,n,c)if (e[n]or 0)>(m[n]or 0)then m[n]=e[n];m[c]=e[c]end end
+ for id,e in pairs(allies or {})do local k=Identity.steam_id(id)or tostring(id);local m=by[k]
+  if not m then m={};for f,v in pairs(e)do m[f]=v end;by[k]=m;out[#out+1]=m
+  else m.clutch_wins=(m.clutch_wins or 0)+(e.clutch_wins or 0);m.personal=m.personal or e.personal;m.name=m.name or e.name
+   most(m,e,"clutch_episodes","clutch_record_class");most(m,e,"full_clutch_episodes","full_clutch_record_class")
+   most(m,e,"semi_clutch_episodes","semi_clutch_record_class");most(m,e,"failed_clutches_game","failed_clutch_record_class")
+  end
+ end
+ return out
+end
 function P.wrap(view,text,size,width,font)
  local lines,cur={},""
  for word in tostring(text):gmatch("%S+")do local try=cur==""and word or cur.." "..word
@@ -201,7 +215,7 @@ function P.team(tracker,patch,mode)
  end
  table.sort(t.bosses,function(a,b)if a[3]~=b[3]then return a[3]<b[3]end;return a[1]<b[1]end)
  local tl=tally(tracker,patch,mode)
- local people={};for _,e in pairs(tl.allies or {})do people[#people+1]=e end
+ local people=P.allies(tl.allies)
  local cn=function(id)return Overview.class_names[id]or Records.class_name(id)end
  for _,e in ipairs(people)do if (e.clutch_wins or 0)>0 then
   local rows={{"Missions Won With A Clutch",tostring(e.clutch_wins)},{"Most Clutches In One Win",e.clutch_episodes.." · "..cn(e.clutch_record_class)}}

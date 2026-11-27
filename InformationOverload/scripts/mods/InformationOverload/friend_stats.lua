@@ -3,12 +3,12 @@ local Grouping=get_mod("information_overload"):io_dofile("InformationOverload/sc
 local F={}
 local I=get_mod("information_overload"):io_dofile("InformationOverload/scripts/mods/InformationOverload/player_identity")
 function F.display_name(id,fallback)
- if not tostring(id):find("account:",1,true)and Friends and Friends.name then local name=Friends.name(id);if type(name)=="string"and name~=""then return name end end
+ local sid=I.steam_id(id);if sid and Friends and Friends.name then local name=Friends.name(sid);if type(name)=="string"and name~=""then return name end end
  return fallback or "Steam name unavailable"
 end
 function F.scope(mod)return mod and mod.get and mod:get("friend_stats_scope")or "friends"end
 function F.is_friend(id,p)
- if not tostring(id):find("account:",1,true)and Friends and Friends.relationship then return Friends.relationship(id)==Friends.FRIEND end
+ local sid=p.steam_id and tostring(p.steam_id)or I.steam_id(id);if sid and Friends and Friends.relationship then return Friends.relationship(sid)==Friends.FRIEND end
  return p.friend_name~=nil or p.friend==true
 end
 function F.people(data)
@@ -27,7 +27,7 @@ end
 function F.refresh(tracker,cache,scope)
  local people=F.people(tracker.data);cache=cache or {};local changed=false
  for id,p in pairs(people)do if F.enabled(tracker.data,id,p,scope)then
-  local file=cache[id];if file and (file.source_version~=2 or file.policy_revision~=(tracker.data.history_policy_revision or 0))then file=nil;changed=true end;file=file or {source_version=2,name=p.name,patches={},matches={},policy_revision=tracker.data.history_policy_revision or 0};cache[id]=file
+  local file=cache[id];if file and (file.source_version~=3 or file.policy_revision~=(tracker.data.history_policy_revision or 0))then file=nil;changed=true end;file=file or {source_version=3,name=p.name,patches={},matches={},policy_revision=tracker.data.history_policy_revision or 0};cache[id]=file
   if file.name~=p.name then file.name=p.name;changed=true end
   for _,run in ipairs(tracker.data.run_history or {})do local c=run.context
    if c and not run.stats_excluded and not run.discarded and not run.hidden_contributions and not run.data_only and not c.training_history_test and c.difficulty~="psykhanium"and c.difficulty~="TEST ONLY"and type(run.victory)=="boolean"and not file.matches[tostring(run.id)]then
@@ -37,9 +37,9 @@ function F.refresh(tracker,cache,scope)
     for _,row in pairs(I.team_accounts(tracker.data,c))do if I.matches(row,id)then candidate=candidate or row end end
     if candidate then
      file.patches[c.patch]=file.patches[c.patch]or {};local tally=file.patches[c.patch][c.mode]or {};file.patches[c.patch][c.mode]=tally
-     local credited={};for k,v in pairs(candidate)do credited[k]=v end;credited.steam_id=id;local temp={context=c,victory=run.victory,operative_clutches={credited}}
+     local credited={};for k,v in pairs(candidate)do credited[k]=v end;credited.account_id=credited.account_id or tostring(id):match("^account:(.+)$");local temp={context=c,victory=run.victory,operative_clutches={credited}}
      tracker.record_ally_overview({running_tallies=function()return tally end},temp)
-     local summary=tally.allies[id];summary.enemies=summary.enemies or {};summary.matches=summary.matches or {};summary.matches[#summary.matches+1]=run.id
+     local summary=tally.allies[I.key(credited)];summary.enemies=summary.enemies or {};summary.matches=summary.matches or {};summary.matches[#summary.matches+1]=run.id
      for _,event in ipairs(run.lethality_events or {})do if roster[event.victim]then
       for _,source in ipairs(event.sources or {})do if source.group~="environment"and source.group~="unknown"and source.enemy then
        local e=summary.enemies[source.enemy]or {label=source.label,count=0};summary.enemies[source.enemy]=e;e.count=e.count+1;break

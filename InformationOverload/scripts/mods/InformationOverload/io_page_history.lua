@@ -15,12 +15,19 @@ local SEED={scab="Scabs",dreg="Dregs",mixed="Mixed"}
 local SEED_GREY=D.rgba(160,160,160)
 -- a partial match's row is drawn at this strength; an imported one carries a steel blue download symbol first in its row, left of the date
 local QUIET,STEEL=.55,D.rgba(134,160,182)
--- a one-word tip in a small box
-local function small_tip(view,lines)local s=lines[1];local w,h=math.ceil(view:_w(s,14)*1.1)+16,24;local cv=D.canvas()
- cv:text(s,8,0,w+200,h,14,C.gold);cv.z=0;cv:rect(0,0,w,h,C.tip);cv.z=1;cv:edges(0,0,w,h,1,C.hover)
+-- a short tip in a small box, a line or two
+local function small_tip(view,lines)local w=0;for _,s in ipairs(lines)do w=math.max(w,math.ceil(view:_w(s,14)*1.1)+16)end;local h=24+(#lines-1)*20;local cv=D.canvas()
+ for i,s in ipairs(lines)do cv:text(s,8,(i-1)*20,w+200,24,14,i==1 and C.gold or C.value)end;cv.z=0;cv:rect(0,0,w,h,C.tip);cv.z=1;cv:edges(0,0,w,h,1,C.hover)
  local under,over=cv:widgets("io_tip",100);return {under=under,over=over,w=w,h=h}
 end
 local TIP_IMPORTED,TIP_PARTIAL,TIP_ESTIMATED={"Imported",build=small_tip},{"Partial",build=small_tip},{"Estimated",build=small_tip}
+-- an imported match names the mod it came from, DOPAMINE when its class was taken from a DOPAMINE copy, and Scoreboard when its squad came from a
+-- Scoreboard save of the same mission
+local SOURCES,TIPS={power_di="Power DI",scores="Scores",dopamine="DOPAMINE"},{}
+local function imported_tip(run)local i=type(run)=="table"and type(run.imported)=="table"and run.imported;local name=i and SOURCES[i.source or i.from]
+ if not name then return TIP_IMPORTED end;local class,squad=i.class_from=="dopamine",i.squad_from=="scoreboard";local key=name..(class and "+c"or "")..(squad and "+s"or "")
+ if not TIPS[key]then local t={"Imported From "..name,build=small_tip};if class then t[#t+1]="Class From DOPAMINE"end;if squad then t[#t+1]="Squad From Scoreboard"end;TIPS[key]=t end
+ return TIPS[key]end
 local PAGE,RH=100,26
 local ARMOUR={unarmored="Unarmoured",disgustingly_resilient="Infested",berserker="Maniac",resistant="Unyielding",armored="Flak",super_armor="Carapace",unknown="Unknown"}
 local COLS={date=120,id=246,map=304,diff=568,result=674,class=841,kills=1033,dmg=1147,time=D.right-20}
@@ -48,40 +55,62 @@ local function prune(st,rows,mode,patch_label)
   end
  end
 end
--- the filter panel: four lists over two rows, each list paged when it runs long
+-- the filter panel: four lists over two rows, the lists sharing each row, each paged when it runs long
 local function filters(view,popup,st,opts,matched,mode)
  local x0,y0,W=D.left,D.top+38,D.width;local cw=W/4;local f=st.f
  local top={{"Result","res",opts.res,"one"},{"Date","date",opts.date,"one"},{"Your Class","cls",opts.cls,"one"},{"Team Had","team",opts.team,"all"}}
- local bottom={{"Played With (All Of)","players",opts.players,"all"}}
+ local bottom={{"Maps","maps",opts.maps,"except"},{"Played With (All Of)","players",opts.players,"all"}}
  if mode=="havoc"then bottom[#bottom+1]={"Modifiers (All Of)","mods",opts.mods or {},"all"}end
- bottom[#bottom+1]={"Maps","maps",opts.maps,"except"}
  if mode=="havoc"then bottom[#bottom+1]={"Enemy Type","faction",opts.faction,"one"}end
  local function most(list)local n=0;for _,s in ipairs(list)do n=math.max(n,#s[3])end;return math.max(1,n)end
  local nt=math.min(most(top),9);local th=44+RH*nt
  local nb=math.min(most(bottom),math.max(3,math.floor((660-50-th-44)/RH)));local bh=44+RH*nb;local h=th+bh+50
  view:_panel(popup,x0,y0,W,h)
  popup:rect(x0+1,y0+th,W-2,1,C.frame);popup:rect(x0+1,y0+th+bh,W-2,1,C.frame)
+ -- the lists share the row's four cells, so Played With and Maps take two each outside Havoc
+ local function spans(list)
+  local sp={};for i in ipairs(list)do sp[i]=1 end
+  for k=0,3-#list do local i=#list-k%#list;sp[i]=sp[i]+1 end
+  return sp
+ end
+ -- the rows laid into a list's columns page by page; a heading never sits alone at the foot of a column
+ local function lay(items,n,span)
+  local pages,cur,c,r={},{},1,1
+  for _,o in ipairs(items)do
+   if o.head and r==n and n>1 then c,r=c+1,1 end
+   if c>span then pages[#pages+1]=cur;cur,c,r={},1,1 end
+   cur[#cur+1]={o=o,c=c,r=r};r=r+1;if r>n then c,r=c+1,1 end
+  end
+  if cur[1]or not pages[1]then pages[#pages+1]=cur end;return pages
+ end
  local function block(list,by,n)
-  for i,s in ipairs(list)do local cx=x0+(i-1)*cw;local title,key,items,how=s[1],s[2],s[3],s[4]
+  local sp=spans(list);local col=0
+  for i,s in ipairs(list)do local cx=x0+col*cw;local span=sp[i];local lw=cw*span;col=col+span;local title,key,items,how=s[1],s[2],s[3],s[4]
    if i>1 then popup:rect(cx,by+1,1,44+RH*n-2,C.frame)end
    popup:text(title,cx+12,by+6,cw-80,28,14,C.gold)
-   local pages=math.max(1,math.ceil(#items/n));local p=math.min(st.fp[key]or 1,pages)
+   local laid=lay(items,n,span);local pages=#laid;local p=math.min(st.fp[key]or 1,pages)
+   if how=="except"and next(f[key])then local bx=cx+lw-(pages>1 and 152 or 92)
+    view:_ctl(popup,"popup",bx,by+9,80,22,function()for k in pairs(f[key])do f[key][k]=nil end;st.page=1;if view.scroll then view.scroll[view.page]=0 end end);popup:text("All Maps",bx,by+9,80,22,14,C.value,"center")end
    if pages>1 then
-    for j,dir in ipairs({"left","right"})do local bx=cx+cw-64+(j-1)*28;local ok=dir=="left"and p>1 or dir=="right"and p<pages
+    for j,dir in ipairs({"left","right"})do local bx=cx+lw-64+(j-1)*28;local ok=dir=="left"and p>1 or dir=="right"and p<pages
      view:_ctl(popup,"popup",bx,by+9,22,22,function()st.fp[key]=p+(dir=="left"and -1 or 1)end,{dis=not ok});popup:chevron(bx+8,by+15,dir,8,C.value,ok and 1 or .38)end
    end
-   for r=1,n do local o=items[(p-1)*n+r];if not o then break end;local ry=by+36+(r-1)*RH
-    if o.head then popup:text(o.head,cx+12,ry,cw-24,RH,14,C.muted)
+   for _,slot in ipairs(laid[p])do local o=slot.o;local sx=cx+(slot.c-1)*cw;local ry=by+36+(slot.r-1)*RH
+    if o.head then popup:text(o.head,sx+12,ry,cw-24,RH,14,C.muted)
     else
      local on;if how=="one"then on=f[key]==o.v elseif how=="all"then on=f[key][o.v]==true else on=not f[key][o.v]end
-     if how=="one"and on then popup.z=2;popup:rect(cx+1,ry,cw-2,RH,C.on);popup:rect(cx+1,ry,3,RH,C.sel)end
-     local ix=cx+12+(o.ind and 18 or 0)
+     if how=="one"and on then popup.z=2;popup:rect(sx+1,ry,cw-2,RH,C.on);popup:rect(sx+1,ry,3,RH,C.sel)end
+     local ix=sx+12+(o.ind and 18 or 0)
      popup.z=3;popup:edges(ix,ry+6,14,14,1,on and C.sel or C.hover);if on then popup:rect(ix+3,ry+9,8,8,C.gold)end
-     popup:text(o.label,ix+22,ry,cw-(ix-cx)-80,RH,16,how=="one"and on and C.gold_hi or C.value)
-     popup:text(tostring(o.n or ""),cx+cw-72,ry,60,RH,14,C.muted,"right")
-     view:_hit("popup",cx+1,ry,cw-2,RH,function()
+     popup:text(o.label,ix+22,ry,cw-(ix-sx)-80,RH,16,how=="one"and on and C.gold_hi or C.value)
+     -- a map under the pointer shows Only in place of its count
+     local only=how=="except"and "io_only|"..tostring(o.v)or nil;local lit=only and view.io_hkey==only
+     if not lit then popup:text(tostring(o.n or ""),sx+cw-72,ry,60,RH,14,C.muted,"right")end
+     view:_hit("popup",sx+1,ry,cw-2,RH,function()
       if how=="one"then f[key]=o.v elseif f[key][o.v]then f[key][o.v]=nil else f[key][o.v]=true end;st.page=1;if view.scroll then view.scroll[view.page]=0 end
-     end,{bg=C.fill_h})
+     end,{bg=C.fill_h},nil,nil,only)
+     if lit then local _,h=view:_ctl(popup,"popup",sx+cw-62,ry+2,50,RH-4,function()Data.only_map(f,items,o.v);st.page=1;if view.scroll then view.scroll[view.page]=0 end end)
+      if h then h.key=only end;popup:text("Only",sx+cw-62,ry+2,50,RH-4,14,C.value,"center")end
     end
    end
   end
@@ -183,12 +212,12 @@ local function runs(view,cv,popup,st,rows,mode)
   local k=r.partial and QUIET or nil
   -- hovering the download symbol says Imported, a partial match's tag says Partial, and an estimated time says Estimated
   local function tip(px,py)
-   if r.imported and not del and px>=D.left and px<COLS.date-2 and py>=ry+6 and py<ry+26 then return TIP_IMPORTED end
+   if r.imported and not del and px>=D.left and px<COLS.date-2 and py>=ry+6 and py<ry+26 then return imported_tip(r.run)end
    if r.partial and px>=COLS.result and px<COLS.result+rw and py>=ry+7 and py<ry+26 then return TIP_PARTIAL end
    if r.est and px>=COLS.time-90 and px<COLS.time+4 and py>=ry+6 and py<ry+26 then return TIP_ESTIMATED end
   end
   -- while deleting, a click ticks the row instead of opening it, and its box takes the download symbol's place
-  local open=function()view.io_params=view.io_params or {};view.io_params.run=r.id;view.io_tab="overview";if view.scroll then view.scroll.run=0 end;view:_go("run")end
+  local open=function()Data.open_run(view,r.id)end
   if del then local on=del[r.id];if on then cv:rect(D.left,ry,D.width,31,TICKED,true)end
    local h=view:_hit("base",D.left,ry,D.width,32,function()del[r.id]=not del[r.id]or nil end,{bg=C.row_h},nil,(r.partial or r.est)and tip or nil);tick(cv,D.left+2,ry+8,on)
    -- held and dragged, the press ticks or clears every row the pointer passes over

@@ -1,6 +1,8 @@
 local P={}
+-- the patch a match goes under when the one it was played on is not known: shown under All Patches only, never as a patch to pick
+P.UNKNOWN="unverified-patch"
 function P.display(value)
- return type(value)=="string" and value:match("^(%d+%.%d+)") or "Unknown patch"
+ return type(value)=="string" and value:match("^(%d+%.%d+)") or "Unknown Patch"
 end
 function P.normalize(value)
     return type(value)=="string" and value:match("^(%d+%.%d+%.%d+)") or nil
@@ -198,7 +200,7 @@ function P.bind(mod,previous)
     end
     local function current()
         local actual=version()
-        if not actual then return state.group or "unverified-patch" end
+        if not actual then return state.group or P.UNKNOWN end
         if not state.group then
             state.group=P.normalize(previous) or actual
             state.seen=state.group

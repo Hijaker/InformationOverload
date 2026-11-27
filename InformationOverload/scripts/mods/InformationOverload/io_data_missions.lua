@@ -49,6 +49,8 @@ function M.open_run(view,id)
  if view.scroll then view.scroll.run=0 end
  view:_go("run")
 end
+-- Only on a map leaves every other map out; the saved list stays the maps left out
+function M.only_map(f,maps,v)for k in pairs(f.maps)do f.maps[k]=nil end;for _,o in ipairs(maps)do if o.v~=nil and o.v~=v then f.maps[o.v]=true end end end
 local function kv_value(view,cv,x,y,w,value,source_id,dim)
  cv:text(tostring(value),x,y,source_id and math.max(1,w-14)or w,26,16,source_id and C.gold_hi or dim and C.muted or C.value,"right")
  if source_id then cv:chevron(x+w-9,y+9,"right",7,C.gold_hi)end
@@ -140,7 +142,7 @@ local function newest_mates(runs,tracked)
  end
  local out={}
  for k,row in pairs(best)do local who={};for f,v in pairs(row)do who[f]=v end
-  who.steam_id=who.steam_id or not k:find(":",1,true)and k or nil;who.steam_name=who.steam_name or steam[k];out[k]=who
+  who.steam_id=who.steam_id or Identity.steam_id(k);who.steam_name=who.steam_name or steam[k];out[k]=who
  end
  return out,known
 end
