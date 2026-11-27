@@ -1094,8 +1094,8 @@ function E.hover(L,M,opts)
  return {ops=ops,hot=L.hot,card=L.card,sel=L.sel,own=L.own,geo={G=g.G,dd=g.dd,cg=cg,mins=g.mins,pop=pop,clockUnavailable=g.clockUnavailable}}
 end
 -- the card's ground, edge and the bar along its foot: Click To Lock while it only hovers, Back once locked, and Full History; opts: sh, measure,
--- mode ("pinned" dims the screen above the game's bar), lit (Back under the mouse), dim (the dim's height), link (false leaves Full History out);
--- gives its ops and hit areas
+-- mode ("pinned" dims the screen above the game's bar), lit (Back under the mouse), dim (the dim's height), link (false leaves Full History out),
+-- back (Back's words, "[Esc] Back" if left out), keys (a controller's buttons, centred on the bar while locked); gives its ops and hit areas
 function E.frame(opts)
  MEAS=opts.measure
  local pinned=opts.mode=="pinned";local K={ops={},hot={},lay=0};local KC=cardAt(opts.sh);local X,Y,Wd,H,B=KC.x,KC.y,KC.w,KC.h,KC.yb
@@ -1112,7 +1112,8 @@ function E.frame(opts)
   Tn(K,"Full History",F.mm,17,tc,link[1]+24,mid+.33*17)
   local ax=link[1]+24+tw+14;rect(K,ax,mid-4,2,8,tc,1,true);rect(K,ax+2,mid-3,2,6,tc,1,true);rect(K,ax+4,mid-2,2,4,tc,1,true);rect(K,ax+6,mid-1,2,2,tc,1,true)
  end
- if pinned then Tn(K,"[Esc] Back",F.pb,19,opts.lit and "#eeece4" or "#989896",back[1],back[2]+back[4]/2+.33*19)
+ if pinned then Tn(K,opts.back or "[Esc] Back",F.pb,19,opts.lit and "#eeece4" or "#989896",back[1],back[2]+back[4]/2+.33*19)
+  if opts.keys then local w=W(opts.keys,14,F.pm);Tn(K,opts.keys,F.pm,14,C.body,X+(Wd-w)/2,B+KC.bar/2+.33*14)end
  else local w=W("Click To Lock",14,F.pm);Tn(K,"Click To Lock",F.pm,14,C.body,X+(Wd-w)/2,B+KC.bar/2+.33*14)end
  return {ops=K.ops,hot={card={X,Y,Wd,H},back=back,link=link}}
 end

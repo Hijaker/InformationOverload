@@ -21,7 +21,31 @@ local function vcard(view,cv,y,id,title,sub,chart_h,chart,tabled,jump)
  return y+h+10
 end
 local function legend_right(view,cv,y,text)local w=view:_w(text,14);cv:text(text,X+W-13-w-4,y,w+4,18,14,C.label)end
-local function hits(view,list,x0,sw,top,h,below)for i,r in ipairs(list)do local fn=K.open_run(view,r.id);view:_hit("base",x0+sw*(i-1),top,sw,h,fn,{bg=C.row_h});if below then view:_hit("base",x0+sw*(i-1),top+h,sw,below,fn)end end end
+-- the per-mission bars sit at a set width, newest at the right; wider than the chart, they slide sideways when dragged or by the bar beneath
+local BW,SW=12,14
+local function strip(view,id,n,x0,x1)
+ local max=math.max(0,n*SW-(x1-x0));local o=view.io_trend_off or {};view.io_trend_off=o;local off=math.max(0,math.min(max,o[id]or 0));o[id]=off
+ local s={id=id,x0=x0,x1=x1,max=max,off=off,left=x1-n*SW+off}
+ if max>0 then s.grab=function(dx)o[id]=math.max(0,math.min(max,(o[id]or 0)+dx))end end
+ return s
+end
+-- the canvas cut to the chart's sides: a rect trimmed, a label dropped unless it sits inside
+local function clipped(cv,a,b)return setmetatable({rect=function(_,x,y,w,h,...)if x<a then w=w-(a-x);x=a end;if x+w>b then w=b-x end;if w>0 then cv:rect(x,y,w,h,...)end end,
+ text=function(_,t,x,y,w,...)local m=x+w/2;if m-22>=a and m+22<=b then cv:text(t,x,y,w,...)end end},{__index=cv,__newindex=cv})end
+local function hits(view,s,list,top,h,below,tip)
+ local function hit(x,y,w,hh,fn,hv,t)local a=view:_hit("base",x,y,w,hh,fn,hv,nil,t);if a then a.grab=s.grab end end
+ if s.grab then hit(s.x0,top,s.x1-s.x0,h+below)end
+ for i,r in ipairs(list)do local xa,xb=math.max(s.x0,s.left+SW*(i-1)),math.min(s.x1,s.left+SW*i)
+  if xb>xa then local fn,t=K.open_run(view,r.id),tip(r);hit(xa,top,xb-xa,h,fn,{bg=C.row_h},t);hit(xa,top+h,xb-xa,below,fn,nil,t)end end
+end
+local function scrollbar(view,cv,s,y)
+ if s.max<=0 then return end;local vw=s.x1-s.x0;local tw=math.max(30,vw*vw/(vw+s.max));local key="trendbar|"..s.id
+ local on=view.io_hkey==key or type(view.io_slide)=="table"and view.io_slide.key==key
+ cv:rect(s.x0,y,vw,4,KC.track,true);cv:rect(s.x0+(vw-tw)*(s.max-s.off)/s.max,y,tw,4,on and C.gold or C.hover,true)
+ local o=view.io_trend_off;local a=view:_hit("base",s.x0,y-3,vw,10,function()view.io_slide={key=key,x=s.x0+tw/2-7,w=vw-tw+14,min=0,max=s.max,v=s.max-s.off,set=function(v)o[s.id]=s.max-v end,fresh=true};return true end,nil,nil,nil,key)
+end
+local function mission_tip(tracker,r,lines)local t={name_of(tracker,r),"Date: "..K.date(r),"Result: "..result(r)};for _,l in ipairs(lines)do t[#t+1]=l end;return t end
+local function to_class(view,c)return function()view.io_params=view.io_params or {};view.io_params.class=c;view.io_cls_tab=nil;view:_go("classes")end end
 -- the shade under the win-rate line, in 1-unit columns merged where the line runs flat
 local function area(cv,xa,sw,pts,yy,yB)
  local z=cv.z;cv.z=6;local xb=xa+sw*(#pts-1);local x,rx,rt=xa
@@ -85,18 +109,19 @@ local function damage(view,cv,ms,y,tracker)
  local rec,peak,max,best,sum,n={},0,0,nil,0,0
  for i,r in ipairs(ms)do local f=K.info(r);if f.dmg then rec[#rec+1]=r;peak=math.max(peak,f.dmg);if Imported.ranked(r)and (not best or f.dmg>max)then max=f.dmg;best=i end;if not f.fb then sum=sum+f.dmg;n=n+1 end end end
  if #rec==0 then return K.empty(view,cv,y,"No Damage Recorded Yet")end
- local avg=n>0 and sum/n or nil
- y=vcard(view,cv,y,"dmg","Damage Per Mission","Yours",352,function(cy)
+ local avg=n>0 and sum/n or nil;local s=strip(view,"dmg",#ms,CX+58,CX+CW-12)
+ y=vcard(view,cv,y,"dmg","Damage Per Mission","Yours",352+(s.max>0 and 14 or 0),function(cy)
   K.stats(view,cv,X+36,cy+46,{{"Most",best and K.exact(max)or DASH},{"Average",avg and K.exact(avg)or DASH,avg and "Over "..K.plural(n,"Mission")},{"Missions",tostring(#rec)}})
   K.legend(view,cv,X+25,cy+100,{{"sq",KC.win,"Most Damage"},{"sq",KC.bar,"Other Missions"},{"ln",KC.ref,"Average"}})
-  local top=cy+124;local nt,ticks=K.nice(peak*1.08,5);local x0,x1=CX+58,CX+CW-12;local yT,yB=top+14,top+186;local sw=(x1-x0)/#ms;local bw=math.min(24,sw*.6)
+  local top=cy+124;local nt,ticks=K.nice(peak*1.08,5);local x0,x1,l=s.x0,s.x1,s.left;local yT,yB=top+14,top+186;local q=clipped(cv,x0,x1)
   local function yy(v)return yB-(yB-yT)*v/nt end
-  K.day_axis(cv,ms,x0,sw,yT-6,yB,top+210);K.axis_y(cv,x0,x1,yy,ticks,K.tick)
-  for i,r in ipairs(ms)do local v=K.info(r).dmg;local cx=x0+sw*(i-.5)
-   if v then cv:rect(cx-bw/2,yy(v),bw,yB-yy(v),i==best and KC.win or KC.bar,true)else cv:rect(cx-4,yB-4,8,2,C.muted,true)end end
+  K.day_axis(q,ms,l,SW,yT-6,yB,top+210);K.axis_y(cv,x0,x1,yy,ticks,K.tick)
+  for i,r in ipairs(ms)do local v=K.info(r).dmg;local cx=l+SW*(i-.5)
+   if v then q:rect(cx-BW/2,yy(v),BW,yB-yy(v),i==best and KC.win or KC.bar,true)else q:rect(cx-4,yB-4,8,2,C.muted,true)end end
   if avg then cv:rect(x0,yy(avg),x1-x0,1,KC.ref,true)end
-  if best then local bx=x0+sw*(best-.5);cv:text(K.exact(max),math.max(x0,math.min(bx-80,x1-160)),yy(max)-27,160,18,14,C.gold_hi,"center")end
-  hits(view,ms,x0,sw,yT-6,yB-yT+6,8)
+  if best then local bx=l+SW*(best-.5);if bx>=x0 and bx<=x1 then cv:text(K.exact(max),math.max(x0,math.min(bx-80,x1-160)),yy(max)-27,160,18,14,C.gold_hi,"center")end end
+  hits(view,s,ms,yT-6,yB-yT+6,8,function(r)local f=K.info(r);return mission_tip(tracker,r,{"Damage: "..(f.dmg and K.exact(f.dmg)or DASH),f.fb and "Counted From Weapon Hits"or nil})end)
+  scrollbar(view,cv,s,top+222)
  end,function()
   local rows={};for i=#ms,1,-1 do local r=ms[i];local f=K.info(r);rows[#rows+1]={K.date(r),name_of(tracker,r),CN[r.context.class]or DASH,result(r),f.dmg and (f.fb and {K.exact(f.dmg),"Weapon Hits"}or K.exact(f.dmg))or {DASH,nil,C.muted},act=K.open_run(view,r.id)}end
   return {{"Date",10,"l"},{"Map",250,"l"},{"Class",600,"l"},{"Result",750,"l"},{"Damage",W-48}},rows
@@ -122,16 +147,17 @@ local KT={{"mh","Melee Horde","k1"},{"rh","Ranged Horde","k2"},{"el","Elites","k
 local function kills(view,cv,ms,y,tracker)
  local with={};local untyped=false;for _,r in ipairs(ms)do local t=K.info(r).types;if t then with[#with+1]=r;if t.no>0 then untyped=true end end end
  if #with==0 then return K.empty(view,cv,y,"No Kills By Type Yet")end
- local kt={};for _,k in ipairs(KT)do if k[1]~="no"or untyped then kt[#kt+1]=k end end
- y=vcard(view,cv,y,"kills","Kills By Enemy Type",#with==#ms and "Every Mission"or #with.." Of "..#ms.." Missions Have Types",312,function(cy)
+ local kt={};for _,k in ipairs(KT)do if k[1]~="no"or untyped then kt[#kt+1]=k end end;local s=strip(view,"kills",#with,CX+52,CX+CW-12)
+ y=vcard(view,cv,y,"kills","Kills By Enemy Type",#with==#ms and "Every Mission"or #with.." Of "..#ms.." Missions Have Types",312+(s.max>0 and 14 or 0),function(cy)
   local items={};for _,k in ipairs(kt)do items[#items+1]={"sq",KC[k[3]],k[2]}end;K.legend(view,cv,X+25,cy+46,items)
   local top=cy+70;local max,bi=0,1;for i,r in ipairs(with)do local a=K.info(r).types.all;if a>max then max=a;bi=i end end
-  local nt,ticks=K.nice(max*1.08,4);local x0,x1=CX+52,CX+CW-12;local yT,yB=top+14,top+200;local sw=(x1-x0)/#with;local bw=math.min(24,sw*.6)
+  local nt,ticks=K.nice(max*1.08,4);local x0,x1,l=s.x0,s.x1,s.left;local yT,yB=top+14,top+200;local q=clipped(cv,x0,x1)
   local function scale(v)return (yB-yT)*v/nt end
-  K.day_axis(cv,with,x0,sw,yT-6,yB,top+224);K.axis_y(cv,x0,x1,function(v)return yB-scale(v)end,ticks,K.tick)
-  for i,r in ipairs(with)do local t=K.info(r).types;local parts={};for _,k in ipairs(KT)do parts[#parts+1]={t[k[1]],KC[k[3]]}end;K.stack(cv,x0+sw*(i-.5)-bw/2,yB,bw,parts,scale)end
-  local bx=x0+sw*(bi-.5);cv:text(K.exact(max),math.min(bx-60,x1-120),yB-scale(max)-27,120,18,14,C.value,"center")
-  hits(view,with,x0,sw,yT-6,yB-yT+6,8)
+  K.day_axis(q,with,l,SW,yT-6,yB,top+224);K.axis_y(cv,x0,x1,function(v)return yB-scale(v)end,ticks,K.tick)
+  for i,r in ipairs(with)do local t=K.info(r).types;local parts={};for _,k in ipairs(KT)do parts[#parts+1]={t[k[1]],KC[k[3]]}end;K.stack(q,l+SW*(i-.5)-BW/2,yB,BW,parts,scale)end
+  local bx=l+SW*(bi-.5);if bx>=x0 and bx<=x1 then cv:text(K.exact(max),math.max(x0,math.min(bx-60,x1-120)),yB-scale(max)-27,120,18,14,C.value,"center")end
+  hits(view,s,with,yT-6,yB-yT+6,8,function(r)local t=K.info(r).types;local lines={"Kills: "..K.exact(t.all)};for _,k in ipairs(kt)do if t[k[1]]>0 then lines[#lines+1]=k[2]..": "..K.exact(t[k[1]])end end;return mission_tip(tracker,r,lines)end)
+  scrollbar(view,cv,s,top+236)
  end,function()
   local cols={{"Date",10,"l"},{"Map",90,"l",max=300}};local step=(W-48-430)/#kt
   for i,k in ipairs(kt)do cols[#cols+1]={k[2],math.floor(430+step*(i-.5))}end;cols[#cols+1]={"All",W-48}
@@ -215,20 +241,22 @@ local function share(view,cv,ms,y,tracker)
  local team={};for _,r in ipairs(with)do if #K.info(r).team.ops>1 then team[#team+1]=r end end
  -- a squad is four at most: one who left and the one who took their place are one seat
  local function size(t)return math.min(4,#t.ops)end
+ local s=strip(view,"share",#with,CX+52,CX+CW-12)
  local best,above=nil,0;for _,r in ipairs(team)do local t=K.info(r).team;local n=size(t);if Imported.ranked(r)and(not best or t.share*n>best.share*size(best))then best=t end;if t.share>1/n then above=above+1 end end
- y=vcard(view,cv,y,"share","Your Share Of Useful Team Damage",wait>0 and "Counting "..K.plural(wait,"More Mission")or #with==#ms and "Every Mission"or #with.." Of "..#ms.." Missions",358,function(cy)
+ y=vcard(view,cv,y,"share","Your Share Of Useful Team Damage",wait>0 and "Counting "..K.plural(wait,"More Mission")or #with==#ms and "Every Mission"or #with.." Of "..#ms.." Missions",358+(s.max>0 and 14 or 0),function(cy)
   K.stats(view,cv,X+36,cy+46,{{"Share, Team Missions",#team>0 and K.pc(ratio(team))or DASH},{"Best Mission",best and K.pc(best.share,0).." Of "..size(best).." Players"or DASH},{"Above An Even Split",#team>0 and above.." Of "..#team or DASH}})
   K.legend(view,cv,X+25,cy+100,{{"sq",C.gold,"You"},{"sq",KC.mate1,"Each Teammate"},{"ln",KC.ref,"Even Split For That Team"}})
-  local top=cy+124;local x0,x1=CX+52,CX+CW-12;local yT,yB=top+14,top+192;local sw=(x1-x0)/#with;local bw=math.min(24,sw*.6)
+  local top=cy+124;local x0,x1,l=s.x0,s.x1,s.left;local yT,yB=top+14,top+192;local q=clipped(cv,x0,x1)
   local function scale(v)return (yB-yT)*v end
-  K.day_axis(cv,with,x0,sw,yT-6,yB,top+216);K.axis_y(cv,x0,x1,function(v)return yB-scale(v)end,{0,.25,.5,.75,1},function(v)return math.floor(v*100+.5).."%"end)
+  K.day_axis(q,with,l,SW,yT-6,yB,top+216);K.axis_y(cv,x0,x1,function(v)return yB-scale(v)end,{0,.25,.5,.75,1},function(v)return math.floor(v*100+.5).."%"end)
   local function faded(c)return {math.floor(c[1]*.35+.5),c[2],c[3],c[4]}end
-  for i,r in ipairs(with)do local t=K.info(r).team;local n=size(t);local bx=x0+sw*(i-.5)-bw/2;local parts={{t.share,n>1 and C.gold or faded(C.gold)}};local k=0
+  for i,r in ipairs(with)do local t=K.info(r).team;local n=size(t);local bx=l+SW*(i-.5)-BW/2;local parts={{t.share,n>1 and C.gold or faded(C.gold)}};local k=0
    for _,o in ipairs(t.ops)do if not o.me then k=k+1;parts[#parts+1]={o.v/t.total,k%2==1 and KC.mate1 or KC.mate2}end end
-   K.stack(cv,bx,yB,bw,parts,scale)
-   if n>1 then cv:rect(bx-4,yB-scale(1/n)-1,bw+8,2,KC.ref,true)end
+   K.stack(q,bx,yB,BW,parts,scale)
+   if n>1 then q:rect(bx-1,yB-scale(1/n)-1,BW+2,2,KC.ref,true)end
   end
-  hits(view,with,x0,sw,yT-6,yB-yT+6,8)
+  hits(view,s,with,yT-6,yB-yT+6,8,function(r)local t=K.info(r).team;local n=size(t);return mission_tip(tracker,r,{"Your Share: "..K.pc(t.share),n>1 and "Even Split: "..K.pc(1/n,0)or "Solo Mission"})end)
+  scrollbar(view,cv,s,top+228)
  end,function()
   local rows={};for i=#with,1,-1 do local r=with[i];local t=K.info(r).team;rows[#rows+1]={K.dm(K.info(r).day),name_of(tracker,r),CN[r.context.class]or DASH,K.exact(t.mine),K.exact(t.total),K.pc(t.share),act=K.open_run(view,r.id)}end
   return {{"Date",10,"l"},{"Map",90,"l"},{"Class",420,"l"},{"Your Useful Damage",760},{"Team Useful Damage",980},{"Your Share",W-48}},rows
@@ -241,12 +269,12 @@ local function share(view,cv,ms,y,tracker)
   local x0,x1=CX+130,CX+CW-170;local max=.5;for _,c in ipairs(order)do max=math.max(max,c.avg)end;local function sx(v)return x0+(x1-x0)*v/max end
   local top=cy+46
   for i,c in ipairs(order)do local yc=top+(i-1)*28+14
-   view:_hit("base",X+12,yc-14,W-24,28,function()view:_go("classes")end,{bg=C.row_h})
+   view:_hit("base",X+12,yc-14,W-24,28,to_class(view,c.c),{bg=C.row_h})
    cv:text(CN[c.c]or c.c,CX,yc-13,128,26,16,C.label);cv:rect(x0,yc-8,sx(c.avg)-x0,16,C.gold,true);cv:rect(sx(c.even)-1,yc-12,2,24,KC.ref,true)
    local pw=view:_w(K.pc(c.avg),14);cv:text(K.pc(c.avg),sx(c.avg)+10,yc-9,pw+4,18,14,C.value);cv:text(K.plural(#c.rs,"Mission"),sx(c.avg)+18+pw,yc-9,120,18,14,C.muted)
   end
  end,function()
-  local rows={};for _,c in ipairs(order)do rows[#rows+1]={CN[c.c]or c.c,tostring(#c.rs),K.pc(c.avg),c.best and K.pc(c.best.share,0).." Of "..#c.best.ops.." Players"or DASH,act=function()view:_go("classes")end}end
+  local rows={};for _,c in ipairs(order)do rows[#rows+1]={CN[c.c]or c.c,tostring(#c.rs),K.pc(c.avg),c.best and K.pc(c.best.share,0).." Of "..#c.best.ops.." Players"or DASH,act=to_class(view,c.c)}end
   return {{"Class",10,"l"},{"Missions",500},{"Share",800},{"Best Mission",W-48}},rows
  end)
 end
@@ -259,7 +287,6 @@ local function classes(view,cv,ms,y,tracker)
  for _,x in ipairs(rows)do x.avgD=avg(x.ds);x.avgK=avg(x.ks)end
  table.sort(rows,function(a,b)if a.g~=b.g then return a.g>b.g end;return (ORDER[a.c]or 9)<(ORDER[b.c]or 9)end)
  local maxD,maxK=0,0;for _,x in ipairs(rows)do maxD=math.max(maxD,x.avgD or 0);maxK=math.max(maxK,x.avgK or 0)end
- local go=function()view:_go("classes")end
  y=vcard(view,cv,y,"classes","Class Comparison",view.scope.mode=="havoc"and "Havoc"or "Non-Havoc",46+26+#rows*32+2+12,function(cy,left)
   local kw=view:_w("Win",14)+view:_w("Loss",14)+58;K.legend(view,cv,left-kw-12,cy+16,{{"sq",KC.win,"Win"},{"sq",KC.loss,"Loss"}})
   local top=cy+46;local cw=CW-102;local cols={g=CX+150,wr=CX+178,d=CX+178+math.floor((352-178)*(cw-178)/(704-178)),k=CX+178+math.floor((550-178)*(cw-178)/(704-178)),m=CX+cw}
@@ -271,7 +298,7 @@ local function classes(view,cv,ms,y,tracker)
    cv:rect(x,yc-7,w-room,14,KC.track,true);if bw>0 then cv:rect(x,yc-7,bw,14,C.gold,true)end
    local lw=view:_w(label,14);cv:text(label,x+bw+8,yc-9,lw+4,18,14,C.value);if n then cv:text("Over "..n,x+bw+16+lw,yc-9,80,18,14,C.muted)end end
   for i,x in ipairs(rows)do local yy=top+26+(i-1)*32;local yc=yy+16
-   view:_hit("base",CX-6,yy,CW+12,32,go,{bg=C.row_h})
+   view:_hit("base",CX-6,yy,CW+12,32,to_class(view,x.c),{bg=C.row_h})
    cv:text(CN[x.c]or x.c,CX,yy,140,32,16,C.value);cv:text(tostring(x.g),cols.g-60,yy,60,32,16,C.value,"right")
    cell(cols.wr,wid(148),x.w/x.g,1,K.pc(x.w/x.g,0),nil,yc)
    if x.avgD then cell(cols.d,wid(172),x.avgD,maxD,K.mod(x.avgD),#x.ds,yc)end
@@ -281,7 +308,7 @@ local function classes(view,cv,ms,y,tracker)
    cv:rect(CX,yy+31,CW,1,KC.grid,true)
   end
  end,function()
-  local out={};for _,x in ipairs(rows)do out[#out+1]={CN[x.c]or x.c,tostring(x.g),tostring(x.w),K.pc(x.w/x.g),x.avgD and {K.exact(x.avgD),"Over "..#x.ds}or DASH,x.avgK and {string.format("%.1f",x.avgK),"Over "..#x.ks}or DASH,act=go}end
+  local out={};for _,x in ipairs(rows)do out[#out+1]={CN[x.c]or x.c,tostring(x.g),tostring(x.w),K.pc(x.w/x.g),x.avgD and {K.exact(x.avgD),"Over "..#x.ds}or DASH,x.avgK and {string.format("%.1f",x.avgK),"Over "..#x.ks}or DASH,act=to_class(view,x.c)}end
   return {{"Class",10,"l"},{"Games",300},{"Wins",450},{"Win Rate",600},{"Average Damage",900},{"Average Kills",W-48}},out
  end)
  local any=false;for _,x in ipairs(rows)do for _,r in ipairs(x.runs)do if K.info(r).dmg then any=true end end end

@@ -1,7 +1,7 @@
 local I={}
 local DATE="^%d%d%d%d%-%d%d%-%d%d"
 local function when(run)local s=run.started_at;return type(s)=="string"and s:match(DATE)and s or nil end
--- a match brought in from Power DI or added by Import Match History takes a number after this PC's own but sits among them by date
+-- a match brought in from Power DI or added by Import I/O Match History takes a number after this PC's own but sits among them by date
 function I.placed(run)return type(run.imported)=="table"or run.import_added==true end
 -- Matches go in number order, except those placed by date, so streaks replay in the order matches were played.
 function I.order(history)
@@ -45,7 +45,7 @@ function I.read(storage,pause)
   end
   if not old or revision and (not old.revision or revision>old.revision)then byid[run.id]={run=run,path=path,revision=revision}end
  end
- assert(count>0,"No Match History files were found in the Import folder")
+ assert(count>0,"No files in the Import folder.")
  local history={};for _,entry in pairs(byid)do history[#history+1]=entry.run end
  return I.order(history)
 end
@@ -128,7 +128,7 @@ function I.renumber(storage,history,current,seq,pause,merge)
  end
  I.order(history);return n
 end
--- Import Match History keeps every match on this PC and adds the folder's new ones, numbered after this PC's and placed among them by date.
+-- Import I/O Match History keeps every match on this PC and adds the folder's new ones, numbered after this PC's and placed among them by date.
 -- Gives the history with them, the numbers it added, a merged match's parts included, and how many matches that is; nil when none are new.
 function I.merge(storage,history,current,seq,pause)
  I.renumber(storage,history,current,seq,pause,true)

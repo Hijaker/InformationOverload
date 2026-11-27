@@ -18,14 +18,14 @@ return function(mod,api,collectors)
  end
  -- one entry per person, newest mission first, reachable by Steam id and by account id
  function M.build(tracker)
-  local by={};local runs=load().runs(tracker)
+  I.learn(tracker.data);local by={};local runs=load().runs(tracker)
   for _,run in ipairs(runs)do local seen={}
    local function take(p)
     if type(p)~="table"or p.personal then return end
     local key=I.key(p);if not key then return end
     local account=p.account_id and "account:"..tostring(p.account_id)
     local e=by[key]or account and by[account];if not e then e={missions=0}end
-    by[key]=e;if account then by[account]=e end
+    by[key]=e;if account then by[account]=e end;if p.steam_id then by[tostring(p.steam_id)]=e end
     if not seen[e]then seen[e]=true;e.missions=e.missions+1 end
     if e.class==nil and p.class then e.class=p.class;e.level=tonumber(p.level)end
    end
@@ -46,12 +46,12 @@ return function(mod,api,collectors)
  function M.reset()model=nil end
  function M.find(by,info)
   if not by then return end
+  local account=type(info.account_id)=="function"and info:account_id()
+  local e=account and by["account:"..tostring(account)];if e then return e end
   local platform=type(info.platform)=="function"and info:platform()
   local id=platform=="steam"and type(info.platform_user_id)=="function"and info:platform_user_id()
-  local e=id and id~=""and by[tostring(id)]
-  if e then return e end
-  local account=type(info.account_id)=="function"and info:account_id()
-  return account and by["account:"..tostring(account)]
+  e=id and id~=""and by[tostring(id)]
+  return e
  end
  function M.class_level(e)
   local d=load();local class=d.class_names[e.class]or d.class_name(e.class)
@@ -104,7 +104,7 @@ return function(mod,api,collectors)
  end
  function M.mate(info)
   local tracker=api.dashboard_tracker();if not fresh(tracker)then return nil end
-  local w=who(info);local key=w.sid or w.acc and "account:"..w.acc;if not key then return nil end
+  local w=who(info);local key=w.acc and "account:"..w.acc or w.sid;if not key then return nil end
   if mates[key]==nil then mates[key]=record().mate(tracker,load().runs(tracker),w)end
   return mates[key]
  end

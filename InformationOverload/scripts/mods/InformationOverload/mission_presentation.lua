@@ -37,7 +37,7 @@ function P.name(c,id,R,fallback,character)
  identity.class=identity.class or fallback or (id==tostring(c.character)and c.class)
  -- a tracked player goes by Steam name as a friend does, as Match History's Played With names them, Steam read by the id another match tied their account to
  local data=type(R)=="table"and R.data;if data then Identity.learn(data)end
- local key=Identity.key(identity);if key and not key:find(":",1,true)then identity.steam_id=identity.steam_id or key end
+ local key=Identity.key(identity);if key then identity.steam_id=identity.steam_id or Identity.steam_id(key)end
  local tracked=data and data.friend_tracking and data.friend_tracking.tracked
  return Roster.label(identity,R,key and tracked and Identity.lookup(tracked,key)and true)
 end

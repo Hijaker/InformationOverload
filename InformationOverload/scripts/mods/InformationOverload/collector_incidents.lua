@@ -295,9 +295,9 @@ return function(mod, api, C, initial)
             if human(player)then
              local person=unit and member(unit)or type(player.character_id)=="function"and player:character_id()
              if person then
-              local key=tostring(person);if type(player.account_id)=="function"then local value=player:account_id();if value then key=tostring(value)end end
+              local key=tostring(person);local account;if type(player.account_id)=="function"then local value=player:account_id();if value then account=tostring(value);key=account end end
               local steam_id,steam_name=SocialNames.steam_identity(player)
-              departure_people[key]={steam_id=steam_id,steam_name=steam_name,key=key,id=tostring(person),name=profile and profile.name or "Operative",class=class,personal=unit~=nil and unit==local_unit(),state=state and field(state,"state_name")or "unknown"}
+              departure_people[key]={account_id=account,steam_id=steam_id,steam_name=steam_name,key=key,id=tostring(person),name=profile and profile.name or "Operative",class=class,personal=unit~=nil and unit==local_unit(),state=state and field(state,"state_name")or "unknown"}
              end
             elseif unit then departure_bots[tostring(unit)]=true end
             if unit and state then observe_control(unit,field(state,"state_name"),false) end
@@ -308,9 +308,9 @@ return function(mod, api, C, initial)
         ClutchTracking.sample(api.tracker().mission,clutch_states,clutch_owner)
         local active=api.tracker().mission
         if active then active.operative_clutches=active.operative_clutches or {}
-         for key,p in pairs(departure_people)do if p.steam_id then
+         for key,p in pairs(departure_people)do if p.account_id or p.steam_id then
           local row=active.operative_clutches[key]or {clutches={episodes=0,seen=false}};active.operative_clutches[key]=row
-          row.character_id=p.id;row.steam_id=p.steam_id;row.steam_name=p.steam_name;row.class=p.class;row.personal=p.personal;row.name=p.name
+          row.character_id=p.id;row.account_id=p.account_id;row.steam_id=p.steam_id;row.steam_name=p.steam_name;row.class=p.class;row.personal=p.personal;row.name=p.name
           if p.personal then row.clutches=active.clutches else local sample={context=active.context,clutches=row.clutches,clutch_bot_recovered=active.clutch_bot_recovered};ClutchTracking.sample(sample,clutch_states,p.id);row.clutches=sample.clutches end
          end end
         end

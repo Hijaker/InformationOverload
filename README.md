@@ -32,7 +32,9 @@
 
 Every mission will now be kept saved, as you play.
 
-Used Power DI before? **Settings › Data › Import From Power DI** brings its finished missions into your Match History.
+Used Power DI, Scores or DOPAMINE before? **Settings › Data › Import From Other Mods** brings their finished missions into your Match History.
+
+Something wrong? **Settings › Help** makes a report, with a note if you like, and sends it, or opens the I/O Discord.
 
 ## What do you want to know?
 

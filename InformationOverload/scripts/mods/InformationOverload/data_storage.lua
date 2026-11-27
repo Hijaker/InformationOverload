@@ -791,7 +791,7 @@ function S:open()
  end
  if not bytes and not backup then self.ready=true
   -- no catalog at all, yet match files from an earlier one are on disk
-  if self.tell and self.a.exists and self.a.exists("Loaded Data")then self.tell("No saved catalog was found, but match files from earlier saves are still in the Loaded Data folder.\nMatch History and records start empty, and those files are left as they are.\nImport Match History in Settings can rebuild them from those files.")end
+  if self.tell and self.a.exists and self.a.exists("Loaded Data")then self.tell("No saved catalog was found, but match files from earlier saves are still in the Loaded Data folder.\nMatch History and records start empty, and those files are left as they are.\nImport I/O Match History in Settings can rebuild them from those files.")end
   return false
  end
  local ok,manifest,values
@@ -804,7 +804,7 @@ function S:open()
    for key in pairs(self.restored or {})do self.dirty[key]=true;self.pending=true end
    for key in pairs(self.lines_due or {})do self.dirty[key]=true;self.pending=true end;self.lines_due=nil
    local resumed=self:open_checkpoint(index==2);self.launch_runs=nil;if index==2 then self.recovered=true;self.pending=true
-    if self.tell then self.tell("The saved catalog could not be read, so its backup from the save before was loaded.\nThe last match saved may be missing from Match History"..(resumed and "." or ", and records are as they were before it.").."\nIts match file is still on disk, and Import Match History in Settings can bring it back."..(resumed and "\nThe mission under way was brought back from its recovery journal." or ""))end
+    if self.tell then self.tell("The saved catalog could not be read, so its backup from the save before was loaded.\nThe last match saved may be missing from Match History"..(resumed and "." or ", and records are as they were before it.").."\nIts match file is still on disk, and Import I/O Match History in Settings can bring it back."..(resumed and "\nThe mission under way was brought back from its recovery journal." or ""))end
    elseif tmp and not(self.a.commit and self.a.commit("index.json",tmp))then self.pending=true else self.index_verified=true end;return true end
  end end
  self.launch_runs=nil
@@ -1336,6 +1336,27 @@ function S.game_adapter()
    if ok and C then win=C end
   end
  end
+ -- Folders are listed through kernel32 too, so no shell window shows and names keep the code page APPDATA is read in; under names of
+ -- I/O's own, so another mod's declarations of the same calls do not clash
+ local find
+ do local ffi=Mods.lua.ffi
+  if ffi then
+   pcall(ffi.cdef,"typedef struct { uint32_t attributes; uint32_t times[6]; uint32_t size_high, size_low, reserved0, reserved1; char name[260]; char short_name[14]; } io_find_data;")
+   pcall(ffi.cdef,'void *io_find_first(const char *pattern, void *data) __asm__("FindFirstFileA");')
+   pcall(ffi.cdef,'int io_find_next(void *handle, void *data) __asm__("FindNextFileA");')
+   pcall(ffi.cdef,'int io_find_close(void *handle) __asm__("FindClose");')
+   local ok,C=pcall(function()local C=ffi.C;return C.io_find_first and C.io_find_next and C.io_find_close and ffi.new("io_find_data")and C end)
+   -- a folder's files and folders by name, nil for one that is not there
+   if ok and C then find=function(dir)
+    local d=ffi.new("io_find_data");local h=C.io_find_first((dir:gsub("/","\\")).."\\*",d)
+    if h==nil or tonumber(ffi.cast("intptr_t",h))==-1 then return nil end
+    local files,dirs={}, {}
+    repeat local n=ffi.string(d.name);if n~="."and n~=".."then if math.floor(tonumber(d.attributes)/16)%2==1 then dirs[#dirs+1]=n else files[#files+1]=n end end
+    until C.io_find_next(h,d)==0
+    C.io_find_close(h);return files,dirs
+   end end
+  end
+ end
  local function windows(path)return (path:gsub("/","\\"))end
  -- INVALID_FILE_ATTRIBUTES, read as unsigned or, where another mod declared it signed, as -1
  local function win_exists(path)local at=tonumber(win.GetFileAttributesA(windows(path)));return at~=nil and at~=0xFFFFFFFF and at~=-1 end
@@ -1423,31 +1444,83 @@ function S.game_adapter()
   if win and a.exists("reconstruction_import")then win.RemoveDirectoryA(windows(full("reconstruction_import")))end
  end
  function a.read(path)local f=io.open(full(path),"rb");if not f then return nil end;local bytes=f:read("*a");f:close();return bytes end
- function a.list(folder)
-  assert(folder=="Import/","Unsupported scan folder")
-  local prefix=full(folder);local command='dir /b /s /a-d "'..prefix:gsub("/","\\")..'*.json" 2>NUL'
+ -- the paths a dir command prints, through a pipe or, where there is none, a file in I/O's own folder
+ local function scan(command)
   local pipe=io.popen and io.popen(command,"r")
   local temporary
   if not pipe then
    temporary="shared/import-scan.txt";assert(directory(temporary),"Cannot prepare local folder scan")
-   os.execute(command..' >"'..full(temporary)..'"');pipe=assert(io.open(full(temporary),"r"),"Local folder scanning is unavailable")
+   -- in brackets, as cmd sends only the last command of a chain to the file otherwise
+   os.execute('('..command..') >"'..full(temporary)..'"');pipe=assert(io.open(full(temporary),"r"),"Local folder scanning is unavailable")
   end
-  local out={};for line in pipe:lines()do local path=line:gsub("\\","/");if path:sub(1,#root):lower()==root:lower()then out[#out+1]=path:sub(#root+1)end end;pipe:close();if temporary then os.remove(full(temporary))end;return out
+  local out={};for line in pipe:lines()do out[#out+1]=(line:gsub("\\","/"))end;pipe:close();if temporary then os.remove(full(temporary))end;return out
  end
+ -- the files under a folder whose names match, with paths from at, a few folders deep at most
+ local function walk(dir,at,match,out,depth)
+  local files,dirs=find(dir);if not files then return out end
+  table.sort(files);table.sort(dirs)
+  for _,n in ipairs(files)do if n:lower():match(match)then out[#out+1]=at..n end end
+  if depth>0 then for _,n in ipairs(dirs)do walk(dir..n.."/",at..n.."/",match,out,depth-1)end end
+  return out
+ end
+ function a.list(folder)
+  assert(folder=="Import/","Unsupported scan folder")
+  if find then return walk(full(folder),folder,"%.json$",{},8)end
+  local out={};for _,path in ipairs(scan('dir /b /s /a-d "'..full(folder):gsub("/","\\")..'*.json" 2>NUL'))do if path:sub(1,#root):lower()==root:lower()then out[#out+1]=path:sub(#root+1)end end;return out
+ end
+ -- other stats mods' saves: only these folders, beside I/O's own folder or copied into its Import folder, and only files named by a number
+ local OTHER={"^dopamine_scores/%d+%.txt$","^scoreboard_history/%d+%.lua$","^scoreboard_history/v2/%d+%.lua$","^scores_history/v1/%d+%.lua$"}
+ local function other(path)
+  if type(path)~="string"or path:find("..",1,true)or path:find(":",1,true)or path:match("^[/\\]")then return false end
+  local low=path:lower();low=low:match("^informationoverload/import/(.+)$")or low
+  for _,p in ipairs(OTHER)do if low:match(p)then return true end end;return false
+ end
+ -- only the fixed folders are looked in; without the FFI, one dir a folder, as a dir naming a missing folder lists nothing for the rest
+ function a.list_other()
+  if find then local out={}
+   for _,top in ipairs({"","InformationOverload/Import/"})do
+    for _,f in ipairs({{"dopamine_scores/","%.txt$"},{"scoreboard_history/","%.lua$"},{"scoreboard_history/v2/","%.lua$"},{"scores_history/v1/","%.lua$"}})do
+     for _,rel in ipairs(walk(base..top..f[1],top..f[1],f[2],{},0))do if other(rel)then out[#out+1]=rel end end
+    end
+   end
+   return out
+  end
+  local parts={};for _,top in ipairs({base,root.."Import/"})do for _,f in ipairs({"dopamine_scores/*.txt","scoreboard_history/*.lua","scores_history/v1/*.lua"})do
+   parts[#parts+1]='dir /b /s /a-d "'..(top..f):gsub("/","\\")..'" 2>NUL'end end
+  local out={};for _,path in ipairs(scan(table.concat(parts," & ")))do
+   if path:sub(1,#base):lower()==base:lower()then local rel=path:sub(#base+1);if other(rel)then out[#out+1]=rel end end
+  end;return out
+ end
+ -- read only, from those folders alone; limit reads just a file's start
+ function a.read_other(path,limit)
+  assert(other(path),"Unsupported save path")
+  local f=io.open(base..path,"rb");if not f then return nil end;local bytes=f:read(limit or "*a");f:close();return bytes
+ end
+ -- the game's console logs for a report: only their folder and only names in the game's own form, listed through kernel32 alone;
+ -- limit reads just a log's end
+ local LOG="^console%-%d%d%d%d%-%d%d%-%d%d%-%d%d%.%d%d%.%d%d%-[%x%-]+%.log$"
+ function a.list_logs()local out={};if not find then return out end;for _,n in ipairs(find(base.."console_logs/")or {})do if n:match(LOG)then out[#out+1]=n end end;return out end
+ function a.read_log(name,limit)
+  assert(type(name)=="string"and name:match(LOG),"Unsupported log name")
+  local f=io.open(base.."console_logs/"..name,"rb");if not f then return nil end
+  local size=f:seek("end")or 0;f:seek("set",limit and size>limit and size-limit or 0);local bytes=f:read("*a");f:close();return bytes,size
+ end
+ function a.path_of(path)return windows(full(path))end
  function a.write(path,bytes)
   if not directory(path)then return false end
   local f=io.open(full(path),"wb");if not f then a.failure="could not write "..path;return false end;local wrote=f:write(bytes);local closed=f:close();if wrote and closed then a.created[path]=true;return true end;os.remove(full(path));a.failure="could not finish writing "..path;return false
  end
  function a.remove(path)return os.remove(full(path))end
  -- A big file is written, read and compared a part at a time, pause() between parts. The open file stays in a.open until it
- -- closes, so a save given up part way closes it before removing the file.
+ -- closes, so a save given up part way closes it before removing the file; a writer that is not the save keeps its file in a slot of its own.
  a.part=256*1024
  function a.abandon()local f=a.open;a.open=nil;if f then pcall(f.close,f)end end
- function a.write_parts(path,bytes,pause)
+ function a.write_parts(path,bytes,pause,slot)
   if not directory(path)then return false end
-  local f=io.open(full(path),"wb");if not f then a.failure="could not write "..path;return false end;a.open=f
+  local box=slot or a
+  local f=io.open(full(path),"wb");if not f then a.failure="could not write "..path;return false end;box.open=f;box.path=full(path)
   local wrote=true;for i=1,#bytes,a.part do wrote=f:write(bytes:sub(i,i+a.part-1));if not wrote then break end;pause()end
-  a.open=nil;local closed=f:close();if wrote and closed then a.created[path]=true;return true end;os.remove(full(path));a.failure="could not finish writing "..path;return false
+  box.open=nil;box.path=nil;local closed=f:close();if wrote and closed then a.created[path]=true;return true end;os.remove(full(path));a.failure="could not finish writing "..path;return false
  end
  function a.read_parts(path,pause)
   local f=io.open(full(path),"rb");if not f then return nil end;a.open=f

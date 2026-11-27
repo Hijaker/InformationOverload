@@ -13,7 +13,8 @@ end
 N.classes={"veteran","zealot","psyker","ogryn","adamant","broker","cryptic"}
 N.armours={"unarmored","armored","berserker","super_armor","resistant","disgustingly_resilient","unknown"}
 function N.patches(tracker)
-    local seen,list={},{}
+    -- the unknown patch, game_patch.lua's P.UNKNOWN, is no patch to pick: its matches show under All Patches only
+    local seen,list={["unverified-patch"]=true},{}
     local function add(p) if p and not seen[p] then seen[p]=true;list[#list+1]=p end end
     for _,row in pairs(tracker.data.rows or {}) do add(row.context.patch) end
     for _,run in ipairs(tracker.data.run_history or {}) do add(run.context.patch) end
