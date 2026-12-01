@@ -179,8 +179,9 @@ local function bw_of(s)local tw=math.min(W(s,MED,gs(MED,12)),114.4);return tw+25
 -- the Strike Team: a tile each across the row, the one shown pressed, a vote under each that runs the mod; two or three tiles show the
 -- modifiers by name, two lay their records side by side under the alone tile's lighter fade
 local TX,TY,TW,TH,CW=139.6,105.6,275.9,282.8,250.4
--- the solo tile darker behind its words at the top and its records at the foot, the picture left clearest between them
-local TEAMFADE,SOLOFADE={{0,.3},{.38,.55},{.62,.9},{1,1}},{{0,.78},{.46,.62},{.62,.35},{.8,.7},{1,.85}}
+-- every tile darker behind its words at the top, a team tile black behind its records at the foot and the solo and 2-player tiles
+-- lighter there, the picture clearest between them
+local TEAMFADE,SOLOFADE={{0,.78},{.36,.6},{.62,.9},{1,1}},{{0,.78},{.46,.62},{.62,.35},{.8,.7},{1,.85}}
 -- each tile's voters by name, in party order
 local function tally(model)
  local who={}
@@ -304,7 +305,6 @@ local function solo_band(model,st)
   put(cut(join({r.games and pl(r.games,"Game Together","Games Together"),(r.won or r.lost)and wl(r.won,r.lost),r.high and "Highest Rank "..r.high},DOT),MED,z11b,room),tx,ry+23.8,room,17,MED,z11b,C.grey,"left",room,"recent"..i..".line")
   ry=ry+53.6
  end
- local fz=gs(REG,11.9);put(cut("Or find an open Strike Team in Party Finder.",REG,fz,hw),hx,ry,hw,17,REG,fz,C.grey,"left",hw,"people.foot")
 end
 
 -- the card head: map, zone and objective, with your best clear on that map at its right
