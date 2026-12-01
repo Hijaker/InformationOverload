@@ -7,6 +7,8 @@ local H=mod:io_dofile(base.."history_presentation")
 local Times=mod:io_dofile(base.."mission_times")
 local Patch=mod:io_dofile(base.."game_patch")
 local Faction=mod:io_dofile(base.."havoc_faction")
+local Private=mod:io_dofile(base.."private_games")
+local Solo=mod:io_dofile(base.."soloplay_matches")
 local O={}
 local DASH="—"
 O.dash=DASH
@@ -24,22 +26,47 @@ local function accepted(run,left_out)
  return c and not run.discarded and not run.hidden_contributions and (left_out or not run.stats_excluded)and not run.data_only and not c.training_history_test and c.difficulty~="psykhanium"and c.difficulty~="TEST ONLY"and type(run.victory)=="boolean"
 end
 O.accepted=accepted
--- the # a match shows: its place among every mission in the order they were played, so a match imported later still reads in date order;
--- the stored number stays as it is, so this one moves when matches are added or deleted
+-- Match History's Private mode: every private game of both modes, counted or not; one kept as data only stays out of every statistic
+local function private(run,left_out)
+ local c=run.context
+ if not (c and c.private_game==true and Private.listed(run))then return false end
+ if not run.data_only then return accepted(run,left_out)end
+ return not run.discarded and not run.hidden_contributions and (left_out or not run.stats_excluded)and not c.training_history_test and c.difficulty~="psykhanium"and c.difficulty~="TEST ONLY"
+end
+O.private=private
+-- the # a match shows: its place among every mission Match History lists, in the order they were played, so a match imported later still
+-- reads in date order; the stored number stays as it is, so this one moves when matches are added or deleted
 local numbered=setmetatable({},{__mode="k"})
 function O.number(tracker,id)
  local d=tracker and tracker.data;local hist=d and d.run_history;if not hist then return id end
  local c=numbered[d];if not (c and c.n==#hist)then
-  local list={};for _,run in ipairs(hist)do if accepted(run,true)then list[#list+1]=run end end
+  local list={};for _,run in ipairs(hist)do if accepted(run,true)or private(run,true)then list[#list+1]=run end end
   table.sort(list,function(a,b)local x,y=tostring(a.started_at or ""),tostring(b.started_at or "");if x~=y then return x<y end;return (a.id or 0)<(b.id or 0)end)
   c={n=#hist,by={}};for i,run in ipairs(list)do if run.id then c.by[run.id]=i end end;numbered[d]=c
  end
  return c.by[id]or id
 end
-function O.runs(tracker)
- local out={};for _,run in ipairs(tracker.data.run_history or {})do if accepted(run)then out[#out+1]=run end end
+local function newest(tracker,keep)
+ local out={};for _,run in ipairs(tracker.data.run_history or {})do if keep(run)then out[#out+1]=run end end
  table.sort(out,function(a,b)local x,y=tostring(a.started_at or ""),tostring(b.started_at or "");if x==y then return (a.id or 0)>(b.id or 0)end;return x>y end)
  return out
+end
+-- the counted matches, newest first
+function O.runs(tracker)return newest(tracker,accepted)end
+-- SoloPlay's history, which Match History lists under Private alone
+local function solo_history(tracker)local s=mod.io_solo_history and mod.io_solo_history();if s and s~=tracker and type(s.data)=="table"then return s end end
+O.solo_history,O.solo_key=solo_history,Solo.key
+local function solo_runs(tracker)local s=solo_history(tracker);local out={};for _,run in ipairs(s and s.data.run_history or {})do if Solo.listed(run)then out[#out+1]=run end end;return out end
+-- the history a match's key names and its number there: a SoloPlay match's key names SoloPlay's history
+function O.owner(tracker,key)local n=Solo.id(key);if n then return solo_history(tracker),n,true end;return tracker,key,false end
+-- Match History's matches, newest first: the counted ones of a mode, or on Private every private game and every SoloPlay match, with
+-- the set of SoloPlay's
+function O.history_runs(tracker,mode)
+ if mode~="private"then return O.runs(tracker)end
+ local out,solo=newest(tracker,private),{};local extra=solo_runs(tracker);if not extra[1]then return out,solo end
+ for _,run in ipairs(extra)do solo[run]=true;out[#out+1]=run end
+ table.sort(out,function(a,b)local x,y=tostring(a.started_at or ""),tostring(b.started_at or "");if x==y then return (a.id or 0)>(b.id or 0)end;return x>y end)
+ return out,solo
 end
 function O.diff_label(c)
  if c.mode=="havoc"then return tonumber(c.difficulty)and "Havoc "..tostring(c.difficulty)or "Havoc"end
@@ -69,14 +96,10 @@ local function streak(data,patch,mode,class)
 end
 function O.defaults(tracker)
  local runs=O.runs(tracker);local patches=Nav.patches(tracker)
- -- pages start on the Preferred Mode while it has any missions, otherwise, or when it is Last Game, on the mode last played
- local mode=Nav.modes()[1];local has=mod:get("preferred_mode")~="last";if has then has=false;for _,run in ipairs(runs)do if run.context.mode==mode then has=true;break end end end
- local d={mode=has and mode or runs[1]and runs[1].context.mode or mode,diff="all",patch=patches[#patches],all_patches=true}
+ -- with nothing picked before, pages start on the mode last played, or Havoc with no missions
+ local d={mode=runs[1]and runs[1].context.mode or "havoc",diff="all",patch=patches[#patches],all_patches=true}
  -- the Mode, Difficulty and Patch last picked come back, each only while it still has missions, the patch only while it is still kept
  local kept=mod:get("io_last_scope")
- -- a Preferred Mode changed in Settings since the last open wins over the mode picked before it
- local pref=tostring(mod:get("preferred_mode"));local seen=mod:get("io_last_scope_pref")
- if seen~=pref and mod.set then if seen~=nil and type(kept)=="table"then kept={patch=kept.patch,all_patches=kept.all_patches};mod:set("io_last_scope",kept)end;mod:set("io_last_scope_pref",pref)end
  if type(kept)=="table"then
   local mode_ok,diff_ok=false,kept.diff=="all"
   for _,run in ipairs(runs)do if run.context.mode==kept.mode then mode_ok=true;if not diff_ok and O.diff_label(run.context)==kept.diff then diff_ok=true end end end
@@ -101,6 +124,15 @@ function O.build(tracker,scope)
   end
  end
  table.sort(m.diffs,function(a,b)return diff_rank(a.label)<diff_rank(b.label)end)
+ -- Match History's Private entry, its runs and difficulties of both modes
+ local pm,pseen={count=0,patch_count=0,diffs={}},{}
+ local function listed(run)local c=run.context;local here=not patch or c.patch==patch;local key=O.diff_label(c)
+  if not pseen[key]then pseen[key]={value=key,label=key,count=0,patch_count=0};pm.diffs[#pm.diffs+1]=pseen[key]end;local d=pseen[key]
+  pm.count=pm.count+1;d.count=d.count+1;if here then pm.patch_count=pm.patch_count+1;d.patch_count=d.patch_count+1 end
+ end
+ for _,run in ipairs(tracker.data.run_history or {})do if private(run)then listed(run)end end
+ for _,run in ipairs(solo_runs(tracker))do listed(run)end
+ table.sort(pm.diffs,function(a,b)return diff_rank(a.label)<diff_rank(b.label)end);m.private=pm
  m.mode_total,m.patch_total=m.mode_counts[mode]or 0,m.patch_counts[mode]or 0;m.scoped=#scoped
  local lr=all[1]
  if lr then local c=lr.context;local faction=c.mode=="havoc"and Faction.label(c.havoc_faction)

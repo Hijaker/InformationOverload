@@ -9,6 +9,9 @@ return function(mod)
  -- which stand 20 out from the bar
  local NODE,H,GAP,PIC_W,PIC_H="play_button",84,26,108,54
  local WHITE,LABEL,SHADOW,TRACK={255,218,228,210},{255,117,126,110},{150,0,0,0},{46,255,255,255}
+ -- an arrow under the mouse: brighter, with a soft gold glow round it
+ local BRIGHT,GLOW={255,255,255,255},{55,255,226,160}
+ local HALO={{-2,0},{2,0},{0,-2},{0,2},{-3,-1},{3,1},{-1,3},{1,-3}}
  local FADE=.3
  -- the slide strip: its ticks 8 apart, their top 12 up from the bar's foot, under the line below the headline
  local STRIP_GAP,STRIP_UP=8,12
@@ -63,8 +66,12 @@ return function(mod)
   return widget("io_news_bar_picture",{pass("texture_uv",PICTURE,"picture",{material_values={},uvs={{0,0},{1,1}},offset={0,0,42},size={PIC_W,PIC_H},color={255,255,255,255}})},PIC_W)
  end
  local function rect(r,x,y,w,h,c,z)Renderer.draw_rect(r,Vector3(x,y,z or 50),Vector2(w,h),c)end
- -- a small arrow pointing left or right, its rows widest in the middle
- local function arrow(r,x,y,dir,c)for j=-8,6,2 do local w=9-math.abs(j+1);rect(r,dir>0 and x-4 or x+5-w,y+j,w,2,c,51)end end
+ -- an arrow pointing left or right, its rows widest in the middle; lit, it glows
+ local function shape(r,x,y,dir,c,z)for j=-12,10,2 do local w=13-math.abs(j+1);rect(r,dir>0 and x-4 or x+5-w,y+j,w,2,c,z)end end
+ local function arrow(r,x,y,dir,c,lit)
+  if lit then for _,o in ipairs(HALO)do shape(r,x+o[1],y+o[2],dir,GLOW,50)end end
+  shape(r,x,y,dir,lit and BRIGHT or c,51)
+ end
  local function faded(c,a,out)out[1],out[2],out[3],out[4]=c[1]*a,c[2],c[3],c[4];return out end
  local tint={0,0,0,0}
  -- a line cut short to its room, as the game cuts one; width in UI units and the font at its unscaled size
@@ -95,11 +102,13 @@ return function(mod)
   local over=mx~=nil and mx>=x and mx<=x+w and my>=y and my<=y+H
   if over and not state.over then sound("default_mouse_hover")end;state.over=over
   local ax=x+w-34
+  -- the arrows' reach: the top half of the bar and a little more, round each arrow
+  local reach=n>1 and over and my<=y+H/2+6
+  local on_left,on_right=reach and mx>=ax-44 and mx<=ax-18,reach and mx>=ax-4 and mx<=ax+20
   local function step(dir)news:_change_slide_in_direction(dir);sound("default_click")end
   local function get(name)if input and name then local ok,v=pcall(input.get,input,name);return ok and v end end
   if over and get("left_pressed")==true then
-   local arrows=n>1 and my<=y+H/2
-   if arrows and mx>=ax-42 and mx<=ax-18 then step(-1)elseif arrows and mx>=ax-6 and mx<=ax+18 then step(1)
+   if on_left then step(-1)elseif on_right then step(1)
    elseif not news.can_open_view or news:can_open_view()then sound("default_click");news:view_requested()end
   end
   -- a controller steps and opens with the card's own buttons
@@ -134,7 +143,7 @@ return function(mod)
   else words(renderer,title,24,tx,y+(H-30)/2,tw,WHITE,a,k)end
   -- the arrows, and one tick a slide in a strip along the foot under the words, the one showing filling on the card's clock
   if n>1 then
-   local ac=over and WHITE or LABEL;arrow(renderer,ax-30,y+30,-1,ac);arrow(renderer,ax+6,y+30,1,ac)
+   local ac=over and WHITE or LABEL;arrow(renderer,ax-30,y+30,-1,ac,on_left);arrow(renderer,ax+6,y+30,1,ac,on_right)
    local gap=STRIP_GAP;local tick=(x+w-20-tx-(n-1)*gap)/n;local ty=y+H-STRIP_UP
    for i=1,n do rect(renderer,tx+(i-1)*(tick+gap),ty,tick,5,TRACK,50)end
    local p=math.max(0,math.min(1,(news._slide_time or 0)/settings_time()))

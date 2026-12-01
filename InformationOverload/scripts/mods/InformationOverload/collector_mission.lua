@@ -8,6 +8,9 @@ return function(mod,api,C,deps)
     local finish_compact,reset_down_seen,set_control_states=deps.finish_compact,deps.reset_down_seen,deps.set_control_states
     local invoke=deps.invoke
     local Timing=deps.Timing
+    local Private=mod.io_dofile and mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/private_games")
+    -- a private game is kept as data only unless Count Private Games is on
+    local function held(c)if Private then return Private.held(c)end;return c.private_game==true end
     local function stored_set(key,value)if mod.io_data_set then mod.io_data_set(key,value)else mod:set(key,value,false)end end
     -- the records a mission set, by the key of their rows, which a relaunch builds again, so a mission brought back from its checkpoint names
     -- its match on them as it would without a crash; only a row's highest value in the mission can still be its best, so that one is kept
@@ -138,14 +141,15 @@ return function(mod,api,C,deps)
         finish_compact(m)
         -- the result goes into the mission's checkpoint, written now in one go, so the save of its match can spread over frames: a crash
         -- before that save commits brings the mission back as it ended, not as its checkpoint from up to a minute before
-        if m.context.private_game==true then m.private_review_victory=outcome=="won"else m.finished_victory=outcome=="won"end
+        local private=held(m.context)
+        if private then m.private_review_victory=outcome=="won"else m.finished_victory=outcome=="won"end
         if api.keep_result then api.keep_result()end
         api.save()
-        if tracker.mission.full and not m.context.private_game then
+        if tracker.mission.full and not private then
             tracker:finish_mission(true, outcome == "won", false); api.save()
             if outcome=="won"then completed_timing={id=tracker.data.run_sequence,markers=m.completion_markers};if Managers.time then local t=Managers.time:time("main");if type(t)=="number"then completed_timing.main=t;completed_timing.seconds=m.completion_markers and m.completion_markers.result_notification end end end
         else
-            pending_result = {mission = tracker.mission, victory = outcome == "won",private_review=m.context.private_game==true}
+            pending_result = {mission = tracker.mission, victory = outcome == "won",private_review=private}
             if pending_result.private_review then m.private_review_victory=pending_result.victory end
             tracker.mission = nil
             -- nothing asks: a late join or a rejoin counts like any mission, and a private game is kept as data only; Match History deletes either
@@ -219,6 +223,8 @@ return function(mod,api,C,deps)
     -- a private game is kept as data only, with its result: out of the win and loss streaks, as any data-only run
     function C:save_private()
         local result=pending_result;if not result or not result.private_review then return false end
+        -- one waiting since before Count Private Games was switched on counts as any other
+        if Private and Private.on()then result.private_review=nil;return self:count_partial()end
         local m=result.mission;m.data_only=true
         finish_compact(m);api.tracker():save_run(m,result.victory)
         pending_result=nil;if mod.set then stored_set("unfinished_run_v1",nil)end;api.save(true,true)
@@ -230,7 +236,7 @@ return function(mod,api,C,deps)
     function C:settle_pending()
         local result=pending_result;if not result or api.tracker().mission or not api.enabled()then return false end
         if result.private_review then return self:save_private()end
-        if result.interrupted then if api.in_hub and api.in_hub()then return self:save_interrupted(result.mission.context.private_game==true)end;return false end
+        if result.interrupted then if api.in_hub and api.in_hub()then return self:save_interrupted(held(result.mission.context))end;return false end
         if result.tried then pending_result=nil;if mod.set then stored_set("unfinished_run_v1",nil)end;return false end
         result.tried=true;return self:count_partial()
     end

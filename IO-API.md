@@ -92,7 +92,7 @@ A number doesn't mean a slot. `api.player_damage(1)` finds no one.
 local live, history = api.revision()
 ```
 
-Two numbers that only ever go up. `live` goes up when anything `squad()`, `player_damage()`, `roster()`, `whoami()` or `streaks()` would show has changed: damage, kills, downs, deaths, who's in the squad, your streaks. `history` goes up when a match is saved, deleted or recounted, a clear time is edited, history is rebuilt, imported or restored, or the Boss timing setting or Imported Matches Count For Records is changed.
+Two numbers that only ever go up. `live` goes up when anything `squad()`, `player_damage()`, `roster()`, `whoami()` or `streaks()` would show has changed: damage, kills, downs, deaths, who's in the squad, your streaks. `history` goes up when a match is saved, deleted or recounted, a clear time is edited, history is rebuilt, imported or restored, or the Boss timing setting, Imported Matches Count For Records or Count Private Games is changed.
 
 `mission()`'s `tracked_seconds` counts up until the mission is won, or the boss dies with Boss timing on, without moving `live`, so read `mission()` directly when you want a timer.
 
@@ -257,7 +257,7 @@ Each match in `matches`:
 | `damage.own_reported` | your damage with overkill: `0` if you dealt none, `nil` only if the match kept no damage figures at all |
 | `run_kind` | `"full"` for a whole mission, `"late_join"` when I/O joined partway, `"partial_unknown"` for a partial Havoc mission it can't tell apart, `"early_leave"` when you left, `"rejoined"` for a mission you left and came back to |
 
-Only matches I/O counts in its own statistics are listed. Missions you left, late joins and rejoins are included, marked by `run_kind` and `full`, unless your Counting settings leave them out. What isn't listed (private games, discarded or hidden matches, matches your Counting settings exclude, and games with no result) is counted in `excluded`.
+Only matches I/O counts in its own statistics are listed. Missions you left, late joins and rejoins are included, marked by `run_kind` and `full`, unless your Counting settings leave them out. What isn't listed (private games, unless the player switches on Count Private Games (the setting `count_private_games`), discarded or hidden matches, matches your Counting settings exclude, and games with no result) is counted in `excluded`.
 
 SoloPlay matches are kept separately and don't appear here.
 
@@ -344,7 +344,7 @@ When they come:
 - `mission_end` comes when I/O finishes the match: right at the end for one you played through, or once you're back in the Mourningstar for one you left.
 - If you rejoin a mission straight after a crash, before getting back to the Mourningstar, no second `mission_start` is sent and one `mission_end` comes at the end.
 - If the part you left was already finished in the Mourningstar, rejoining sends `mission_start` again. I/O then joins the two parts into one match, and the second `mission_end` gives the joined match's id. The id the first `mission_end` gave no longer names a match.
-- The Psykhanium sends neither. Private games send `mission_start` but no `mission_end`, as I/O doesn't keep them as matches.
+- The Psykhanium sends neither. Private games send `mission_start` but no `mission_end`, as I/O doesn't keep them as matches, unless Count Private Games is on, when they end as any other match.
 - After a mods reload you need to call `on` again.
 
 ### reader

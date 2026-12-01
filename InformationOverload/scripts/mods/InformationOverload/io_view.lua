@@ -67,7 +67,10 @@ function View:_tracker()
 end
 function View:_revision()
  local tracker=self:_tracker();local data=tracker and tracker.data or {}
+ -- SoloPlay's history too, which Match History lists under Private
+ local solo=mod.io_solo_history and mod.io_solo_history();local sd=solo and solo~=tracker and solo.data
  return tostring(data.run_sequence)..":"..tostring(data.history_policy_revision)..":"..tostring(data.friend_tracking_revision)..":"..tostring(tracker and tracker.data)..":"..tostring(mod.io_times_revision)
+  ..(sd and ":"..tostring(sd)..":"..tostring(sd.run_sequence)..":"..#(sd.run_history or {})or "")
 end
 -- what the Overview model is built from besides the history: the mode and patch, two display options and the history's revision
 function View:_inputs()
@@ -559,20 +562,25 @@ function View:_options(popup,x,y,w,options,pick)
   self:_hit("popup",ox+1,oy,w-2,30,function()self.dd=nil;pick(o.value)end,{bg=C.fill_h})
  end
 end
--- allow_all gives the page an All Patches entry, kept apart from the patch the other pages use; a page whose figures count every difficulty shows Difficulty dimmed at N/A
-function View:_scope(base,popup,m,allow_all,no_diff)
+-- allow_all gives the page an All Patches entry, kept apart from the patch the other pages use; a page whose figures count every difficulty shows Difficulty dimmed at N/A;
+-- private gives Match History its Private entry, with a Difficulty of its own, so the other pages keep the real mode and difficulty last picked
+function View:_scope(base,popup,m,allow_all,no_diff,private)
  local s=self.scope;local runs=function(n)n=n or 0;return n..(n==1 and " Run"or " Runs")end
  -- what is picked is kept, so the pages open on it next time
  local function keep()if mod.set then mod:set("io_last_scope",{mode=s.mode,diff=s.diff,patch=s.patch,all_patches=s.all_patches})end end
  -- the runs counted are the Patch picked's, every patch's only on All Patches
  local every=allow_all and s.all_patches;local counts,total=m.mode_counts,m.mode_total;if not every then counts,total=m.patch_counts or {},m.patch_total end
- local modes={}
- for _,mode in ipairs({"havoc","non-havoc"})do modes[#modes+1]={value=mode,current=s.mode,label=Overview.mode_names[mode],n=runs(counts[mode])}end
- self:_dropdown(base,popup,"mode",100,200,"Mode:",Overview.mode_names[s.mode]or DASH,modes,function(v)s.mode=v;s.diff="all";keep()end)
+ local modes={};local pm=private and m.private;local on=pm and s.private==true;local mode_now=on and "private"or s.mode
+ for _,mode in ipairs({"havoc","non-havoc"})do modes[#modes+1]={value=mode,current=mode_now,label=Overview.mode_names[mode],n=runs(counts[mode])}end
+ if pm then modes[#modes+1]={value="private",current=mode_now,label="Private",n=runs(every and pm.count or pm.patch_count)}end
+ self:_dropdown(base,popup,"mode",100,200,"Mode:",on and "Private"or Overview.mode_names[s.mode]or DASH,modes,function(v)
+  if v=="private"then s.private=true;s.pdiff="all"else s.private=nil;s.mode=v;s.diff="all";keep()end end)
  if no_diff then self:_dropdown(base,popup,"diff",310,290,"Difficulty:","N/A")else
-  local all=s.mode=="havoc"and "All Havoc"or "All";local diffs={{value="all",current=s.diff,label=all,n=runs(total)}};local shown=all
-  for _,d in ipairs(m.diffs)do diffs[#diffs+1]={value=d.value,current=s.diff,label=d.label,n=runs(every and d.count or d.patch_count),ind=true};if d.value==s.diff then shown=d.label end end
-  self:_dropdown(base,popup,"diff",310,290,"Difficulty:",shown,diffs,function(v)s.diff=v;keep()end)
+  local cur,list,n,all=s.diff,m.diffs,total,s.mode=="havoc"and "All Havoc"or "All"
+  if on then cur,list,n,all=s.pdiff or "all",pm.diffs,every and pm.count or pm.patch_count,"All"end
+  local diffs={{value="all",current=cur,label=all,n=runs(n)}};local shown=all
+  for _,d in ipairs(list)do diffs[#diffs+1]={value=d.value,current=cur,label=d.label,n=runs(every and d.count or d.patch_count),ind=true};if d.value==cur then shown=d.label end end
+  self:_dropdown(base,popup,"diff",310,290,"Difficulty:",shown,diffs,function(v)if on then s.pdiff=v else s.diff=v;keep()end end)
  end
  local cur=every and "all"or s.patch;local patches={}
  if allow_all then patches[1]={value="all",current=cur,label="All Patches"}end
@@ -598,7 +606,7 @@ function View:_overview(cv,popup)
  self:_scope(cv,popup,m,nil,true)
  local L,R,W=D.left,D.col2,D.col
  local mode=Overview.mode_names[self.scope.mode]
- local open_history=function()self.io_hist_tab=nil;self:_go("history")end
+ local open_history=function()self.io_hist_tab=nil;self.scope.private=nil;self:_go("history")end
  -- a best opens its mission, as the Records page opens one
  local open_run=function(id)self.io_params=self.io_params or {};self.io_params.run=id;self.io_tab="overview";if self.scroll then self.scroll.run=0 end;self:_go("run")end
  local function row_of(rows,label)for _,r in ipairs(rows)do if r[1]==label then return r end end;return {}end

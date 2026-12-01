@@ -54,15 +54,18 @@ local function id_card(view,cv,ch,y)
  end
  return yy+th+16-y
 end
+-- the ten that downed you most, and Show All for the rest
+local TOP=10
 local function down_card(view,cv,ch,y)
  local x,yy=R,y+45;local E=ch.enemies;local N=#ch.runs
+ local all=view.io_dossier_all==ch.id;local shown=all and #E or math.min(#E,TOP)
  if #E==0 then
   local t=#ch.leth_runs>0 and "Nothing downed you in "..P.plural(#ch.leth_runs,"mission").." on file."or "The match files for these missions keep no record of what downed you."
   for _,l in ipairs(P.wrap(view,t,14,W-60,F.medium))do cv:text(l,x+36,yy,W-50,20,14,C.muted,"left",F.medium);yy=yy+20 end
   return yy+14-y
  end
  local mx=0;for _,e in ipairs(E)do mx=math.max(mx,view:_w(e.n,16))end;mx=x+math.min(290,mx+50)
- for _,e in ipairs(E)do
+ for i=1,shown do local e=E[i]
   view:_jump(cv,x+8,yy+4,P.open_run(view,e.runs[#e.runs]))
   cv:text(e.n,x+36,yy,250,30,16,C.value)
   local how={};if e.down>0 then how[#how+1]="Downed "..P.times(e.down)end;if e.death>0 then how[#how+1]="Killed You "..P.times(e.death)end
@@ -72,7 +75,9 @@ local function down_card(view,cv,ch,y)
  end
  yy=yy+12
  cv.z=5;cv:edges(x+37,yy+4,10,10,1,C.label);cv:text("Down",x+53,yy,60,18,14,C.label)
- local dx=x+53+view:_w("Down",14)+16;cv:rect(dx,yy+4,10,10,C.bad);cv:text("Death",dx+16,yy,60,18,14,C.label);yy=yy+24
+ local dx=x+53+view:_w("Down",14)+16;cv:rect(dx,yy+4,10,10,C.bad);cv:text("Death",dx+16,yy,60,18,14,C.label)
+ if #E>TOP then P.button(view,cv,x+W-173,yy-6,150,30,all and "Show Fewer"or "Show All "..#E,function()view.io_dossier_all=not all and ch.id or nil end);yy=yy+8 end
+ yy=yy+24
  local notes={}
  local L2=#ch.leth_runs;if L2>0 and L2<N then notes[#notes+1]="From "..L2.." of "..N.." missions. "..(N-L2==1 and "The older match file keeps"or "The "..(N-L2).." older match files keep").." no causes."end
  if ch.leth_two then notes[#notes+1]="An event with two causes is listed under both, so the rows can add up to more than the total."end
