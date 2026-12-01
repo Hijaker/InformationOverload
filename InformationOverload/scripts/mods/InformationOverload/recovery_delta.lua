@@ -29,6 +29,14 @@ function D.capture(before,current,touched)
  end
  visit(before or {},current or {});return out
 end
+-- a write inside a record row, a weapon's BLO store or one of its rows the baseline does not hold: it cannot make one, as it holds no context
+local function unmade(t,p)
+ if p[1]=="rows"then return #p>2 and type((t.rows or {})[p[2]])~="table"end
+ if p[1]~="blo_weapons"or #p<4 then return false end
+ local s=type(t.blo_weapons)=="table"and type(t.blo_weapons[p[2]])=="table"and t.blo_weapons[p[2]][p[3]]
+ if type(s)~="table"then return true end
+ return p[4]=="rows"and #p>5 and type((s.rows or {})[p[5]])~="table"
+end
 function D.apply(before,delta,history)
  assert(type(delta)=="table"and delta.version==1,"Unsupported recovery progress")
  local out={};for k,v in pairs(before or {})do if k~="run_history"then out[k]=copy(v)end end
@@ -37,8 +45,8 @@ function D.apply(before,delta,history)
   assert(type(path)=="table"and #path>0 and path[1]~="run_history","Invalid recovery path")
   local t=out;for i=1,#path-1 do local k=path[i];if type(t[k])~="table"then t[k]={}end;t=t[k]end;return t,path[#path]
  end
- for _,entry in ipairs(delta.set or {})do local t,k=parent(entry.path);t[k]=copy(entry.value)end
- for _,path in ipairs(delta.remove or {})do local t,k=parent(path);t[k]=nil end
+ for _,entry in ipairs(delta.set or {})do if not unmade(out,entry.path)then local t,k=parent(entry.path);t[k]=copy(entry.value)end end
+ for _,path in ipairs(delta.remove or {})do if not unmade(out,path)then local t,k=parent(path);t[k]=nil end end
  return out
 end
 return D

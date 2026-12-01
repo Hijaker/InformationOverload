@@ -64,8 +64,10 @@ return function(mod,api,collectors)
  M.shown=shown
  local function briefing(view,renderer,o,dt,t)
   local ui=Managers.ui;local pad=ui and ui.using_cursor_navigation and not ui:using_cursor_navigation()
-  local card;if not pad then for _,w in ipairs(view._mission_widgets or {})do local c=w.content;local hs=c and c.hotspot
-   if w.visible~=false and c.mission and hs and hs.is_hover then card=w;break end end end
+  -- a tile clicked to lock in its mission puts the briefing away at once, so the game's own details show
+  local card,picked;if not pad then for _,w in ipairs(view._mission_widgets or {})do local c=w.content;local hs=c and c.hotspot
+   if w.visible~=false and c.mission and hs and hs.is_hover then if hs.is_selected then picked=true else card=w end;break end end end
+  if picked then hide();return end
   local ops;if card then local mission=card.content.mission;Brief=Brief or mod:io_dofile(base.."board_briefing")
    ops=mission.map and laid(mission.map,Brief.board_diff(view,mission),o,renderer)end
   t=t or 0;dt=dt or 0

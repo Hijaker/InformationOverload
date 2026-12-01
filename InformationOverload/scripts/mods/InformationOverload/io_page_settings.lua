@@ -14,6 +14,7 @@ local Icons=mod:io_dofile(base.."io_icons")
 local Popup=mod:io_dofile(base.."io_popup")
 local Note=mod:io_dofile(base.."io_note")
 local Imported=mod:io_dofile(base.."imported_records")
+local Private=mod:io_dofile(base.."private_games")
 -- the switch under Import From Other Mods
 local IMPORTED_TITLE="Imported Matches Count For Records"
 local IMPORTED_HELP="Lets imported matches from other mods hold records and bests, their estimated times included."
@@ -59,10 +60,6 @@ local function display(view,cv,popup_cv,y)
  local leave=Nav.show_leave_abuse()
  h=h+row(view,cv,y+h,"Name Leave Abusers","Lists who left and rejoined in Havoc to escape a Trapper net, a knock-off or a death, under Team › Fun. Off shows counts only.",nil,
   toggle(view,cv,leave,function()mod:set("show_leave_abuse",not leave,true)end))
- local pm=mod:get("preferred_mode");pm=(pm=="non-havoc"or pm=="last")and pm or "havoc"
- local modes={{value="havoc",label="Havoc",current=pm},{value="non-havoc",label="Non-Havoc",current=pm},{value="last",label="Last Game",current=pm}}
- h=h+row(view,cv,y+h,"Preferred Mode","The mode every page starts on. Last Game starts on the mode of your last mission.",nil,function(ry)
-  P.select(view,cv,popup_cv,"set_mode",RX-280,ry+14,280, pm=="non-havoc"and "Non-Havoc"or pm=="last"and "Last Game"or "Havoc",modes,function(v)mod:set("preferred_mode",v,true)end)end)
  local keep=mod:get("keep_page_place")==true
  h=h+row(view,cv,y+h,"Pages Keep Your Place","Moving to another page and back keeps where you were inside it. Off, a page always opens at its start. Clicking the page you are on takes you to its start either way.",nil,
   toggle(view,cv,keep,function()mod:set("keep_page_place",not keep,true)end))
@@ -213,9 +210,11 @@ local function counting(view,cv,popup_cv,y)
   h=h+row(view,cv,y+h,e[2],e[3],nil,toggle(view,cv,policy[e[1]]~=false,function()if mod.io_toggle_history_policy then mod.io_toggle_history_policy(e[1])end end))
  end
  h=h+row(view,cv,y+h,"Boss Maps: Time To The Boss Death","On boss maps, the clear time stops when the final boss dies.",nil,toggle(view,cv,o.boss_map_timing==true,function()set_opt("boss_map_timing",not o.boss_map_timing)end))
- h=h+imported_row(view,cv,y+h)
  local tracked=mod:get("friend_stats_scope")~="off"
  h=h+row(view,cv,y+h,"Stats For Tracked Players","Keep stats for the players you track, as well as for your Steam friends.",nil,toggle(view,cv,tracked,function()mod:set("friend_stats_scope",tracked and "off"or "friends",true)end))
+ local private=Private.on()
+ h=h+row(view,cv,y+h,"Count Private Games","Counts your private games like any other match, in records, stats and streaks.",nil,toggle(view,cv,private,function()mod:set(Private.KEY,not private,true)end))
+ h=h+imported_row(view,cv,y+h)
  return h,"Counting"
 end
 -- each teammate's missions with you and the newest one's start, under every key a row names them by
@@ -268,17 +267,18 @@ local function tracked_players(view,cv,popup_cv,y,tracker)
  end
  return h,"Tracked Players"
 end
--- the board and Let Teammates Start Your Assignment on until turned off, Auto-Claim Weekly Rewards off until turned on; the two under the board
--- act only while it runs, so they are dimmed and shut while it is off
-local UNDER_BOARD={{"havoc_allow_remote_start","Let Teammates Start Your Assignment","Teammates on the Havoc Board can start the mission vote on your Assignment once you have voted for it yourself.",true},
- {"havoc_auto_claim","Auto-Claim Weekly Rewards","Claims your Havoc weekly reward cache for you when you reach the Mourningstar.",false}}
+-- Auto-Claim Weekly Rewards off until turned on, the rest on until turned off; Let Teammates Start Your Assignment acts only while
+-- the board runs, so it alone is dimmed and shut while the board is off
+local HAVOC_ROWS={{"havoc_allow_remote_start","Let Teammates Start Your Assignment","Teammates on the Havoc Board can start the mission vote on your Assignment once you have voted for it yourself.",true,true},
+ {"havoc_auto_claim","Auto-Claim Weekly Rewards","Claims your Havoc weekly reward cache for you when you reach the Mourningstar.",false},
+ {"havoc_map_screenshots","Extra Map Screenshots","Fades through multiple extra screenshots of the currently selected mission, use LMB and RMB to flip through them manually.",true}}
 local function havoc_board(view,cv,popup_cv,y)
- -- with the Havoc screen off on the Screens tab the board and the two under it are shut too
- local screen=Screens.on("havoc");local board=mod:get("havoc_board")~=false;local live=board and screen
- local h=45+row(view,cv,y+45,"Havoc Board","Shares your Havoc Assignment and votes with Strike Team members running I/O, and shows you theirs.",nil,
+ -- with the Havoc screen off on the Screens tab all four are shut
+ local screen=Screens.on("havoc");local board=mod:get("havoc_board")~=false
+ local h=45+row(view,cv,y+45,"Strike Team Sharing","Shares your Havoc Assignment and votes with Strike Team members running I/O, and shows you theirs.",nil,
   toggle(view,cv,board,function()mod:set("havoc_board",not board,true)end,not screen),nil,not screen)
- for _,r in ipairs(UNDER_BOARD)do local v=mod:get(r[1]);local on=v==true or v==nil and r[4]
-  h=h+row(view,cv,y+h,r[2],r[3],nil,toggle(view,cv,on,function()mod:set(r[1],not on,true)end,not live),nil,not live)
+ for _,r in ipairs(HAVOC_ROWS)do local v=mod:get(r[1]);local on=v==true or v==nil and r[4];local open=screen and(board or not r[5])
+  h=h+row(view,cv,y+h,r[2],r[3],nil,toggle(view,cv,on,function()mod:set(r[1],not on,true)end,not open),nil,not open)
  end
  return h,NAME.havoc
 end
@@ -300,15 +300,17 @@ local function help(view,cv,popup_cv,y)
  -- a button that holds I/O's cog, turning, while its report is made or sent, as Import From Other Mods does while it reads
  local function cog(by)view.redraw_at=(view.now or 0)+.05;mod.io_cog_rects=mod.io_cog_rects or mod:io_dofile(base.."io_intro").RECTS
   P.button(view,cv,RX-160,by,160,34,"",nil,{dis=true});cv:cog(mod.io_cog_rects,RX-80,by+17,26,((view.now or 0)*120)%360,C.gold)end
- -- the Discord first, then the report
- local h=45+row(view,cv,y+45,"Discord","Ask for help, report a problem or follow I/O's news on its Discord.",nil,
+ -- the tutorial first, then the Discord, then the report; Reset Tutorial plays the first-open intro and the End Screen tip again, as /io_intro does
+ local h=45+row(view,cv,y+45,"Reset Tutorial",view.io_tutorial_reset and "The intro plays the next time I/O opens, and its tip shows on the next End Screen."or "Plays the first-open intro and the End Screen tip again.",nil,
+  button(view,cv,160,"Reset Tutorial",not view.io_tutorial_reset and function()mod:set("intro_seen",nil);mod:set("endscreen_debrief_tip_seen",nil);mod.io_intro_broken=nil;view.io_tutorial_reset=true end or nil,{dis=view.io_tutorial_reset==true}))
+ h=h+row(view,cv,y+h,"Discord","Ask for help, report a problem or follow I/O's news on its Discord.",nil,
   button(view,cv,160,"Open Discord",R and R.discord and function()R.discord()end or nil,{dis=not (R and R.discord)}))
  h=h+row(view,cv,y+h,"Make Report",{st.stage=="make"and "Making the report"..dots or "If something looks wrong, make a report and send it.",
   "A report holds your last five matches and game logs. Plus an optional note.","Players names and account ids are taken out and not sent to the cloud."},nil,
   st.stage=="make"and function(ry,rh)cog(ry+math.floor((rh-34)/2))end or button(view,cv,160,"Make Report",not busy and function()
    view.io_modal=Note.new(view,{make=function(note)local ok,why=R.make(note);if not ok and mod.io_notify then mod.io_notify(why)end end})end or nil,{dis=busy}))
  local first=st.stage=="send"and "Sending the report"..dots or rep and rep.name..", "..size(rep.size).."."or "No report made yet."
- local second=st.said or "It is only sent when you press Send Report."
+ local second=st.said or "Send report file to cloud and receive a code you can quote if you would like to chase the issue."
  -- wrapped short of both buttons
  local lines={};for _,s in ipairs({first,second})do for _,l in ipairs(P.wrap(view,s,14,math.min(1000,RX-370-(X+36)),F.medium))do lines[#lines+1]=l end end
  local can=rep and not busy and not st.sent

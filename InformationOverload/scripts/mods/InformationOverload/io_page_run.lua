@@ -381,14 +381,16 @@ end
 return function(view,cv,popup)
  local tracker=view:_tracker();local model=view.model
  local last=view.page=="last";local id;if last then id=model and model.last and model.last.id else id=view.io_params and view.io_params.run end
+ -- a SoloPlay match listed under Private is read from SoloPlay's history, and deleted from it by its key
+ local key,solo=id,nil;tracker,id,solo=Overview.owner(tracker,id)
  local run,index
  if tracker and id then run,index=find(tracker,id)end
- if not run then local h=tracker and tracker.data and tracker.data.run_history or {};local id=view.io_params and view.io_params.run;local gone=id~=nil and #h>0
-  for _,r in ipairs(h)do if r.id==id then gone=false;break end end
+ if not run then local pt,pid=Overview.owner(view:_tracker(),view.io_params and view.io_params.run);local h=pt and pt.data and pt.data.run_history or {};local gone=pid~=nil and #h>0
+  for _,r in ipairs(h)do if r.id==pid then gone=false;break end end
   view:_card(cv,D.left,D.row2,D.width,92,gone and "This Match Is No Longer In Match History" or "No Missions Recorded Yet");return end
  local okm,m,avail=pcall(function()return shape(tracker,run),available(run)end)
  if not okm then view:_card(cv,D.left,D.row2,D.width,92,"This Match File Could Not Be Read");local said=view.page.."|"..tostring(m);if view.io_said~=said then view.io_said=said;mod:error("I/O %s: %s",view.page,tostring(m))end;return end
- local st=view.io_run_sel;if not st or st.id~=run.id then st={id=run.id};view.io_run_sel=st end
+ local st=view.io_run_sel;if not st or st.id~=key then st={id=key};view.io_run_sel=st end
  view.io_tab=view.io_tab or "overview";if not avail[view.io_tab]then view.io_tab="overview"end
  local label="Overview";for _,t in ipairs(TABS)do if t[1]==view.io_tab then label=t[2]end end
  local function reset()if view.scroll then view.scroll[view.page]=0 end end
@@ -403,8 +405,8 @@ return function(view,cv,popup)
   if held then view.redraw_at=math.min(view.redraw_at or math.huge,(view.now or 0)+.5)end
   view:_ctl(cv,"base",D.right-150,D.top,150,34,not held and function()
    local event=Managers.event;if not event then return end
-   local selected=run.id
-   event:trigger("event_show_ui_popup",{title_text_unlocalized="Delete Match",description_text_unlocalized="Delete this match and rebuild records and streaks from the remaining Match History?\n\nThis cannot be undone.",options={
+   local selected=key
+   event:trigger("event_show_ui_popup",{title_text_unlocalized="Delete Match",description_text_unlocalized=(solo and "Delete this SoloPlay match?"or "Delete this match and rebuild records and streaks from the remaining Match History?").."\n\nThis cannot be undone.",options={
     {text="Delete Match",no_localization=true,close_on_pressed=true,callback=function()
      local ok,reason=mod.io_delete_match(selected)
      -- back to Match History without leaving the deleted mission behind it for Back

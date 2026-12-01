@@ -5,11 +5,7 @@ function N.show_leave_abuse()
  local mod=type(get_mod)=="function"and get_mod("information_overload")
  return not mod or not mod.get or mod:get("show_leave_abuse")~=false
 end
-function N.modes()
- local mod=type(get_mod)=="function" and get_mod("information_overload")
- local selected=mod and type(mod.get)=="function" and mod:get("preferred_mode")
- return selected=="non-havoc"and {"non-havoc","havoc"}or {"havoc","non-havoc"}
-end
+function N.modes()return {"havoc","non-havoc"}end
 N.classes={"veteran","zealot","psyker","ogryn","adamant","broker","cryptic"}
 N.armours={"unarmored","armored","berserker","super_armor","resistant","disgustingly_resilient","unknown"}
 function N.patches(tracker)

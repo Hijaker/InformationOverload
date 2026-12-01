@@ -12,12 +12,20 @@ local TABS={{"results","Results"},{"damage","Damage"},{"kills","Kills"},{"deaths
 local X,W,CX,CW=D.left,D.width,D.left+25,D.width-50
 local function name_of(tracker,r)return tracker:run_mission_name(r.context)end
 local function result(r)return r.victory and "Victory"or "Defeat"end
-local function vcard(view,cv,y,id,title,sub,chart_h,chart,tabled,jump)
- local tbl=K.view_of(view,id)=="table";local cols,rows
- if tbl then cols,rows=tabled()end
- local h=tbl and 46+K.table_h(rows)+14 or chart_h
+-- cap: a table longer than this shows its first rows and Show All for the rest, Show Fewer to take them back
+local function vcard(view,cv,y,id,title,sub,chart_h,chart,tabled,jump,cap)
+ local tbl=K.view_of(view,id)=="table";local cols,rows,more,all
+ if tbl then cols,rows=tabled()
+  if cap and #rows>cap then more=#rows;all=view.io_trend_all==id;if not all then local r={};for i=1,cap do r[i]=rows[i]end;rows=r end end
+ end
+ local h=tbl and 46+K.table_h(rows)+14+(more and 44 or 0)or chart_h
  local left=K.card(view,cv,X,y,W,h,id,title,sub,jump)
- if tbl then K.table(view,cv,X+25,y+46,W-38,cols,rows)else chart(y,left)end
+ if tbl then K.table(view,cv,X+25,y+46,W-38,cols,rows)
+  if more then local bx,by=X+W-13-150,y+h-14-36
+   local k=view:_ctl(cv,"base",bx,by,150,30,function()view.io_trend_all=not all and id or nil end,{hv={bg=C.fill_s,edge=C.sel}})
+   cv:text(all and "Show Fewer"or "Show All "..more,bx,by,150,30,16,C.value,"center",nil,k)
+  end
+ else chart(y,left)end
  return y+h+10
 end
 local function legend_right(view,cv,y,text)local w=view:_w(text,14);cv:text(text,X+W-13-w-4,y,w+4,18,14,C.label)end
@@ -58,7 +66,25 @@ local function results(view,cv,ms,y,tracker)
  local n=#ms;local roll=view.io_trend_roll or 5;local won,pts=0,{}
  for i,r in ipairs(ms)do local win=K.info(r).win;if win then won=won+1 end
   local a=roll>0 and math.max(1,i-roll+1)or 1;local w2=0;if roll>0 then for k=a,i do if K.info(ms[k]).win then w2=w2+1 end end else w2=won end;pts[i]={rate=w2/(i-a+1),win=win}end
- y=vcard(view,cv,y,"winrate","Win Rate Over Time",(view.scope.mode=="havoc"and "Havoc"or "Non-Havoc").." · "..K.plural(n,"Mission"),318,function(cy,left)
+ local first,last=K.info(ms[1]).day,K.info(ms[n]).day;local days=K.days(first,last);local per={};for _,d in ipairs(days)do per[d]={w=0,l=0}end
+ for _,r in ipairs(ms)do local f=K.info(r);local d=per[f.day];if d then if f.win then d.w=d.w+1 else d.l=d.l+1 end end end
+ -- Missions Per Day first, then Win Rate Over Time
+ y=vcard(view,cv,y,"perday","Missions Per Day",nil,236,function(cy)
+  K.legend(view,cv,X+25,cy+46,{{"sq",KC.win,"Wins"},{"sq",KC.loss,"Losses"}})
+  local top=cy+70;local max=1;for _,d in ipairs(days)do max=math.max(max,per[d].w+per[d].l)end
+  local nt,ticks=K.nice(max,math.min(max,4));local x0,x1=CX+52,CX+CW-12;local yT,yB=top+12,top+128;local sw=(x1-x0)/#days;local bw=math.min(24,sw*.55)
+  local function scale(v)return (yB-yT)*v/nt end
+  K.axis_y(cv,x0,x1,function(v)return yB-scale(v)end,ticks,function(v)return tostring(math.floor(v+.5))end)
+  local lastx=-1e9
+  for i,d in ipairs(days)do local cx=x0+sw*(i-.5)
+   if cx-21>=lastx+5 then cv:text(K.dm(d),cx-30,top+141,60,18,14,C.muted,"center");lastx=cx+21 end
+   K.stack(cv,cx-bw/2,yB,bw,{{per[d].w,KC.win},{per[d].l,KC.loss}},scale)
+  end
+ end,function()
+  local rows={};for i=#days,1,-1 do local d=days[i];local p=per[d];if p.w+p.l>0 then rows[#rows+1]={K.dmy(d),tostring(p.w+p.l),tostring(p.w),tostring(p.l)}end end
+  return {{"Day",10,"l"},{"Missions",500},{"Wins",800},{"Losses",W-48}},rows
+ end)
+ return vcard(view,cv,y,"winrate","Win Rate Over Time",(view.scope.mode=="havoc"and "Havoc"or "Non-Havoc").." · "..K.plural(n,"Mission"),318,function(cy,left)
   if roll then K.seg(view,cv,left-8,cy+13,{{5,"Last 5"},{10,"Last 10"},{0,"All So Far"}},roll,function(v)view.io_trend_roll=v end)end
   K.legend(view,cv,X+25,cy+46,{{"ln",C.gold,roll>0 and "Win Rate Over The Last "..roll.." Missions"or "Win Rate Over Every Mission So Far"},{"sq",KC.win,"Win"},{"sq",KC.loss,"Loss"}})
   -- the figure for every mission, apart from the buttons, which only change the line
@@ -85,24 +111,7 @@ local function results(view,cv,ms,y,tracker)
   local rows,w={},0;for i,r in ipairs(ms)do if K.info(r).win then w=w+1 end
    table.insert(rows,1,{K.date(r),name_of(tracker,r),CN[r.context.class]or DASH,result(r),{K.pc(w/i,0),w.." Of "..i},act=K.open_run(view,r.id)})end
   return {{"Date",10,"l"},{"Map",250,"l"},{"Class",600,"l"},{"Result",750,"l"},{"Win Rate So Far",W-48}},rows
- end)
- local first,last=K.info(ms[1]).day,K.info(ms[n]).day;local days=K.days(first,last);local per={};for _,d in ipairs(days)do per[d]={w=0,l=0}end
- for _,r in ipairs(ms)do local f=K.info(r);local d=per[f.day];if d then if f.win then d.w=d.w+1 else d.l=d.l+1 end end end
- return vcard(view,cv,y,"perday","Missions Per Day",nil,236,function(cy)
-  K.legend(view,cv,X+25,cy+46,{{"sq",KC.win,"Wins"},{"sq",KC.loss,"Losses"}})
-  local top=cy+70;local max=1;for _,d in ipairs(days)do max=math.max(max,per[d].w+per[d].l)end
-  local nt,ticks=K.nice(max,math.min(max,4));local x0,x1=CX+52,CX+CW-12;local yT,yB=top+12,top+128;local sw=(x1-x0)/#days;local bw=math.min(24,sw*.55)
-  local function scale(v)return (yB-yT)*v/nt end
-  K.axis_y(cv,x0,x1,function(v)return yB-scale(v)end,ticks,function(v)return tostring(math.floor(v+.5))end)
-  local lastx=-1e9
-  for i,d in ipairs(days)do local cx=x0+sw*(i-.5)
-   if cx-21>=lastx+5 then cv:text(K.dm(d),cx-30,top+141,60,18,14,C.muted,"center");lastx=cx+21 end
-   K.stack(cv,cx-bw/2,yB,bw,{{per[d].w,KC.win},{per[d].l,KC.loss}},scale)
-  end
- end,function()
-  local rows={};for i=#days,1,-1 do local d=days[i];local p=per[d];if p.w+p.l>0 then rows[#rows+1]={K.dmy(d),tostring(p.w+p.l),tostring(p.w),tostring(p.l)}end end
-  return {{"Day",10,"l"},{"Missions",500},{"Wins",800},{"Losses",W-48}},rows
- end)
+ end,nil,20)
 end
 local function damage(view,cv,ms,y,tracker)
  -- a match imported from Power DI is drawn and averaged, and is the most only while Imported Matches Count For Records is on

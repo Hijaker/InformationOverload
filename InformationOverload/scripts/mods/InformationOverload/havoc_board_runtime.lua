@@ -17,7 +17,7 @@ return function(mod, ports)
     local peer_refresh, after_vote = false, nil
     -- when the roster last went missing: the game drops it for a moment; and each teammate's tile carried over a leave, by when
     local roster_gap, carried_at = nil, {}
-    local rewards_visit, rewards_pending, gameplay = false, nil, nil
+    local rewards_visit, rewards_pending, gameplay, rewards_elapsed = false, nil, nil, 2
     local publish, sync_peers, process_requests, check_prompt, get_game
 
     local function copy(value)
@@ -166,7 +166,7 @@ return function(mod, ports)
     function service.party_changed() after_vote = nil; if active then clear() end end
     function service.game_state_changed(status, state)
         if state ~= "StateGameplay" then return end
-        if status == "enter" then gameplay = true; elapsed = 2
+        if status == "enter" then gameplay = true; elapsed, rewards_elapsed = 2, 2
         elseif status == "exit" then gameplay = false; rewards_visit = false; service.party_changed() end
     end
     function service.roster_changed()
@@ -184,7 +184,6 @@ return function(mod, ports)
     end
     function service.stop()
         active = false
-        rewards_visit, rewards_pending, gameplay = false, nil, nil
         if event_manager then
             -- on quitting the game the event manager is destroyed before mods unload, so its calls may throw
             for name in pairs(events) do pcall(function() event_manager:unregister(service, name) end) end
@@ -676,8 +675,22 @@ return function(mod, ports)
         return game
     end
 
-    local function claim_weekly_rewards(state)
-        if gameplay == false or state.members[state.myself].activity ~= "hub" then rewards_visit = false; return end
+    -- Auto-Claim Weekly Rewards is its own small loop and the claim's one owner, whatever Strike Team Sharing says, while the Havoc
+    -- screen is on. It reads only your own presence, never the board's backend.
+    local function own_activity()
+        if ports.roster then
+            local myself, _, members = ports.roster()
+            return myself and members and members[myself] and members[myself].activity
+        end
+        local party = Managers.party_immaterium
+        local myself = party and party:get_myself()
+        return myself and myself:presence_name()
+    end
+    local function claim_weekly_rewards()
+        -- presence missing for a moment keeps the visit
+        local activity = own_activity()
+        if activity == nil then return end
+        if gameplay == false or activity ~= "hub" then rewards_visit = false; return end
         -- Turned on again in the hub, it claims on that visit.
         if rewards_visit or not auto_claim() then return end
         if rewards_pending then rewards_visit = true; return end
@@ -699,12 +712,22 @@ return function(mod, ports)
         else completed() end
     end
 
-    function service.update(dt)
-        if not enabled() then if active then service.stop() end; return end
+    local function claim_tick(dt)
+        if not mod:is_enabled() or mod:get("screen_havoc") == false then rewards_visit, rewards_pending = false, nil; return end
         if rewards_pending then
             rewards_pending.age = rewards_pending.age + dt
             if rewards_pending.age >= 30 then rewards_pending = nil; mod:error("Havoc weekly reward sync timed out") end
         end
+        rewards_elapsed = rewards_elapsed + dt
+        if rewards_elapsed < 2 then return end
+        rewards_elapsed = 0
+        -- off, nothing is read at all
+        if auto_claim() then claim_weekly_rewards() end
+    end
+
+    function service.update(dt)
+        claim_tick(dt)
+        if not enabled() then if active then service.stop() end; return end
         elapsed, fetch_elapsed = elapsed + dt, fetch_elapsed + dt
         if pending then
             pending.age = pending.age + dt
@@ -729,7 +752,6 @@ return function(mod, ports)
             local state = ensure()
             elapsed = 0
             if not state then return end
-            claim_weekly_rewards(state)
             sync_peers()
             for id, at in pairs(carried_at) do if now() - at >= Protocol.LIVE then forget_peer(id) end end
             -- Quiet, the board asks nothing of the backend on its own account either.

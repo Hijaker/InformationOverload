@@ -6,6 +6,8 @@ return function(mod,collectors,Times)
   if not mod:is_enabled()then return end
   if mod.io_scoreboard then mod.io_scoreboard.hud(hud,input)end
   if not mod.io_display_options().mission_timer then return end
+  -- the HUD hiding its own panels, for a cutscene or a free camera, hides the clock with them
+  local vis=hud._currently_visible_elements;if vis and vis.HudElementTeamPanelHandler==false then return end
   local seconds=collectors and collectors:timer_seconds();local renderer=hud._ui_renderer
   if not seconds or not renderer or not renderer.gui then return end
   local text=Times.format(seconds)

@@ -9,10 +9,10 @@ return function(mod,api,collectors)
  local function ask(name,...)local b=mod.io_havoc;local f=type(b)=="table"and b[name];if type(f)~="function"then return nil end
   local ok,x,y=pcall(f,...);if ok then return x,y end end
  local function fail(err)if broken then return end;broken=true;mod:error("I/O havoc screen: %s",tostring(err))end
- -- the right column in canvas units, from the signed-off design: the reward words' first line level with the band's top, both titles 11.96
- -- lower, the Assignment Rank grown to fill the room from 6 under the second goal down to 41.7 above Deployments until Demotion's ink,
- -- its badge at 0.878 of the label's scale, the label's words 24.5 down it and the badge's frame 46.34 under its top
- local MID,WORDS,DROP,GAP,INK,KEEP=1570,91.6,11.96,6,-33.8,41.7
+ -- the right column in canvas units, from the signed-off design: the HAVOC title 11.96 lower, the Assignment Rank grown to fill the room
+ -- down to 41.7 above the pips, its badge at 0.878 of the label's scale, the label's words 24.5 down it and the badge's frame 46.34 under
+ -- its top
+ local MID,DROP,KEEP=1570,11.96,41.7
  local LABEL,LABEL_MID,LABEL_H,BADGE,ART="ASSIGNMENT RANK",24.5,46.34,.878,56
  -- the art in the game's eight badge frames, havoc_rank_1 to 8 for ranks 1, 5, 10 and on to 35: its top and foot as parts of the frame's
  -- height, where alpha is 8 or more in the textures pulled from the Havoc background view's bundle; the badge is sized for the deepest, so
@@ -26,13 +26,31 @@ return function(mod,api,collectors)
  -- edge (1277), the words' middle at 1078, then spread with everything; the game draws Back's ink 10.48 into its box, ends the three's 7.2
  -- short of theirs, and sets the words' middle 26.2 under the entries' pivot
  local LEGEND_L,LEGEND_R,LEGEND_MID,INK_IN,INK_OUT,MID_DOWN=130,1277,1078,10.48,7.2,26.2
- -- Party Finder drawn as Play, 6 above Play's frame studs (7.76 over its node); Deployments' ink (62.4 tall) keeps 14 clear above its studs
- local STUDS,CLEAR,INK_H=7.76,14,62.4
+ -- Party Finder drawn as Play, 6 above Play's frame studs (7.76 over its node)
+ local STUDS=7.76
  -- the box under Play in I/O's words at the design's 16, each sentence on its own line
  local NOTE=16
  -- I/O's parts sit this far over the canvas node, above the game parts they cover and well under the Help tour
  local Z,LAYERS=40,60
  local PICTURE="content/ui/materials/base/ui_default_base"
+ -- the Reward Cache goes but for its second goal, Deployments until Demotion's words go
+ -- and its pips grow PIP times, their foot PIP_GAP over Party Finder's frame, as in the signed-off mockup; the second goal is drawn as the
+ -- WEEKLY BEST caption in the label's face and green at CAP of the label's size, spaced out, the week's rank under it in the badge's bronze
+ -- at NUM, both centred under your badge's eagle and hidden while a teammate's shows, the rank being your own week's: the caption's ink
+ -- ABOVE the label's ink height under the eagle's foot, the number BETWEEN under the caption, the label's ink INK_CAP of its size; the
+ -- label and badge grow only as far as leaves them room KEEP over the pips
+ local PIP,PIP_GAP=1.5,31
+ local CAPTION,CAP,NUM,ABOVE,BETWEEN,INK_CAP,SPACING="WEEKLY BEST",.4,1.2,.5,.35,.71,.14
+ local BRONZE,FRAMING={255,222,160,84},{"background","frame","corner","outer_shadow"}
+ local RANKS={1,5,10,15,20,25,30,35}
+ local CACHE={"reward_title","reward_description","weekly_reward","reward_objective_1"}
+ -- Extra Map Screenshots: one gallery for the session, so a map's list is fetched once however often the screen opens and your own map's
+ -- pictures stay loaded; switched off anywhere, the screen too, or the mod unloaded, every picture is let go
+ local Gallery,gal,gal_broken
+ local function shots()return mod:get("havoc_map_screenshots")~=false end
+ do local was,unload=mod.on_setting_changed,mod.on_unload
+  mod.on_setting_changed=function(id,...)if gal and (id=="havoc_map_screenshots"and not shots()or id=="screen_havoc"and not on())then pcall(gal.clear,gal)end;if was then return was(id,...)end end
+  mod.on_unload=function(...)if gal then pcall(gal.clear,gal)end;if unload then return unload(...)end end end
  -- every game value the screen changes is kept once, so leaving, turning the screen off and M.off each put it back
  local function put(hv,t,k,v)local o=hv.kept.vals[t];if not o then o={};hv.kept.vals[t]=o end;if not o[k]then o[k]={t[k]}end;t[k]=v end
  local function back(hv,t,k)local o=hv.kept.vals[t];local w=o and o[k];if w then t[k]=w[1];o[k]=nil end end
@@ -91,7 +109,7 @@ return function(mod,api,collectors)
   if old and old~=hv.kept.badge then pcall(UIWidget.destroy,view._ui_renderer,old)end
  end
  -- Party Finder drawn as the game's Play button: Play's own pass template at its size, with Party Finder's words, button and callback, just
- -- above Play; returns how high Deployments until Demotion's ink may reach
+ -- above Play; returns its node's top
  local function party_finder(view,hv)
   local old=view._widgets_by_name.party_finder_button
   Buttons=Buttons or require("scripts/ui/pass_templates/button_pass_templates")
@@ -105,50 +123,76 @@ return function(mod,api,collectors)
   resize(view,"party_finder_button",size[1],size[2])
   local _,py=at(view,"play_button");local top=py-STUDS-6-size[2]
   place(view,"party_finder_button",nil,top)
-  return top-STUDS-CLEAR
+  return top
  end
- -- the Reward Cache title at the HAVOC title's size, smaller only where a language's words would not fit its 400 across
- local function title_size(view,hv,size)
-  local w=view._widgets_by_name.reward_title;local s=w.content and w.content.text
-  if type(s)~="string"or s==""or not hv.ms then return size end
-  local font=w.style.text.font_type or "machine_medium";local wide=math.max(hv.ms(s,font,size),hv.ms(s:upper(),font,size))
-  local room=view._ui_scenegraph.reward_title.size[1]-4
-  if wide<=room then return size end
-  return math.floor(size*room/wide*2)/2
+ -- the pips: Deployments until Demotion's words hidden, the pips PIP times their size about the stepper's middle, their foot
+ -- PIP_GAP over Party Finder's frame (pf its node's top); returns the pips' top
+ local function pips(view,hv,pf)
+  local w=view._widgets_by_name.current_order_charges_remaining_description;local s=type(w)=="table"and w.style;local h=31
+  if type(s)=="table"then
+   if s.text then put(hv,s.text,"visible",false)end
+   for i=1,3 do local c=s["havoc_charge_"..i]
+    if type(c)=="table"and c.size then h=c.size[2];put(hv,c,"size",{c.size[1]*PIP,c.size[2]*PIP})
+     if c.offset then put(hv,c,"offset",{(c.offset[1]or 0)*PIP,(c.offset[2]or 0)*PIP,c.offset[3]})end end
+   end
+  end
+  local y=pf-STUDS-PIP_GAP-h*PIP;place(view,"havoc_stepper",nil,y);return y
+ end
+ -- the Weekly Best: the second goal's frame hidden, its words the caption and its counter, still the game's own, the number under it; fs the
+ -- label's size, so both scale with it
+ local function weekly_style(view,hv,fs)
+  local wb,sg=view._widgets_by_name,view._ui_scenegraph;local goal=wb.reward_objective_2;local st=goal.style
+  local function set(t,f)if type(t)=="table"then for k,v in pairs(f)do put(hv,t,k,v)end end end
+  local ink=INK_CAP*fs;local cs,ns=CAP*fs,NUM*fs;local w=sg.reward_objective_2.size[1]
+  -- each text in a box as tall as its size, its words in the box's middle; the number's middle under the caption's ink by BETWEEN
+  local ny=cs/2+CAP*ink/2+BETWEEN*ink+NUM*ink/2-ns/2
+  for _,k in ipairs(FRAMING)do if type(st[k])=="table"then put(hv,st[k],"visible",false)end end
+  if type(goal.content.text)=="string"then put(hv,goal.content,"text",CAPTION)end
+  local lt=wb.current_rank_header.style.text;local g,face=lt.text_color or {255,216,229,207},lt.font_type or "machine_medium"
+  set(st.text,{font_type=face,font_size=cs,text_color={g[1],g[2],g[3],g[4]},character_spacing=SPACING,drop_shadow=true,horizontal_alignment="left",
+   vertical_alignment="top",text_horizontal_alignment="center",text_vertical_alignment="center",offset={0,0,1},size={w,cs},size_addition={0,0}})
+  set(st.counter,{font_type=face,font_size=ns,text_color={BRONZE[1],BRONZE[2],BRONZE[3],BRONZE[4]},drop_shadow=true,horizontal_alignment="left",
+   vertical_alignment="top",text_horizontal_alignment="center",text_vertical_alignment="center",offset={0,ny,1},size={w,ns}})
+  resize(view,"reward_objective_2",w,ny+ns);place(view,"reward_objective_2",MID+SHIFT_R-w/2,nil)
+  hv.wk={ink=ink,cs=cs}
+ end
+ -- the Weekly Best under your badge's eagle, close under every rank's art; with a teammate's badge shown it hides
+ local function weekly(view,hv,rank,theirs)
+  local wk=hv.wk;if not wk then return end
+  local goal=view._widgets_by_name.reward_objective_2.content
+  if theirs then put(hv,goal,"visible",false);return end;back(hv,goal,"visible")
+  local r,tier=math.max(1,math.floor(tonumber(rank)or 1)),1;for i,l in ipairs(RANKS)do if r>=l then tier=i end end
+  local _,cy=at(view,"current_rank");local foot=cy+ART*hv.b+view._definitions.badge_definitions.size[2]*hv.b*TIERS[tier][2]
+  place(view,"reward_objective_2",nil,foot+ABOVE*wk.ink+CAP*wk.ink/2-wk.cs/2)
  end
  local function column(view,hv)
   local sg,wb,defs=view._ui_scenegraph,view._widgets_by_name,view._definitions.scenegraph_definition
-  -- the words' height as the game measured it for this language, from where its own text positions left the first goal
-  local words_h=sg.reward_objective_1.position[2]-sg.reward_description.position[2]-30
   keep(view,"page_header",hv.kept.pos,true,nil,"position");keep(view,"play_button",hv.kept.pos,true,nil,"position")
   hv.spread,hv.set,hv.game={page_header=SHIFT_L,play_button=SHIFT_R},{},{};pin(view,hv)
   move(view,"reward_area",defs.reward_area.position[1]+SHIFT_R,nil)
   local _,hy=at(view,"page_header");place(view,"page_header",nil,hy+DROP+SHIFT_UP)
-  -- the Reward Cache title at the HAVOC title's size on a node level with it, so the two share a baseline
-  local _,ty,_,th=at(view,"page_header");place(view,"reward_title",nil,ty);resize(view,"reward_title",nil,th)
-  local hs,rs=wb.page_header.style.text,wb.reward_title.style.text
-  put(hv,rs,"font_size",title_size(view,hv,hs.font_size));put(hv,rs,"text_vertical_alignment",hs.text_vertical_alignment)
-  place(view,"reward_description",nil,WORDS+SHIFT_UP)
-  -- the chest straight under the words at the game's own gap, the two goals under it, and no Havoc Rewards line
-  local chest=WORDS+SHIFT_UP+words_h+30;place(view,"weekly_reward",nil,chest)
-  local g1=chest+sg.weekly_reward.size[2]+20;place(view,"reward_objective_1",nil,g1)
-  local g2=g1+sg.reward_objective_1.size[2]+10;place(view,"reward_objective_2",nil,g2)
+  local _,ty,_,th=at(view,"page_header")
+  for _,id in ipairs(CACHE)do put(hv,wb[id].content,"visible",false)end
+  -- no Havoc Rewards line
   put(hv,wb.reward_header.content,"visible",false)
-  -- Play 44 lower, so the column's foot lines up with the latest runs, Party Finder over it and Deployments until Demotion over that
+  -- Play 44 lower, so the column's foot lines up with the latest runs, Party Finder over it and the pips over that
   move(view,"play_button",nil,defs.play_button.position[2]+44+SHIFT_UP)
-  local sy0=defs.havoc_stepper.position[2]-71;move(view,"havoc_stepper",nil,sy0)
-  local limit=party_finder(view,hv)
-  local _,sy=at(view,"havoc_stepper");local room=math.min(0,limit-(sy+INK+INK_H))
-  if room<0 then move(view,"havoc_stepper",nil,sy0+room);sy=sy+room end
-  local top,bs=g2+sg.reward_objective_2.size[2]+GAP,view._definitions.badge_definitions.size
-  local a=math.max(.5,math.min(1.5,(sy+INK-KEEP-top)/(LABEL_H+DEEP*bs[2]*BADGE)));local b=a*BADGE;hv.a,hv.b=a,b
+  local floor=pips(view,hv,party_finder(view,hv))
+  local bs=view._definitions.badge_definitions.size
+  local label=wb.current_rank_header;local fs0=label.style.text.font_size or 36
+  -- the label's words in the middle of the HAVOC title's band, the label and badge filling the room from there down to KEEP over the
+  -- pips' top, with the Weekly Best's caption and number under the deepest badge's foot
+  local mid=ty+th/2
+  local a=math.max(.5,math.min(1.5,(floor-KEEP-mid)/(LABEL_H+DEEP*bs[2]*BADGE-LABEL_MID+(ABOVE+CAP+BETWEEN+NUM)*INK_CAP*fs0)))
+  local top=mid-LABEL_MID*a
+  local b=a*BADGE;hv.a,hv.b=a,b
   local lw,lh=sg.current_rank_header.size[1],sg.current_rank_header.size[2]
   place(view,"current_rank_header",MID+SHIFT_R-lw/2,top+LABEL_MID*a-lh/2)
-  local label=wb.current_rank_header
   if type(label.content.text)=="string"then put(hv,label.content,"text",LABEL)end
-  put(hv,label.style.text,"font_size",(label.style.text.font_size or 36)*a)
+  put(hv,label.style.text,"font_size",fs0*a)
   resize(view,"current_rank",bs[1]*b,bs[2]*b);place(view,"current_rank",nil,top+LABEL_H*a-ART*b)
   if wb.rank_badge then hv.kept.badge=wb.rank_badge;swap(view,hv,badge(view,own_rank(view),b))end
+  weekly_style(view,hv,fs0*a);weekly(view,hv,own_rank(view))
  end
  -- the legend's panel is laid across the screen's foot whatever its own place says, and its entries are set out at draw from the panel's
  -- width, a margin in from each edge: so the entries' pivot is moved, and the margin is this screen's while the legend draws, so Back starts
@@ -208,9 +252,9 @@ return function(mod,api,collectors)
   if not force and (i==st.shown or not p or i~=1 and not p.a)then return false end
   local d=view._widgets_by_name.detail;local mv=d.style.location_image.material_values
   if i==1 or not (p and p.a)then i=1;back(hv,mv,"texture_map");back(hv,d.content,"locked")
-   if hv.kept.badge then swap(view,hv,badge(view,own_rank(view),hv.b))end
+   if hv.kept.badge then swap(view,hv,badge(view,own_rank(view),hv.b))end;weekly(view,hv,own_rank(view))
   else put(hv,mv,"texture_map",p.a.texture or mv.texture_map);put(hv,d.content,"locked",false)
-   if hv.kept.badge then swap(view,hv,badge(view,p.a.rank,hv.b))end
+   if hv.kept.badge then swap(view,hv,badge(view,p.a.rank,hv.b))end;weekly(view,hv,nil,true)
   end
   st.shown=i;return true
  end
@@ -250,7 +294,7 @@ return function(mod,api,collectors)
  -- each drawing class its own layer over anything it overlaps, so a later part always lands on top of an earlier one it covers; a frame is
  -- its own class, so it always sits over the fill it edges
  local CLASS={rect="r",frame="f",icon="i",picture="p"}
- local function widgets(ops)
+ local function widgets(ops,z0)
   local passes,content,boxes,slot,sids,words={}, {}, {}, nil, {}, nil
   for i,o in ipairs(ops)do
    local k,x,y,w,h=o.k,o.x,o.y,o.w,o.h;local c=CLASS[k]or "t"..tostring(o.font);local z=0
@@ -271,7 +315,7 @@ return function(mod,api,collectors)
    end
   end
   if #passes==0 then return {}end
-  local wd=UIWidget.init("io_havoc",UIWidget.create_definition(passes,"canvas",content,{1920,1080},nil,{offset={0,0,Z}}));wd.visible=true;if slot then slot.words=words end;wd.io_reset,wd.io_ops,wd.io_sids=slot,ops,sids
+  local wd=UIWidget.init("io_havoc",UIWidget.create_definition(passes,"canvas",content,{1920,1080},nil,{offset={0,0,z0 or Z}}));wd.visible=true;if slot then slot.words=words end;wd.io_reset,wd.io_ops,wd.io_sids=slot,ops,sids
   return {wd}
  end
  -- every texture pass holds a material of its own, so the widgets a redraw replaces are let go
@@ -281,6 +325,74 @@ return function(mod,api,collectors)
   local out=hv.pending or Layout.layout(hv.model,hv.st,measure(view,hv))
   local fresh=widgets(out.ops or {})
   drop(view,hv.widgets);hv.widgets,hv.out,hv.dirty,hv.retime,hv.rehover,hv.pending=fresh,out,false,nil,nil,nil
+ end
+ -- the game's Help tour fades the screen but for the widgets its step names, which it draws lit, its popup at a place of its own: each step
+ -- whose part I/O moves or hides names where I/O shows it and sets its popup beside that, HELP_GAP clear; Havoc Clearance & Weekly Timer
+ -- lights HAVOC and I/O's reset line, Assignment Rank the label and badge, the Reward Cache the Weekly Best alone,
+ -- and Party Finder and Play keep theirs with the popup moved off the column; every step is pointed at once, and a fault puts the open
+ -- tour back as the game built it and leaves its tours alone for the session
+ local RESET_LIT,HELP_GAP,help_broken="io_havoc_reset",24,false
+ local STEP={"widgets_name","elements","position_data"}
+ local function has(list,name)if type(list)~="table"then return false end;for _,x in ipairs(list)do if x==name then return true end end;return false end
+ local function unaim(hv)for step in pairs(hv.toured or {})do for _,k in ipairs(STEP)do back(hv,step,k)end end;hv.toured=nil end
+ local function help_fail(err,hv)if help_broken then return end;help_broken=true;if hv then pcall(unaim,hv)end
+  if mod.info then pcall(mod.info,mod,"I/O havoc help tour: %s",tostring(err))end end
+ -- a popup's place in the tour's screen units: its right edge HELP_GAP left of canvas x, its top, middle or foot at canvas y
+ local function beside(view,x,y,va)local c=view._ui_scenegraph.canvas.world_position or {0,0}
+  return {x=(c[1]or 0)+x-HELP_GAP,y=(c[2]or 0)+y,z=0,horizontal_alignment="right",vertical_alignment=va}end
+ local function help(view,hv)
+  local ov=view._tutorial_overlay;local data=type(ov)=="table"and rawget(ov,"_tutorial_data")
+  if type(data)~="table"then return end
+  -- each change gathered first and made only once every step is worked out
+  local wb,set,apply=view._widgets_by_name,{},put
+  local function put(_,t,k,v)set[#set+1]={t,k,v}end
+  for _,step in ipairs(data)do local names=type(step)=="table"and step.widgets_name
+   if has(names,"reward_timer_header")then put(hv,step,"widgets_name",{"page_header",RESET_LIT})
+   elseif has(names,"rank_badge")then
+    local lx,ly,lw,lh=at(view,"current_rank_header");local ts=wb.current_rank_header.style.text;local fs=ts.font_size or 36
+    local half=measure(view,hv)(type(wb.current_rank_header.content.text)=="string"and wb.current_rank_header.content.text or LABEL,ts.font_type or "machine_medium",fs)/2
+    local bx=at(view,"current_rank")
+    put(hv,step,"widgets_name",{"current_rank_header","rank_badge"});put(hv,step,"elements",{})
+    put(hv,step,"position_data",beside(view,math.min(lx+lw/2-half,bx),ly+lh/2-fs/2,"top"))
+   elseif has(names,"weekly_reward")then local gx,gy,_,gh=at(view,"reward_objective_2")
+    put(hv,step,"widgets_name",{"reward_objective_2"});put(hv,step,"position_data",beside(view,gx,gy+gh/2,"center"))
+   elseif has(names,"play_button")then
+    local px,py,_,ph=at(view,"play_button");local fx=at(view,"party_finder_button")
+    put(hv,step,"position_data",beside(view,math.min(px,fx),py+ph,"bottom"))
+   end
+  end
+  hv.toured=hv.toured or {};for _,x in ipairs(set)do hv.toured[x[1]]=true;apply(hv,x[1],x[2],x[3])end
+ end
+ local function aim(view,hv)if help_broken then return end;local ok,err=pcall(help,view,hv);if not ok then help_fail(err,hv)end end
+ -- while the tour's step lights the reset line, the record plate's last band, from its rule to its foot, drawn again over I/O's parts by
+ -- the tour's own draw, so it is lit, with a soft gold edge, on layers over all of I/O's faded ones; built again only when the layout or
+ -- the reset time changes
+ local GLOW={{0,2,{210,240,196,92}},{3,3,{80,240,196,92}}}
+ local function lit(view,hv)
+  local ov=view._tutorial_overlay
+  if type(ov)~="table"or type(ov.is_active)~="function"or not ov:is_active()or type(ov.draw_external_widget)~="function"then return nil end
+  if not has(ov:active_tutorial_widgets_name(),RESET_LIT)then return nil end
+  local out=hv.out;if not out then return nil end
+  local plate,rule,words={},nil,{}
+  for _,o in ipairs(out.ops or {})do
+   if o.k=="rect"and (o.id=="plate.blank"or o.id=="plate")then plate[#plate+1]=o elseif o.id=="plate.reset_rule"then rule=o
+   elseif o.k=="text"and (o.id=="plate.reset"or o.id=="plate.reset_time")then words[#words+1]=o end
+  end
+  if #words==0 then return nil end
+  local key={tostring(out)};for i,o in ipairs(words)do key[i+1]=tostring(o.s)end;key=table.concat(key,"\1")
+  if hv.lit and hv.lit.key==key then return hv.lit.w end
+  local x0,y0,x1,y1=math.huge,math.huge,-math.huge,-math.huge
+  for _,o in ipairs(words)do x0,y0,x1,y1=math.min(x0,o.x),math.min(y0,o.y),math.max(x1,o.x+o.w),math.max(y1,o.y+o.h)end
+  local p=plate[#plate];local x,y,w,h
+  if p then x,w=p.x,p.w;y=rule and rule.y or y0-8;h=p.y+p.h-y else x,y,w,h=x0-8,y0-8,x1-x0+16,y1-y0+16 end
+  local ops={}
+  for _,o in ipairs(plate)do ops[#ops+1]={k="rect",x=x,y=y,w=w,h=h,c=o.c}end
+  if rule then ops[#ops+1]=rule end
+  for _,o in ipairs(words)do ops[#ops+1]=o end
+  for _,g in ipairs(GLOW)do ops[#ops+1]={k="frame",x=x-g[1],y=y-g[1],w=w+2*g[1],h=h+2*g[1],t=g[2],c=g[3]}end
+  local wd=widgets(ops,Z+LAYERS+1)[1];if not wd then return nil end;wd.name=RESET_LIT
+  if hv.lit then drop(view,{hv.lit.w})end;hv.lit={key=key,w=wd}
+  return wd
  end
  -- the reset time alone moving is written into the drawn line where it still fits its room, so the last hour's ticking seconds lay nothing out
  local function retime(view,hv)
@@ -350,13 +462,13 @@ return function(mod,api,collectors)
  end
  -- the topmost part under the mouse lights up and takes the click; a controller in use leaves the mouse alone
  local function pointer(view,hv,input,rs)
-  local st,hit=hv.st,nil
+  local st,hit=hv.st,nil;hv.cursor=nil
   local ui=Managers and Managers.ui;local mouse=not (ui and ui.using_cursor_navigation)or ui:using_cursor_navigation()
   local o=view._ui_scenegraph.canvas.world_position
   if mouse and input and hv.out and o then
    local ok,c=pcall(input.get,input,"cursor")
    if ok and c then
-    local k=rs and rs.inverse_scale or view._render_scale and 1/view._render_scale or 1;local x,y=c[1]*k-o[1],c[2]*k-o[2]
+    local k=rs and rs.inverse_scale or view._render_scale and 1/view._render_scale or 1;local x,y=c[1]*k-o[1],c[2]*k-o[2];hv.cursor={x,y}
     local hits=hv.out.hits or {}
     for i=#hits,1,-1 do local h=hits[i];if x>=h.x and x<h.x+h.w and y>=h.y and y<h.y+h.h then hit=h;break end end
    end
@@ -365,10 +477,46 @@ return function(mod,api,collectors)
   if key~=st.hover then st.hover=key;hv.rehover=true end
   if hit and hit.act then local ok,down=pcall(input.get,input,"left_pressed");if ok and down==true then act(view,hv,hit.act)end end
  end
+ -- with Extra Map Screenshots on, the shown Assignment's map's screenshots, yours or a teammate's, fade through over the game's picture all
+ -- the time, on the picture's node just over the game's own layer and under I/O's parts, pausing while the mouse is over it; another
+ -- Assignment shown starts again from the game's picture, your own map's pictures kept aside and any other map's let go; switched off,
+ -- everything is let go. A left click on the picture steps forward a picture and a right click back, where the game's own picture takes no click and no part
+ -- of I/O's is hit
+ local function gallery(view,hv,dt,input)
+  hv.gs=nil
+  if gal_broken or not shots()then if gal and gal:busy()then gal:clear()end;if hv.gw then drop(view,{hv.gw});hv.gw=nil end;return end
+  local p=hv.model.players[hv.st.shown];local a=p and p.a
+  if not a then if gal then gal:reset()end;return end
+  Gallery=Gallery or mod:io_dofile(base.."havoc_gallery");gal=gal or Gallery.new()
+  local me=hv.model.players[1];gal:mine(me and me.a and me.a.map)
+  if not gal:want(a.map)then return end
+  if hv.gal_shown~=hv.st.shown then hv.gal_shown=hv.st.shown;gal:reset()end
+  local x,y,w,h=at(view,"detail_location");local c=hv.cursor
+  local over=c~=nil and c[1]>=x and c[1]<x+w and c[2]>=y and c[2]<y+h
+  if over and hv.st.hover==nil and input then local function down(k)local ok,v=pcall(input.get,input,k);return ok and v==true end
+   if down("left_pressed")then gal:click(1)elseif down("right_pressed")then gal:click(-1)end end
+  local s=gal:step(over,dt)
+  if not s then return end
+  local wd=hv.gw
+  if not (wd and wd.io_n==s.n and wd.io_w==w and wd.io_h==h)then if wd then drop(view,{wd})end
+   local im=view._widgets_by_name.detail.style.location_image;local z=type(im.offset)=="table"and tonumber(im.offset[3])or 0
+   wd=Gallery.build(UIWidget,"detail_location",w,h,z,s.n);hv.gw=wd
+  end
+  gal:paint(wd,s);hv.gs=s
+ end
+ -- a fault in the screenshots lets them go and stops them for the session, noted once, and the rest of the screen draws on
+ local function gal_fail(view,hv,err)
+  gal_broken=true;hv.gs=nil
+  if gal then pcall(gal.clear,gal)end;if hv.gw then drop(view,{hv.gw});hv.gw=nil end
+  if mod.info then pcall(mod.info,mod,"I/O havoc map screenshots: %s",tostring(err))end
+ end
  local function restore(view,leaving)
   local hv=view.io_hv;if not hv then return end;view.io_hv=nil
   if Model and Model.drop then pcall(Model.drop)end
   drop(view,hv.widgets);hv.widgets={}
+  if hv.lit then drop(view,{hv.lit.w});hv.lit=nil end
+  -- leaving keeps your own map's pictures; anything else lets every picture go
+  if gal then if leaving then gal:leave()else gal:clear()end end;if hv.gw then drop(view,{hv.gw});hv.gw=nil end
   if hv.kept.badge then swap(view,hv,hv.kept.badge)end
   local pf=hv.kept.pf;if pf then trade(view,"party_finder_button",pf[2],pf[1]);drop(view,{pf[2]})end
   local lg=hv.kept.legend
@@ -397,6 +545,7 @@ return function(mod,api,collectors)
   measure(view,hv);cover(view,hv);column(view,hv);under(view)
   -- the legend is the background view's own and unproven in game, so a fault there leaves it where the game put it and the screen whole
   pcall(legend,view,hv)
+  aim(view,hv)
  end
  -- a sentence for the box under Play that never wraps: with the whole name, else in its shorter words where it has them, else the name cut a
  -- whole character at a time until it fits the box's one line at the size given
@@ -609,22 +758,28 @@ return function(mod,api,collectors)
   if not remodel(view,hv,t)then stand_aside(view);return end
   posts(hv,t)
   pointer(view,hv,input,rs)
+  local gok,gerr=pcall(gallery,view,hv,dt,input);if not gok then gal_fail(view,hv,gerr)end
   if hv.retime and not hv.dirty then retime(view,hv)end
   if hv.rehover and not hv.dirty then recolour(view,hv)end
   if hv.dirty then lay(view,hv)end
   if #hv.widgets==0 then return end
+  local lw;if not help_broken then local hok,w=pcall(lit,view,hv);if hok then lw=w else help_fail(w,hv)end end
   -- the pass is always ended, so a failed draw never leaves the renderer inside it
   UIRenderer.begin_pass(renderer,view._ui_scenegraph,input,dt,rs)
   local ok,err=pcall(draw_all,hv.widgets,renderer)
+  gok=true;if ok and hv.gs and hv.gw then gok,gerr=pcall(UIWidget.draw,hv.gw,renderer)end
+  local hok,herr=true,nil;if ok and lw then local ov=view._tutorial_overlay;hok,herr=pcall(ov.draw_external_widget,ov,lw,renderer,rs)end
   UIRenderer.end_pass(renderer)
   if not ok then error(err,0)end
+  if not gok then gal_fail(view,hv,gerr)end
+  if not hok then help_fail(herr,hv)end
  end
  -- one failure stops the screen until the mod reloads, logged once, and puts the game's own screen back whole
  local function guarded(fn)return function(view,...)
   if broken then return end
   local ok,err=pcall(fn,view,...);if not ok then fail(err);pcall(restore,view)end
  end end
- function M.off()local ui=Managers and Managers.ui;if not ui then return end;local ok,v=pcall(ui.view_instance,ui,"havoc_play_view");if ok and v then pcall(restore,v)end end
+ function M.off()if gal then pcall(gal.clear,gal)end;local ui=Managers and Managers.ui;if not ui then return end;local ok,v=pcall(ui.view_instance,ui,"havoc_play_view");if ok and v then pcall(restore,v)end end
  -- the pre-mission loadout screen: its Havoc modifiers fitted above Ready, after the game lays them out; a fault is logged once and leaves
  -- the game's own layout
  local Fit,fit_warned
@@ -645,6 +800,8 @@ return function(mod,api,collectors)
   -- after the enter animation writes its frame and before the scenegraph is laid out from it
   mod:hook_safe(View,"_update_animations",guarded(function(view)local hv=view.io_hv;if hv then pin(view,hv)end end))
   mod:hook_safe(View,"_draw_elements",guarded(frame))
+  -- after the game builds the Help tour's steps, each pointed at where I/O shows its part
+  mod:hook_safe(View,"cb_on_help_pressed",function(view)local hv=view.io_hv;if not broken and hv and on()then aim(view,hv)end end)
   mod:hook_safe(View,"on_exit",function(view)pcall(restore,view,true)end)
   -- the game's Play with the original handed in: when the board does not take the press the game's own call runs as it wrote it
   mod:hook(View,"_cb_on_mission_start",function(func,view,...)
