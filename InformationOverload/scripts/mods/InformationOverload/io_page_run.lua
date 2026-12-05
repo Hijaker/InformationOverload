@@ -17,6 +17,7 @@ local Identity=mod:io_dofile(base.."player_identity")
 local Timeline=mod:io_dofile(base.."combat_timeline")
 local KillStreaks=mod:io_dofile(base.."kill_streaks")
 local Graph=mod:io_dofile(base.."io_mission_graph")
+local Proximity=mod:io_dofile(base.."squad_proximity")
 local Build=mod:io_dofile(base.."io_build_page")
 local HitStreak,HealthStreak=KillStreaks.hit,KillStreaks.health
 -- who can be tracked on the Friends page: anyone known by id who isn't already a Steam friend
@@ -28,7 +29,7 @@ end
 local C,DASH,fmt=D.c,Overview.dash,Data.fmt
 local ARMOUR={unarmored="Unarmoured",disgustingly_resilient="Infested",berserker="Maniac",resistant="Unyielding",armored="Flak",super_armor="Carapace",unknown="Unknown"}
 local TABS={{"overview","Overview"},{"endscreen","End Screen"},{"build","Build"},{"damage","Damage"},{"ff","Friendly Fire"},{"deaths","Deaths"},{"atk","Attacks"}}
-local CATS={{"total","All Damage","Total Damage"},{"melee","Melee","Melee Damage"},{"ranged","Ranged","Ranged Damage"},{"dot","Damage Over Time","Damage Over Time"},{"dot_bleed","Bleed","Bleed"},{"dot_burn","Burn","Burn"},{"dot_soulblaze","Soulblaze","Soulblaze"},{"dot_toxin","Toxin","Toxin"}}
+local CATS={{"total","All Damage","Total Damage"},{"melee","Melee","Melee Damage"},{"ranged","Ranged","Ranged Damage"},{"companion","Companion","Companion Damage"},{"dot","Damage Over Time","Damage Over Time"},{"dot_bleed","Bleed","Bleed"},{"dot_burn","Burn","Burn"},{"dot_soulblaze","Soulblaze","Soulblaze"},{"dot_toxin","Toxin","Toxin"}}
 local DOTS={{"dot_bleed","Bleed"},{"dot_burn","Burn"},{"dot_soulblaze","Soulblaze"},{"dot_toxin","Toxin"},{"dot_other","Other DoT"}}
 local function pct(n,d)if not d or d<=0 then return DASH end;return string.format("%.1f%%",100*n/d)end
 local function find(tracker,id)for i,run in ipairs(tracker.data.run_history or {})do if run.id==id then return run,i end end end
@@ -60,7 +61,7 @@ local function modifier(id,name)
 end
 local function damage_types(data,player,over)
  local rows={}
- for _,e in ipairs({{"total","All Damage"},{"melee","Melee"},{"ranged","Ranged"},{"dot","Damage Over Time"},{"boss","Boss Damage"}})do
+ for _,e in ipairs({{"total","All Damage"},{"melee","Melee"},{"ranged","Ranged"},{"companion","Companion"},{"dot","Damage Over Time"},{"boss","Boss Damage"}})do
   local b=Team.summary(data,player,e[1])
   if b.reported>0 then rows[#rows+1]={e[2],fmt(over and b.reported or b.useful).." · "..pct(b.overkill,b.reported).." Overkill"}end
  end
@@ -114,29 +115,50 @@ local function available(run)
   build=true,deaths=run.incidents~=nil or run.lethality_events~=nil or run.pickup_pairs~=nil,atk=pr~=nil and type(pr.members)=="table"and next(pr.members)~=nil}
 end
 -- Damage: one total, its parts and the armour split, for the team or one operative
-local function damage_shape(tracker,run,sel)
+local function damage_shape(tracker,run,operative,category)
  local data=Team.from_run(run);if not data then return nil end
- local c=run.context;local me=tostring(c.character);local d={opts={},snap=data.basis=="local_attack_snapshots"}
- if not d.snap then d.opts[1]={head="Whole Team"};for _,e in ipairs(CATS)do if Team.summary(data,nil,e[1]).reported>0 then d.opts[#d.opts+1]={value="team:"..e[1],label=e[2],shown="Team: "..e[2],title=e[3],ind=true}end end end
- local people={};for id,p in pairs(data.members or {})do if id~="unknown_operative"and Team.summary(data,id,"total").reported>0 then local you=p.personal==true or tostring(id)==me
-  people[#people+1]={value="p:"..tostring(id),id=id,label=People.name(c,id,tracker,p.class),you=you,ind=not d.snap,title="Total Damage"}end end
- table.sort(people,you_first);if #people>0 and not d.snap then d.opts[#d.opts+1]={head="One Operative"}end
- for _,p in ipairs(people)do p.shown=p.label;d.opts[#d.opts+1]=p end
- for _,o in ipairs(d.opts)do if not o.head and o.value==sel then d.cur=o end end
- if not d.cur then for _,o in ipairs(d.opts)do if not o.head then d.cur=o;break end end end
+ local c=run.context;local me=tostring(c.character)
+ local d={operatives={},categories={},snap=data.basis=="local_attack_snapshots"}
+ local members,people={},{}
+ for id,p in pairs(data.members or {})do members[id]=p end
+ if not d.snap then
+  for id,p in pairs(c.operative_roster or {})do members[id]=members[id]or p end
+  for id,p in pairs(c.operative_identities or {})do members[id]=members[id]or p end
+  if c.character~=nil then members[me]=members[me]or {class=c.class}end
+  d.operatives[1]={value="overall",label="Overall"}
+ end
+ for id,p in pairs(members)do
+  if id~="unknown_operative"then
+   people[#people+1]={value="p:"..tostring(id),id=id,label=People.name(c,id,tracker,p.class),you=p.personal==true or tostring(id)==me}
+  end
+ end
+ table.sort(people,you_first)
+ for _,p in ipairs(people)do d.operatives[#d.operatives+1]=p end
+ d.cur=d.operatives[1]
+ for _,o in ipairs(d.operatives)do if o.value==operative then d.cur=o;break end end
  if not d.cur then return d end
- local player,cat=nil,"total";if d.cur.id~=nil then player=d.cur.id else cat=d.cur.value:sub(6)end
- local b=Team.summary(data,player,cat);d.title=d.cur.title
+ for _,e in ipairs(CATS)do
+  if e[1]=="total"or Team.summary(data,d.cur.id,e[1]).reported>0 then
+   local option={value=e[1],label=e[2],title=e[3]}
+   d.categories[#d.categories+1]=option
+   if e[1]==category then d.kind=option end
+  end
+ end
+ d.kind=d.kind or d.categories[1]
+ local player,cat=d.cur.id,d.kind.value
+ local b=Team.summary(data,player,cat);d.title=d.kind.title
+ d.missing=player~=nil and not (data.members and data.members[player])
  -- the team's view: each operative's useful damage of the kind picked, biggest first, each row opening that operative's view
  if not player then d.ops={};local all=0
   for _,p in ipairs(people)do local u=Team.summary(data,p.id,cat).useful;if u>0 then d.ops[#d.ops+1]={label=p.label,value=p.value,you=p.you,u=u};all=all+u end end
   table.sort(d.ops,function(x,y)return x.u>y.u end);for _,o in ipairs(d.ops)do o.share=all>0 and o.u/all or 0 end
  end
- if player then
+ if player and cat=="total"then
   local opts=mod.io_display_options and mod.io_display_options()or {};d.types={}
   for _,row in ipairs(damage_types(data,player,opts.includes_overkill))do d.types[#d.types+1]={l=row[1],v=row[2]}end
  end
  d.total={{l="Damage",v=fmt(b.reported)},{l="Useful Damage",v=fmt(b.useful)},{l="Overkill",v=fmt(b.overkill)},{l="Overkill %",v=pct(b.overkill,b.reported)}}
+ if (b.capped or 0)>0 then d.total[#d.total+1]={l="Prevented by Hit Cap",v=fmt(b.capped)}end
  if b.unknown>0 then d.total[#d.total+1]={l="Uncertainty",v=100*b.unknown/b.reported<0.1 and "<0.1%"or pct(b.unknown,b.reported)}end
  local recorded,keys={},{}
  for id,mem in pairs(data.members or {})do if id~="unknown_operative"and (not player or id==player)then for _,g in pairs(mem.groups or {})do for key,bk in pairs(g)do if key~="void_shield"and (bk.reported or 0)>0 then recorded[key]=true end end end end end
@@ -224,7 +246,34 @@ local function wrapped(view,rows)
 end
 local function lead(view,cv,text,h)return {wide=true,h=h or 24,gap=6,draw=function(x,y,w)cv:text(text,x,y,w,24,14,C.muted,"left",D.font.medium)end}end
 local function kv_card(view,cv,title,rows,sub,col)return {col=col,h=card_h(#rows),draw=function(x,y,w)view:_card(cv,x,y,w,card_h(#rows),title,sub);Data.kv(view,cv,x,y+45,w,rows)end}end
-local function overview(view,cv,m,run)
+local function squad_proximity(view,cv,tracker,run,y)
+ if not Proximity.enabled(mod) then return end
+ local total=Proximity.summary(run.measurements)
+ local duration=Times.elapsed(run)
+ local function share(row)
+  return row.observed_seconds>0 and duration and pct(math.min(row.coherent_seconds,duration),duration)or DASH
+ end
+ local rows={}
+ for id,member in pairs(total.members)do
+  if member.observed_seconds>0 or member.distance_seconds>0 then
+   local owner=Proximity.mastiff_owner(id)
+   local name=People.name(run.context or {},owner or id,tracker)
+   if owner then name=name=="You" and "Your Cyber-Mastiff" or name.."’s Cyber-Mastiff" end
+   local distance=member.distance_seconds>0 and string.format("%.1f m",member.metre_seconds/member.distance_seconds)or DASH
+   rows[#rows+1]={name,share(member),distance,id=id}
+  end
+ end
+ if total.observed_seconds==0 and total.mastiff.observed_seconds==0 and #rows==0 then return end
+ table.sort(rows,function(a,b)if a[1]==b[1]then return a.id<b.id end;return a[1]<b[1]end)
+ table.insert(rows,1,{total.includes_mastiffs and "Any Teammate or Cyber-Mastiff" or "Any Human Teammate",share(total),DASH})
+ local dog=total.mastiff
+ if dog.observed_seconds>0 then rows[#rows+1]={"Your Cyber-Mastiff",share(dog),DASH}end
+ local x,w=D.left,D.width
+ local h=76+Data.table_h(#rows)
+ view:_card(cv,x,y,w,h,"Squad Proximity","Coherency is a share of mission time. Distance uses time observed together.")
+ Data.table(view,cv,x,y+64,w,{{"Operative"},{"Time In Coherency",w-275},{"Average Distance",w-30}},rows)
+end
+local function overview(view,cv,tracker,m,run)
  view:_sheet(cv,D.sheet)
  local L,R,W=D.left,D.col2,D.col
  -- the damage graph spans the top, and both columns start under it
@@ -249,6 +298,7 @@ local function overview(view,cv,m,run)
   for i,p in ipairs(with)do local ry=hy+30+(i-1)*32;cv:text(p.name,L+35,ry,380,32,16,C.label);cv:text(tostring(p.pickups),L+W-313,ry,300,32,16,C.value,"right");cv:rect(L+25,ry+31,W-50,1,C.line,true)end
   y=y+h+10
  end
+ local left_end=y
  y=top
  h=card_h(#m.people);view:_card(cv,R,y,W,h,"Operatives")
  for i,p in ipairs(m.people)do local ry=y+45+(i-1)*26;cv:text(p.name,R+36,ry,400,26,16,C.value)
@@ -272,24 +322,42 @@ local function overview(view,cv,m,run)
   local hy=y+46;cv:text("Operative",R+35,hy,200,30,14,C.muted);cv:text("Downs",R+W-200,hy,80,30,14,C.muted,"right")
   cv:text("Deaths",R+W-120,hy,94,30,14,C.muted,"right");cv:rect(R+25,hy+29,W-50,1,C.frame,true)
   for i,p in ipairs(hit)do local ry=hy+30+(i-1)*32;cv:text(p.name,R+35,ry,320,32,16,C.label);cv:text(tostring(p.downs),R+W-200,ry,80,32,16,C.value,"right");cv:text(tostring(p.deaths),R+W-120,ry,94,32,16,C.value,"right");cv:rect(R+25,ry+31,W-50,1,C.line,true)end
+  y=y+h+10
  end
+ squad_proximity(view,cv,tracker,run,math.max(y,left_end))
  view:_sheet_end(cv)
 end
 local function damage(view,cv,popup,d,st,run)
- local graph=Graph.damage(view,cv,run,st,d and d.cur)
+ local graph
+ local cur=d and d.cur
+ if not cur or not cur.id or cur.you then
+  local kind=d and d.kind
+  local cat=kind and kind.value or "total"
+  graph=Graph.damage(view,cv,run,st,cat,cat~="total"and kind.label or nil)
+ end
  if not d or not d.cur then
   if not graph then view:_card(cv,D.left,D.sheet,D.width,92,"No Damage Breakdown");return end
   view:_sheet(cv,D.sheet);Data.layout(view,{graph,{wide=true,h=92,draw=function(x,y,w)view:_card(cv,x,y,w,92,"No Damage Breakdown")end}},D.sheet);view:_sheet_end(cv);return
  end
- local opts={};for _,o in ipairs(d.opts)do opts[#opts+1]=o.head and {head=o.head}or {value=o.value,current=d.cur.value,label=o.label,ind=o.ind}end
- Data.dropdown(view,cv,popup,"io_run_det",1010,D.row2,280,"Detail:",d.cur.shown,opts,function(v)st.det=v end)
- view:_sheet(cv,D.sheet)
- local sub=d.snap and "Weapon Hits Only"or nil;local cards={kv_card(view,cv,d.title,d.total,sub,1)}
+ st.damage_type=d.kind.value
+ for _,o in ipairs(d.operatives)do o.current=d.cur.value end
+ for _,o in ipairs(d.categories)do o.current=d.kind.value end
+ Data.dropdown(view,cv,popup,"io_run_operative",D.left,D.sheet,270,"Operative:",d.cur.label,d.operatives,function(v)st.operative=v end)
+ Data.dropdown(view,cv,popup,"io_run_damage_type",D.left+280,D.sheet,310,"Damage Type:",d.kind.label,d.categories,function(v)st.damage_type=v end)
+ local sheet=D.sheet+46
+ view:_sheet(cv,sheet)
+ local sub=d.snap and "Weapon Hits Only"or nil
+ local cards={}
+ if d.missing then
+  cards[1]={wide=true,h=92,draw=function(x,y,w)view:_card(cv,x,y,w,92,"No Damage Recorded For This Operative")end}
+ else
+  cards[1]=kv_card(view,cv,d.title,d.total,sub,1)
+ end
  if d.types and #d.types>0 then cards[#cards+1]=kv_card(view,cv,"Damage By Type",d.types,sub,2)end
  if d.ops and #d.ops>0 then local n=#d.ops;local h=card_h(math.max(n,#d.total))
   cards[#cards+1]={col=2,h=h,draw=function(x,y,w)view:_card(cv,x,y,w,h,"By Operative",sub)
    for i,o in ipairs(d.ops)do local ry=y+45+(i-1)*26;local bx,bw=x+250,w-250-180
-    view:_hit("base",x+15,ry,w-30,26,function()st.det=o.value end,{bg=C.fill_h})
+    view:_hit("base",x+15,ry,w-30,26,function()st.operative=o.value end,{bg=C.fill_h})
     cv:text(view:_fit(o.label,16,bx-x-40),x+25,ry,bx-x-35,26,16,C.label)
     cv:rect(bx,ry+9,bw,8,C.fill,true);cv:rect(bx,ry+9,math.max(1,bw*o.share),8,o.you and C.gold or C.value,true)
     cv:text(fmt(o.u),x+w-170,ry,80,26,16,C.value,"right");cv:text(pct(o.share,1),x+w-85,ry,60,26,16,C.muted,"right")
@@ -304,7 +372,7 @@ local function damage(view,cv,popup,d,st,run)
    local th=Data.table(view,cv,x,y+46,w,{{"Armour"},{"Useful Share",580},{"Damage",721},{"Useful",862},{"Overkill",1003},{"Overkill %",w-35}},d.armour)
    if d.unsplit then cv:text("Unknown is damage the game reported without an armour type, so useful damage and overkill cannot be split.",x+35,y+50+th,w-70,24,14,C.muted,"left",D.font.medium)end end}
  end
- Data.layout(view,cards,D.sheet);view:_sheet_end(cv)
+ Data.layout(view,cards,sheet);view:_sheet_end(cv)
 end
 local function friendly(view,cv,f)
  view:_sheet(cv,D.sheet)
@@ -432,11 +500,11 @@ return function(view,cv,popup)
  local tx=100;for _,t in ipairs(TABS)do if avail[t[1]]then local w=view:_w(t[2],16)+30;local sel=view.io_tab==t[1]
   view:_ctl(cv,"base",tx,D.row2,w,34,function()if view.io_tab~=t[1]then view.io_tab=t[1];reset()end end,{sel=sel});cv:text(t[2],tx,D.row2,w,34,16,sel and C.gold_hi or C.value,"center");tx=tx+w+8 end end
  local tab=view.io_tab
- if tab=="overview"then return overview(view,cv,m,run)end
+ if tab=="overview"then return overview(view,cv,tracker,m,run)end
  if tab=="build"then return Build(view,cv,popup,run,tracker,st)end
  if tab=="endscreen"then return endscreen(view,cv,run,tracker,st)end
  local okT,data
- if tab=="damage"then okT,data=pcall(damage_shape,tracker,run,st.det)
+ if tab=="damage"then okT,data=pcall(damage_shape,tracker,run,st.operative,st.damage_type)
  elseif tab=="ff"then okT,data=pcall(ff_shape,tracker,index)
  elseif tab=="deaths"then okT,data=pcall(deaths_shape,tracker,index)
  else okT,data=pcall(attack_shape,tracker,run,st.atk)end

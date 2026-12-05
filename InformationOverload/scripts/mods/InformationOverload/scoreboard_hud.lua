@@ -6,6 +6,7 @@ return function(mod,collectors,api)
  local D=mod:io_dofile(base.."io_view_definitions")
  local W=mod:io_dofile(base.."scoreboard_draw")(S,D)
  local Renderer=require("scripts/managers/ui/ui_renderer")
+ local Small=mod:io_dofile(base.."scoreboard_small")(mod,collectors,api,S,D)
  local SB={S=S,state={}}
  mod.io_scoreboard=SB
  do local ok,v=pcall(function()return mod:io_dofile(base.."scoreboard_input")(mod,SB,S)end)
@@ -98,6 +99,9 @@ return function(mod,collectors,api)
   local ok2,set=pcall(require,"scripts/ui/hud/elements/cutscene_overlay/hud_element_cutscene_overlay_settings")
   local a=ok2 and type(set)=="table"and set.aspect_ratio or 2.35;return math.max(0,(sh-sw/a)/2)
  end
+ -- Live Stats shows the scoreboard's own rows, so its members and Includes Overkill match; both overlays keep off the cutscene bars
+ Small.squad=function()local sb=SB.live();return sb and sb.squad end
+ Small.bars=bars
  function pen:rect(x,y,w,h,c,layer)Renderer.draw_rect(self.r,Vector3(x,y+self.oy,self.z+(layer or 0)),Vector2(w,h),c)end
  -- draw_text scales the box but not the font, so the font is scaled here
  function pen:text(s,x,y,w,h,size,c,align,font)Renderer.draw_text(self.r,tostring(s),math.max(1,size*self.k),font or D.font.body,Vector3(x,y+self.oy,self.z+4),Vector2(w,h),c,ALIGN[align or "left"])end
@@ -199,6 +203,7 @@ return function(mod,collectors,api)
   -- the clock is kept each frame, since it stops counting once the mission is over
   if live_mission()then if not last or last.m~=m then last={m=m,tracker=api.tracker()}end;last.seconds=collectors:timer_seconds()or last.seconds;last.tracked=collectors:tracked_seconds()or last.tracked
   elseif last and api.in_hub()then release()end
+  Small.hud(hud)
   -- an overlay that broke still lets the end screen read the mission just played
   if broken or not on()then return end
   if m and m~=warm_m then warm(m)end

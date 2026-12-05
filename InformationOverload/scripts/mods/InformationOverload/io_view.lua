@@ -471,7 +471,15 @@ function View:_render_move()
   local x,y,w,h=b.x-ox,b.y-oy,b.w,b.h;local c=on and C.gold or C.frame
   cv.z=1;cv:rect(x,y,w,h,C.panel);cv.z=2;cv:edges(x,y,w,h,2,c);cv:corners(x-1,y-1,w+2,h+2,on and C.gold or C.corner)
   local mid=y+h/2
+  if (kind=="live"or kind=="boss")and mod.io_small_boards then
+   local pen={}
+   function pen:rect(px,py,pw,ph,col)cv:rect(px-ox,py-oy,pw,ph,col)end
+   function pen:text(text,px,py,pw,ph,size,col,align)cv:text(text,px-ox,py-oy,pw,ph,size,col,align)end
+   local view=self;function pen:width(text,size)return view:_w(text,size)end
+   mod.io_small_boards.preview(pen,kind,b.x,b.y)
+  else
   cv:text(kind=="squad"and label or "Tracker Panel",x,mid-36,w,40,28,C.gold,"center",F.title);cv:text("Drag to move it.",x,mid+6,w,26,16,C.label,"center",F.medium)
+  end
   -- where it shows instead, outlined: its name drawn only where the box leaves it clear, a name with no room said under the instructions
   local function clear(gy,gh,g)return gh>0 and not (g.x<b.x+b.w and b.x<g.x+g.w and gy<b.y+b.h and b.y<gy+gh)end
   cv.z=3
@@ -485,7 +493,7 @@ function View:_render_move()
  local untold={};for _,g in ipairs(self.io_ghosts or {})do if not g.named then untold[#untold+1]=g.say end end
  local cx,ty,ph=sw/2-ox,24-oy,#untold>0 and 112 or 96;local by=ty+ph-52
  cv.z=3;cv:rect(cx-340,ty,680,ph,C.pop);cv.z=4;cv:edges(cx-340,ty,680,ph,1,C.hover)
- cv:text(esc and "Drag the Tracker Panel to where it should show beside the Esc menu."or kind=="tm"and "Drag the Tracker Panel to where it should show with the key held."or "Drag the squad to where it should show with the key held.",cx-330,ty+6,660,30,16,C.value,"center",F.medium)
+ cv:text((kind=="live"or kind=="boss")and "Drag the overlay to where it should show in missions."or esc and "Drag the Tracker Panel to where it should show beside the Esc menu."or kind=="tm"and "Drag the Tracker Panel to where it should show with the key held."or "Drag the squad to where it should show with the key held.",cx-330,ty+6,660,30,16,C.value,"center",F.medium)
  if #untold>0 then cv:text((#untold>1 and "The outlines are where it shows "or "The outline is where it shows ")..table.concat(untold," and ")..".",cx-330,ty+34,660,22,14,C.label,"center",F.medium)end
  local function button(x,w,text,fn)self:_ctl(cv,"base",x,by,w,36,fn);cv:text(text,x,by,w,36,16,C.value,"center")end
  button(cx-170,160,"Done",function()self.io_move=nil;self.io_drag=nil end)

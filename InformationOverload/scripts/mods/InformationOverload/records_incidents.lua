@@ -186,6 +186,21 @@ function Records:lethality_state(victim,class,personal,state,sources,replace,at)
  for _,source in ipairs(sources or {}) do local found=source.enemy=="unknown_cause"and #e.sources>0;for _,old in ipairs(e.sources)do if old.enemy==source.enemy then found=true end end;if not found then e.sources[#e.sources+1]=deep_copy(source) end end
  self.dirty=true
 end
+-- the specialist that held the victim as they went down or died, kept apart from the cause; a holder that is the cause adds nothing
+function Records:lethality_assist(victim,assist)
+ local m=self.mission;local index=m and m.lethality_active and m.lethality_active[victim];local e=index and m.lethality_events[index]
+ if not e or type(assist)~="table"then return end
+ for _,s in ipairs(e.sources or {})do if s.enemy==assist.enemy or s.label==assist.label then return end end
+ e.assists=e.assists or {}
+ for _,a in ipairs(e.assists)do if a.enemy==assist.enemy then return end end
+ e.assists[#e.assists+1]=deep_copy(assist);self.dirty=true
+end
+-- a Daemonhost that downed, killed outright or Warp Grabbed someone takes the down or death alone: no other cause and no assist
+function Records:lethality_sole(victim,source)
+ local m=self.mission;local index=m and m.lethality_active and m.lethality_active[victim];local e=index and m.lethality_events[index]
+ if not e or type(source)~="table"then return end
+ e.sources={deep_copy(source)};e.assists=nil;self.dirty=true
+end
 function Records:lethality_recovered(victim)
  local m=self.mission;if m and m.lethality_active then m.lethality_active[victim]=nil end
 end

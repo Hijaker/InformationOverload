@@ -118,10 +118,12 @@ return function(mod,api,C,WeaponTemplate,Loadouts,SocialNames,BossIdentity,cryst
         if unit and unit==local_unit()then local c=live_context();return c and tostring(c.character)or tostring(unit),c and c.class,true end
         return nil,nil,false
     end
+    local loadout_mission,loadout_keys=nil,{}
     local function sample_loadout(m)
             invoke(function()
                 if C.clock<(m.next_loadout_sample or 0) then return end
                 m.next_loadout_sample=C.clock+2
+                if m~=loadout_mission then loadout_mission=m;loadout_keys={}end
                 local players=Managers.player
                 if players and type(players.players)=="function" then
                     m.context.teammates=m.context.teammates or {}
@@ -134,10 +136,12 @@ return function(mod,api,C,WeaponTemplate,Loadouts,SocialNames,BossIdentity,cryst
                             if type(player.is_human_controlled)~="function" or player:is_human_controlled() then
                             local id=type(player.character_id)=="function" and player:character_id() or profile.character_id;id=id and tostring(id) or profile.name
                             m.context.operative_loadouts=m.context.operative_loadouts or {}
+                            local key=Loadouts.input_key and Loadouts.input_key(profile)
+                            if not key or key~=loadout_keys[id]or not m.context.operative_loadouts[id]then
                             local snapshot=Loadouts.capture(profile)
                             local previous=m.context.operative_loadouts[id] or {}
                             for key,value in pairs(snapshot) do previous[key]=value end
-                            m.context.operative_loadouts[id]=previous end end
+                            m.context.operative_loadouts[id]=previous;loadout_keys[id]=key end end end
                         end
                     end
                 end
@@ -149,6 +153,7 @@ return function(mod,api,C,WeaponTemplate,Loadouts,SocialNames,BossIdentity,cryst
         sample_loadout=sample_loadout,
         cached_identity=function(unit)return identity_cache[unit]end,
         reset=function()
+            loadout_mission=nil;loadout_keys={}
             identity_cache=setmetatable({},{__mode="k"})
             breed_cache=setmetatable({},{__mode="k"})
         end}

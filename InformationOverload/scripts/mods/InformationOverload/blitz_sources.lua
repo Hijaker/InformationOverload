@@ -50,6 +50,7 @@ M.profiles={
     broker_missile_launcher_impact="missile",
     missile_launcher_knockback="missile",
     arc_grenade="arc",
+    cryptic_arc_grenade_shock_damage="arc",
     arc_grenade_chain_jump_damage="arc",
     chordclaw_sticky="chordclaw",
     chordclaw_sticky_dodge="chordclaw",

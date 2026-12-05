@@ -71,7 +71,7 @@ end
 return H
 end)()
 local K={hit=Hit,health=Health}
-K.install=function(mod,api,C,Timeline,timeline,local_unit)
+K.install=function(mod,api,C,Timeline,timeline,local_unit,member)
     -- Authority setters catch each loss; clients observe replicated health changes.
     local function health_snapshot(health)
         local own=local_unit()
@@ -83,16 +83,37 @@ K.install=function(mod,api,C,Timeline,timeline,local_unit)
             local data,t=timeline();if data then Timeline.reset_health(data,t,"health_loss")end
         end
     end
+    local function standing_damage(health,husk)
+        if health._is_knocked_down or husk and health._health==0 then return end
+        return health._damage
+    end
+    local function squad_health_changed(board,health,before)
+        -- The normal counter still holds the hit that caused a down on a replicated update.
+        local loss=health._damage-before
+        if loss<=0 then return end
+        local m=api.tracker().mission
+        if not m or not m.context or m.context.excluded or m.context.difficulty=="psykhanium" then return end
+        local id=member(health._unit)
+        if id then board.health_lost(m,id,loss)end
+    end
     local health_hook_failed=false
     local function health_contained(ok,value,extra)
         if not ok and not health_hook_failed then health_hook_failed=true;mod:error("I/O collector health: %s",tostring(value))end
         if ok then return value,extra end
     end
     for _,spec in ipairs({{"PlayerUnitHealthExtension","_set_damage"},{"PlayerUnitHealthExtension","_set_permanent_damage"},{"PlayerHuskHealthExtension","fixed_update"}})do
+        local measures_hp=spec[2]~="_set_permanent_damage"
+        local husk=spec[2]=="fixed_update"
         mod:hook(spec[1],spec[2],function(func,health,...)
             local damage,permanent=health_contained(pcall(health_snapshot,health))
+            local board=measures_hp and member and mod.io_small_boards
+            local before
+            if board and board.capture_health then
+                before=health_contained(pcall(standing_damage,health,husk))
+            end
             local result=func(health,...)
             health_contained(pcall(health_changed,health,damage,permanent))
+            if before then health_contained(pcall(squad_health_changed,board,health,before))end
             return result
         end)
     end

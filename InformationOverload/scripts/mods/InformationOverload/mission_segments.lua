@@ -29,6 +29,7 @@ function M.merge(first,last)
  end
  out.completion_markers=next(marks)and marks or nil
  if M.timeline_merge then out.combat_timeline=copy(M.timeline_merge(first.combat_timeline,last.combat_timeline))end
+ if first.attribution or last.attribution then out.attribution=counts(first.attribution,last.attribution);out.attribution.assists=append(first.attribution and first.attribution.assists,last.attribution and last.attribution.assists)end
  if M.measurements_merge then out.measurements=M.measurements_merge(first.measurements,last.measurements)end
  out.merged_segment_ids=append(first.merged_segment_ids or {first.id},last.merged_segment_ids or {last.id})
  if (first.context and first.context.detail_capture or {}).friendly_fire_sources~=1 or (last.context and last.context.detail_capture or {}).friendly_fire_sources~=1 then

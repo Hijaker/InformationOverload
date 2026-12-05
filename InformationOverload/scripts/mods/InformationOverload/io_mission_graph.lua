@@ -138,11 +138,8 @@ end
 G.damage_h=420
 G.WIDTHS={{10,"10 Seconds"},{30,"30 Seconds"},{60,"1 Minute"}}
 -- Damage tab: a line for useful damage and a faint one for all of it, a width switch, and the best ten seconds marked
--- cur, the Detail picked: a kind of damage draws the player's own hits of that kind, and another operative no graph, as only the player's own hits
--- are kept over time
-function G.damage(view,cv,run,st,cur)
- local cat,kind="total",nil
- if cur then if cur.id~=nil then if not cur.you then return nil end elseif cur.value then cat=cur.value:sub(6);kind=cat~="total"and cur.label or nil end end
+-- Only the local player's hits are kept over time.
+function G.damage(view,cv,run,st,cat,kind)
  st.gw=st.gw or 10;local s=G.series(run,st.gw,cat);if not s then return nil end
  local h=G.damage_h
  return {wide=true,h=h,draw=function(x,y,w)

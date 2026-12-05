@@ -8,10 +8,11 @@ local People=mod:io_dofile(base.."mission_presentation")
 local Loadouts=mod:io_dofile(base.."operative_loadout")
 local Tree=mod:io_dofile(base.."talent_tree")
 local Tip=mod:io_dofile(base.."io_game_tip")
+local Attribution=mod:io_dofile(base.."attribution_presentation")
 local C,F=D.c,D.font
 local TURN=3.5
 local TOP_H,GAP,TREE_W=160,10,300
-local GROUPS={"Damage","Survival","Utility"}
+local GROUPS={"Damage","Survival","Utility","Attribution"}
 local function plain(s)return (tostring(s or ""):gsub("{#[^}]*}",""))end
 local function you_first(a,b)if a.you~=b.you then return a.you==true end;return a.label<b.label end
 local function split(s,sep)local out={};for p in (tostring(s or "")..sep):gmatch("(.-)"..sep)do p=p:match("^%s*(.-)%s*$");if p~=""and p~="None"and p~="Unavailable"then out[#out+1]=p end end;return out end
@@ -47,7 +48,7 @@ local function operatives(view,cv,popup,run,tracker,st)
  if not snapshot then local who=identities[current.value]or roster[current.value];snapshot=type(who)=="table"and who.name and snapshots[who.name]or nil end
  return snapshot,current.you and c.class or current.class,current
 end
-local function weapon(view,cv,x,y,w,h,title,snap,id)
+local function weapon(view,cv,x,y,w,h,title,snap,id,attribution)
  view:_card(cv,x,y,w,h,title)
  local cx,cw=x+36,w-72
  line(view,cv,snap[id]or "Item Unavailable",cx,y+42,cw,26,16,snap[id]and C.value or C.muted)
@@ -61,7 +62,8 @@ local function weapon(view,cv,x,y,w,h,title,snap,id)
  for i,name in ipairs(names)do
   local x0=bx+(i>1 and view:_w(table.concat(names,", ",1,i-1)..", ",14,F.medium)or 0);local x1=math.min(bx+room,x0+view:_w(name,14,F.medium))
   local text=x1-x0>10 and Loadouts.trait_text(traits[i])
-  if text then view:_hit("base",x0,by,x1-x0,22,nil,{under=C.value},nil,Tip.lines("blessing|"..name.."|"..text,function()return {kind="Blessing",name=name,text=text}end))end
+  local measured=text and Attribution.lines(attribution,nil,name:gsub(" [IV]+$",""))
+  if text then view:_hit("base",x0,by,x1-x0,22,nil,{under=C.value},nil,Tip.lines("blessing|"..name.."|"..text.."|"..tostring(measured),function()return {kind="Blessing",name=name,text=text,more=measured and {{"In This Match",measured}}or nil}end))end
  end
 end
 -- the curios, one at a time: they turn every few seconds while the pointer is off them, and 1 2 3 holds one; st is the operative's own, so each keeps its place
@@ -126,8 +128,8 @@ local function picks(build,snap)
  end
  return out
 end
-local function did(view,cv,x,y,w,h,build,snap,you)
- local report=snap.talent_report;local tree,picked=build[1].tree,build[1].picked
+local function did(view,cv,x,y,w,h,build,snap,you,report,st)
+ st=st or {};report=report or snap.talent_report;local tree,picked=build[1].tree,build[1].picked
  local total=type(report)=="table"and type(report.total)=="number"and report.total
  view:_card(cv,x,y,w,h,you and "What Your Talents Did"or "What Their Talents Did",total and "Damage share is of "..(you and "your "or "their ")..Overview.commas(total).." damage"or nil)
  local rows=report_rows(report)
@@ -149,8 +151,19 @@ local function did(view,cv,x,y,w,h,build,snap,you)
  local c2=x+286
  local hy=y+46;cv:text("Talent",cx,hy,200,24,13,C.muted);cv:text("In This Match",c2,hy,300,24,13,C.muted);cv:text("Share Or Count",cr-200,hy,200,24,13,C.muted,"right")
  cv:rect(x+25,hy+23,w-50,1,C.frame,true)
+ local page_size=math.max(1,math.floor((h-126)/24));local pages=math.max(1,math.ceil(#rows/page_size))
+ st.report_page=math.max(1,math.min(st.report_page or 1,pages))
+ if pages>1 then
+  local bx=x+w-130
+  for _,control in ipairs({{-1,"<"},{1,">"}})do local step,label=control[1],control[2]
+   cv:text(label,bx,y+14,38,24,16,C.value,"center")
+   view:_hit("base",bx,y+14,38,24,function()st.report_page=math.max(1,math.min(pages,st.report_page+step));return true end,{bg=C.fill_h},nil,nil,"io_attribution_page_"..label)
+   bx=bx+44
+  end
+ end
+ local first=(st.report_page-1)*page_size+1;local last=math.min(#rows,first+page_size-1)
  local ry,listed,left=hy+24,{},0
- for i,r in ipairs(rows)do
+ for i=first,last do local r=rows[i]
   -- rows past the card's foot are counted there rather than dropped unsaid
   if ry+(r.head and 45 or 21)>y+h-32 then for j=i,#rows do if not rows[j].head then left=left+1 end end;break end
   if r.head then cv:text(r.head,cx,ry+4,300,20,14,C.gold);cv:rect(x+25,ry+23,w-50,1,C.frame,true);ry=ry+24
@@ -158,7 +171,7 @@ local function did(view,cv,x,y,w,h,build,snap,you)
    local name=n and Tree.name(tree,n)or "Unknown Talent"
    view:_hit("base",x+25,ry,w-50,21,nil,{bg=C.row_h},nil,nil,"io_tn:"..r.node)
    cv:text(view:_fit(name,14,240),cx,ry,244,21,14,C.value)
-   cv:text(view:_fit(tostring(r.detail or ""),14,cr-c2-240,F.medium),c2,ry,cr-c2-236,21,14,C.label,"left",F.medium)
+   cv:text(view:_fit(tostring(r.detail or ""):match("[^\n]*"),14,cr-c2-240,F.medium),c2,ry,cr-c2-236,21,14,C.label,"left",F.medium)
    if type(r.share)=="number"then local s=string.format("%.1f%%",r.share);local sw=56
     cv:text(s,cr-sw,ry,sw,21,14,C.value,"right");cv:rect(cr-sw-8-math.max(2,r.share*4),ry+7,math.max(2,r.share*4),8,C.gold,true)
    else cv:text(tostring(r.figure or ""),cr-200,ry,200,21,14,C.value,"right")end
@@ -168,9 +181,9 @@ local function did(view,cv,x,y,w,h,build,snap,you)
  -- the picks with nothing to count, named at the foot
  for _,r in ipairs(rows)do if r.node then listed[r.node]=true end end
  local quiet={}
- for _,n in ipairs(tree and tree.nodes or {})do if picked[n.name]and not listed[n.name]and n.type~="start"and n.type~="stat"then quiet[#quiet+1]=Tree.name(tree,n)end end
- local foot=left>0 and left..(left==1 and " more row"or " more rows").." past the foot of this card."or nil
- if #quiet>0 then foot=(foot and foot.." "or "").."Nothing to measure: "..table.concat(quiet,", ",1,math.min(4,#quiet))..(#quiet>4 and " and "..(#quiet-4).." more."or ".")end
+ for _,n in ipairs(tree and tree.nodes or {})do if picked[n.name]and not listed[n.name]and not (report and report.ignored and report.ignored[n.name])and n.type~="start"and n.type~="stat"then quiet[#quiet+1]=Tree.name(tree,n)end end
+ local foot=pages>1 and "Page "..st.report_page.." of "..pages.."."or left>0 and left..(left==1 and " more row"or " more rows").." past the foot of this card."or nil
+ if #quiet>0 then foot=(foot and foot.." "or "").."No recorded measurement: "..table.concat(quiet,", ",1,math.min(4,#quiet))..(#quiet>4 and " and "..(#quiet-4).." more."or ".")end
  if foot then cv:text(view:_fit(foot,13,w-72,F.medium),cx,y+h-30,w-72,20,13,C.muted,"left",F.medium)end
 end
 -- the tree's card: a Hive Scum's switches between Talents and Stimm Lab; a build saved before talents were kept lights what its saved names match,
@@ -211,10 +224,10 @@ local function tree_card(view,cv,x,y,w,h,build,snap,report,st,you)
   end
   local sub=b.legacy and main.tree.class.." · Main Picks Only"or (b==main and main.tree.class or "Stimm Lab").." · "..b.points.." Points"
   cv:text(sub,x+36,y+38,w-60,20,14,C.muted,"left",F.medium)
-  local by={};for _,r in ipairs(report_rows(report))do if r.node then by[r.node]=r end end
+  local by={};for _,r in ipairs(report_rows(report))do if r.node then local t=r.attribution and (r.extra or r.detail)or (type(r.share)=="number"and string.format("%.1f%% of "..(you and "your"or "their").." damage. ",r.share)or tostring(r.figure or "")..". ")..tostring(r.detail or "")..".";by[r.node]=by[r.node]and by[r.node].."\n"..t or t end end
   local hl=type(view.io_hkey)=="string"and view.io_hkey:match("^io_tn:(.+)$")
   Tree.draw(view,cv,b.tree,b.picked,x+12,top,w-24,y+h-12-top,{hl=hl,extra=function(n)local r=by[n.name];if not r then return end
-   return (type(r.share)=="number"and string.format("%.1f%% of "..(you and "your"or "their").." damage. ",r.share)or tostring(r.figure or "")..". ")..tostring(r.detail or "").."."end})
+   return r end})
   return
  end
  local ry=y+46
@@ -229,8 +242,9 @@ return function(view,cv,popup,run,tracker,st)
  -- what the page keeps for each operative: the curio shown, the one held and the tree picked
  st.cs=st.cs or {};local cs=st.cs[current.value]or {};st.cs[current.value]=cs
  local L,y=D.left,D.sheet;local tw=(D.width-2*GAP)/3
- weapon(view,cv,L,y,tw,TOP_H,"Melee",snap,"melee")
- weapon(view,cv,L+tw+GAP,y,tw,TOP_H,"Ranged",snap,"ranged")
+ local attribution=current.you and run.attribution or nil
+ weapon(view,cv,L,y,tw,TOP_H,"Melee",snap,"melee",attribution)
+ weapon(view,cv,L+tw+GAP,y,tw,TOP_H,"Ranged",snap,"ranged",attribution)
  curios(view,cv,L+2*(tw+GAP),y,tw,TOP_H,snap,cs)
  -- the talents and, for a Hive Scum, the Stimm Lab, each with its picks; a build saved before talents were kept has no Stimm Lab picks to show
  local cls=Tree.class_of(snap,hint);local build={}
@@ -241,8 +255,8 @@ return function(view,cv,popup,run,tracker,st)
   end
  end
  build.legacy=build[1].legacy
- local report=snap.talent_report;local y2=y+TOP_H+GAP;local h2=D.bottom-11-y2
+ local report=Attribution.report(attribution,build[1].tree,snap.talent_report);local y2=y+TOP_H+GAP;local h2=D.bottom-11-y2
  tree_card(view,cv,L,y2,TREE_W,h2,build,snap,report,cs,current.you)
- did(view,cv,L+TREE_W+GAP,y2,D.width-TREE_W-GAP,h2,build,snap,current.you)
+ did(view,cv,L+TREE_W+GAP,y2,D.width-TREE_W-GAP,h2,build,snap,current.you,report,cs)
  view:_sheet_end(cv)
 end

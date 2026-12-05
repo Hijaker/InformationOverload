@@ -20,7 +20,7 @@ L.PIC,L.BARS,L.ALSO,L.SLACK,L.MARGIN=964/548,8,80,40,4
 -- the whole block sits this far left of and up from the rectangles laid out below, so more of the scene shows in the middle
 L.SHIFT,L.SHIFT_Y=-54,-20
 local DASH,ELL,DOT,TOL="—","…"," · ",1e-7
-local ops,hits,fits,ms,memo,REGION,SHADOW
+local ops,hits,fits,modifier_hits,ms,memo,REGION,SHADOW
 local function gs(font,px)return px*(L.PITCH[font]or 1)end
 local function W(s,font,size)local key=font..size..s;local w=memo[key];if not w then w=ms(s,font,size)or 0;memo[key]=w end;return w end
 local function space(font,size)return W("x x",font,size)-W("xx",font,size)end
@@ -28,6 +28,9 @@ local function rect(x,y,w,h,c,id)if w>0 and h>0 then ops[#ops+1]={k="rect",x=x,y
 local function frame(x,y,w,h,t,c,id)ops[#ops+1]={k="frame",x=x,y=y,w=w,h=h,t=t,c=c,r=REGION,id=id}end
 local function icon(m,x,y,w,h,c,id)if m then ops[#ops+1]={k="icon",material=m,x=x,y=y,w=w,h=h,c=c,r=REGION,id=id}end end
 local function hit(x,y,w,h,key,k,i)hits[#hits+1]={x=x,y=y,w=w,h=h,key=key,act={k=k,i=i}}end
+local function modifier_hit(a,m,x,y,w,h,key)
+ modifier_hits[#modifier_hits+1]={a=a,m=m,x=x,y=y,w=w,h=h,key=key}
+end
 local function fit(full,drawn,why)fits[#fits+1]={s_full=full,s_drawn=drawn,why=why}end
 -- trial layouts measure without leaving fits behind
 local function undo(n)for k=#fits,n+1,-1 do fits[k]=nil end end
@@ -242,11 +245,12 @@ local function tile(model,st,k,who)
  -- the modifiers in the room above the records, 3 clear of them: by name in one column, else two to a row, else the icons row
  if a then local mods,top=a.mods or {},ty-20*(n==2 and #rows==2 and 1 or #rows)-3;local c=#mods;SHADOW=true
   if n<4 and c<=(n==2 and 5 or 4)and 184.4+22*c<=top then
-   for j,m in ipairs(mods)do local fy=186.4+22*(j-1);icon(m.icon,cx,fy,20,20,C.ggold,key..".icon"..j);put(cut(m.title,FIG,12,CW-26),cx+26,fy,CW-26,20,FIG,12,C.ggold,"left",CW-26,key..".fx"..j)end
+   for j,m in ipairs(mods)do local fy=186.4+22*(j-1);modifier_hit(a,m,cx,fy,CW,20,key..".modifier"..j);icon(m.icon,cx,fy,20,20,C.ggold,key..".icon"..j);put(cut(m.title,FIG,12,CW-26),cx+26,fy,CW-26,20,FIG,12,C.ggold,"left",CW-26,key..".fx"..j)end
   elseif n<4 and 184.4+24*math.ceil(c/2)<=top then local half=(CW-12)/2
    for j,m in ipairs(mods)do local fx,fy=cx+((j-1)%2)*(half+12),188.4+math.floor((j-1)/2)*24
+    modifier_hit(a,m,fx,fy,half,20,key..".modifier"..j)
     icon(m.icon,fx,fy,20,20,C.ggold,key..".icon"..j);put(cut(m.title,FIG,12,half-26),fx+26,fy,half-26,20,FIG,12,C.ggold,"left",half-26,key..".fx"..j)end
-  else for j,m in ipairs(mods)do if j>8 then break end;icon(m.icon,cx+30*(j-1),187.4,24,24,C.ggold,key..".icon"..j)end end
+  else for j,m in ipairs(mods)do if j>8 then break end;modifier_hit(a,m,cx+30*(j-1),187.4,24,24,key..".modifier"..j);icon(m.icon,cx+30*(j-1),187.4,24,24,C.ggold,key..".icon"..j)end end
   SHADOW=nil
  end
  local z12,lc=gs(MED,12),a and C.lab or C.grey;SHADOW=a and true or nil
@@ -273,6 +277,7 @@ local function solo_band(model,st)
  put(cut(join({a.zone,a.rank and "Havoc "..a.rank,a.faction,a.type},DOT),MED,z11,cw),cx,164.4,cw,15,MED,z11,C.ts,"left",cw,"solo.sub")
  for j,m in ipairs(a.mods or {})do if j>6 then break end
   local fx,fy=cx+((j-1)%2)*273.2,188.4+math.floor((j-1)/2)*24
+  modifier_hit(a,m,fx,fy,261.2,20,"solo.modifier"..j)
   icon(m.icon,fx,fy,20,20,C.ggold,"solo.icon"..j);put(cut(m.title,FIG,12,235.2),fx+26,fy,235.2,20,FIG,12,C.ggold,"left",235.2,"solo.fx"..j)
  end
  SHADOW=nil
@@ -379,6 +384,7 @@ local function list(a)
  for r,rh in ipairs(best.rows)do
   for c=1,2 do local i=(r-1)*2+c;local m,cd=mods[i],best.laid[i]
    if m then local x=MX+(MW+10)*(c-1);local id="mod"..i
+    modifier_hit(a,m,x,y,MW,rh,id)
     rect(x,y,3,rh,C.ggold,id..".rule");icon(m.icon,x+10.4,y+7,30,30,C.ggold,id..".icon")
     lines_put(cd.tl,x+48.4,y+5,19,id..".title");lines_put(cd.dl,x+48.4,y+5+19*#cd.tl+2,best.lh,id..".desc")
    end
@@ -507,23 +513,62 @@ local function strip(a,rec)
  end
 end
 
-function L.layout(model,st,measure)
- ops,hits,fits,ms,memo,SHADOW={}, {}, {},measure,{},nil
- local out={ops=ops,hits=hits,fits=fits,dx=L.SHIFT,dy=L.SHIFT_Y}
+-- Draw the inspected effect beside the board, over the rank column.
+local function modifier_details(hover, details)
+ if not (hover and details)then return end
+ for _,h in ipairs(modifier_hits)do
+  if h.key==hover then
+   local groups=details(h.m,h.a)
+   if not groups then return end
+   local x,y,w,pad,lh=1304,102,590,16,19
+   local body=w-2*pad
+   local title=flow({{s=h.m.title,font=FIG,size=21,c=C.ggold}},body)
+   local chunks,height={},18+25*#title
+   local function chunk(value,font,size,color,line_height,divider)
+    if not value or value==""then return end
+    local lines=flow({{s=value,font=font,size=size,c=color}},body)
+    chunks[#chunks+1]={lines=lines,y=height,lh=line_height,divider=divider}
+    height=height+#lines*line_height+5
+   end
+   for _,group in ipairs(groups)do
+    if #group[2]>0 then
+     chunk(group[1],FIG,15,C.ggold,20)
+     for _,line in ipairs(group[2])do chunk(line,FIG,15,C.gtext,lh,true)end
+     height=height+4
+    end
+   end
+   rect(x,y,w,height+pad,C.gpanel,"modifier.details")
+   frame(x,y,w,height+pad,1,C.rule,"modifier.details")
+   rect(x,y,w,2,C.gold,"modifier.details.accent")
+   lines_put(title,x+pad,y+9,25,"modifier.details.title")
+   for i,row in ipairs(chunks)do
+    if row.divider then rect(x+pad,y+row.y-3,body,1,C.hair,"modifier.details.rule"..i)end
+    lines_put(row.lines,x+pad,y+row.y,row.lh,"modifier.details.row"..i)
+   end
+   return
+  end
+ end
+end
+
+function L.layout(model,st,measure,details)
+ ops,hits,fits,modifier_hits,ms,memo,SHADOW={}, {}, {}, {},measure,{},nil
+ local out={ops=ops,hits=hits,modifier_hits=modifier_hits,fits=fits,dx=L.SHIFT,dy=L.SHIFT_Y}
  st=st or {}
  local me=model and model.players and model.players[1]
  if not (me and me.a)then return out end
  local team=st.team and #model.players>1
  local si=team and st.shown or 1;if not (model.players[si]and model.players[si].a)then si=1 end
  local a=model.players[si].a;local rec=model.maps and model.maps[a.map]
- st={team=team,shown=si,tab=st.tab,hover=st.hover,posted=st.posted}
+ st={team=team,shown=si,tab=st.tab,hover=st.hover,modifier_hover=st.modifier_hover,posted=st.posted}
  REGION="band";if team then team_band(model,st)else solo_band(model,st)end
  REGION="head";head(model,a,rec)
  REGION="plate";plate(model,a,rec)
  REGION="list";list(a)
  REGION="panel";panel(model,st,a,rec,team)
  REGION="strip";strip(a,rec)
+ REGION="modifier_details";modifier_details(st.modifier_hover,details)
  REGION=nil
+ for _,h in ipairs(modifier_hits)do h.x,h.y=h.x+L.SHIFT,h.y+L.SHIFT_Y end
  for _,o in ipairs(ops)do o.x,o.y=o.x+L.SHIFT,o.y+L.SHIFT_Y end;for _,h in ipairs(hits)do h.x,h.y=h.x+L.SHIFT,h.y+L.SHIFT_Y end
  return out
 end

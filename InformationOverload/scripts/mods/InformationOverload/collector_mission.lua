@@ -273,6 +273,7 @@ return function(mod,api,C,deps)
         if timing_mission and timing_mission.context.difficulty=="psykhanium"then update_dps()end
         if pending_result then C.settle_pending(self)end
         if api.enabled()and api.tracker().mission then sample_controls()end
+        if deps.Attribution then invoke(deps.Attribution.update)end
         Measurements.tick(dt)
     end
     function C:recovery_ready()
@@ -282,6 +283,7 @@ return function(mod,api,C,deps)
         return true
     end
     function C:boundary()
+        if deps.Attribution and deps.Attribution.stop then invoke(deps.Attribution.stop)end
         Context.reset()
         local m=api.tracker().mission
         if m and not ended then finish_compact(m)end
