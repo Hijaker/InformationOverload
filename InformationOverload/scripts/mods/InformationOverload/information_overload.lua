@@ -468,6 +468,7 @@ local function capture_blo_chance(action,is_melee,is_ranged,chance)
     local value=(chance or 0)+(stats.leadbelcher_chance_bonus or 0)
     if buffs:has_keyword("guaranteed_leadbelcher") then value=1 end
     blo_chances[action]=math.max(0,math.min(1,value))
+    if mod.io_attribution_lucky then mod.io_attribution_lucky(action) end
 end
 -- Inherited methods are cached on concrete classes; hook their copies too.
 for _,class in ipairs({"ActionWeaponBase","ActionShoot","ActionShootProjectile","ActionShootHitScan","ActionShootPellets"}) do

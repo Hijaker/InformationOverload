@@ -10,6 +10,12 @@ return function(mod, api, C, initial)
     local last_dodge
     local control_states,pickup_done,pickup_helpers={},{},{}
     local recent_kicks,recent_explosions,control_transitions,incap_sources,psyker_detonation_times,incap_counted={},{},{},{},{},{}
+    -- a specialist holding someone when they go down or die is an assist, unless it is the cause itself
+    local HOLDERS={pounced="chaos_hound",netted="renegade_netgunner",mutant_charged="cultist_mutant"}
+    -- a Daemonhost takes a down or death alone when it downed or killed outright, or when its Warp Grab (the warp_grabbed state,
+    -- then the daemonhost_grab instakill) executed someone already down
+    local warp_grabs={}
+    local function daemonhost(name)return type(name)=="string"and name:find("daemonhost",1,true)~=nil end
     local state_events={knocked_down="knocked_down",pounced="dog_pounced",netted="trapper_netted",mutant_charged="mutant_charged",dead="died",hogtied="died"}
     -- Specialist kick actions share this melee profile. Restrict by breed,
     -- since gunners/captains also use the profile for unrelated melee attacks.
@@ -108,6 +114,11 @@ return function(mod, api, C, initial)
         if #sources==0 then sources={{enemy="unknown_cause",label="Unknown cause",group="unknown"}} end
         local tm=Managers.time;local ok,at=pcall(function()return tm and (not tm.has_timer or tm:has_timer("gameplay"))and tm:time("gameplay")end)
         api.tracker():lethality_state(id,class,personal,state or "knocked_down",sources,perils,ok and type(at)=="number"and math.floor(at*1000+.5)or nil)
+        local grab=state=="dead"and warp_grabs[id]
+        if grab then api.tracker():lethality_sole(id,{enemy=grab,label=EnemyCatalog.name(grab),group="boss"});return end
+        local first=sources[1];if first and daemonhost(first.enemy)then api.tracker():lethality_sole(id,{enemy=first.enemy,label=first.label,group="boss"});return end
+        local held=control_transitions[id];local holder=held and C.clock-held.at<=2 and HOLDERS[held.previous]
+        if holder then api.tracker():lethality_assist(id,{enemy=holder,label=EnemyCatalog.name(holder),group="special"})end
     end
     -- the game reports the hit that downs or kills a few frames after the down itself, so a cause that comes that soon names a down or death still
     -- unknown; a hit later than that lands on someone already down
@@ -137,6 +148,7 @@ return function(mod, api, C, initial)
         local landed=data.attack_result=="toughness_absorbed" or data.attack_result=="toughness_absorbed_melee" or data.attack_result=="toughness_broken"
         if b and b.breed_type=="minion" and (type(amount)=="number" and amount>0 or fatal or landed) then
             if fatal then fatal_hits[victim]=C.clock end
+            if daemonhost(b.name)and name=="daemonhost_grab"then warp_grabs[victim]=b.name end
             local previous=incap_sources[victim]
             if not (previous and previous.counted) then
                 local enemy,label=b.name,EnemyCatalog.name(b.name)
@@ -250,7 +262,8 @@ return function(mod, api, C, initial)
          if cause then DepartureTracking.hit(m,id,C.clock,cause)end
         end
         control_states[id]=state;control_transitions[id]={previous=previous,at=C.clock}
-        if (previous=="knocked_down" or previous=="dead" or previous=="hogtied" or previous==nil and m.lethality_active and m.lethality_active[id]) and ({walking=true,jumping=true,dodging=true,sliding=true,sprinting=true,idle=true})[state] then recent_explosions[id]=nil;incap_sources[id]=nil;incap_counted[id]=nil;environment_sources[id]=nil;api.tracker():lethality_recovered(id) end
+        if state=="warp_grabbed"then warp_grabs[id]=warp_grabs[id]or "chaos_daemonhost"end
+        if (previous=="knocked_down" or previous=="dead" or previous=="hogtied" or previous==nil and m.lethality_active and m.lethality_active[id]) and ({walking=true,jumping=true,dodging=true,sliding=true,sprinting=true,idle=true})[state] then recent_explosions[id]=nil;incap_sources[id]=nil;incap_counted[id]=nil;environment_sources[id]=nil;warp_grabs[id]=nil;api.tracker():lethality_recovered(id) end
         if state=="knocked_down"or state=="hogtied"then pickup_done[id]=nil;pickup_helpers[id]=nil;if m.clutch_bot_recovered then m.clutch_bot_recovered[id]=nil end end
         local event=state_events[state]
         -- A player first found already down or dead, on a late join or rejoin, was not seen going down.
@@ -372,7 +385,7 @@ return function(mod, api, C, initial)
         last_dodge=nil
     end
     local function reset_transients()
-        environment_sources,fatal_hits={},{}
+        environment_sources,fatal_hits,warp_grabs={},{},{}
         control_states,pickup_done,pickup_helpers={},{},{};recent_kicks,recent_explosions,control_transitions,incap_sources,psyker_detonation_times,incap_counted={},{},{},{},{},{}
         return control_states
     end

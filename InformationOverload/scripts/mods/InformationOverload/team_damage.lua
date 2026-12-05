@@ -3,13 +3,18 @@ local function copy(v)if type(v)~="table"then return v end;local out={};for k,x 
 local function valid(n)return type(n)=="number"and n==n and n>=0 and n<math.huge end
 local function bucket()return {reported=0,useful=0,overkill=0,unknown=0}end
 local dots={Bleed="dot_bleed",Burn="dot_burn",Soulblaze="dot_soulblaze",Toxin="dot_toxin",bleeding="dot_bleed",burning="dot_burn",phosphor_burning="dot_burn",warpfire="dot_soulblaze",toxin_variant_1="dot_toxin",toxin_variant_2="dot_toxin",toxin_variant_3="dot_toxin"}
+local companions={default_companion_servo_skull_lasgun_killshot=true,improved_companion_servo_skull_lasgun_killshot=true,companion_servo_skull_flamer=true}
 function T.category(e)
- return dots[e.profile]or dots[e.category]or (e.category=="melee"and "melee")or ((e.category=="ranged"or e.category=="explosion")and "ranged")or "other"
+ return dots[e.profile]or dots[e.category]or ((e.category=="companion_dog"or companions[e.profile])and "companion")or (e.category=="melee"and "melee")or ((e.category=="ranged"or e.category=="explosion")and "ranged")or "other"
 end
-local function add(data,id,class,personal,category,armour,reported,useful,overkill,unknown)
+local function add_amounts(b,reported,useful,overkill,unknown,capped)
+ b.reported=b.reported+reported;b.useful=b.useful+useful;b.overkill=b.overkill+overkill;b.unknown=b.unknown+unknown
+ if capped and capped>0 then b.capped=(b.capped or 0)+capped end
+end
+local function add(data,id,class,personal,category,armour,reported,useful,overkill,unknown,capped)
  data.members=data.members or {};local p=data.members[id]or {class=class,personal=personal,groups={}};data.members[id]=p;p.class=class or p.class;p.personal=personal==true
  p.groups[category]=p.groups[category]or {};local b=p.groups[category][armour]or bucket();p.groups[category][armour]=b
- b.reported=b.reported+reported;b.useful=b.useful+useful;b.overkill=b.overkill+overkill;b.unknown=b.unknown+unknown
+ add_amounts(b,reported,useful,overkill,unknown,capped)
 end
 -- Each operative's useful damage and kills by minute of the mission, counted with the totals: minute 0 starts at minutes.origin_ms on the
 -- gameplay clock the downs and deaths are timed on. A mission keeps them in tables by minute; a saved match packs each operative's into a
@@ -49,12 +54,18 @@ local function tally(s,id,at,field,n)
  local p=w.members[id];if type(p)~="table"then p=live(p);w.members[id]=p end
  p[field][i+1]=(p[field][i+1]or 0)+n
 end
-function T.new(saved)return {data=saved and copy(saved)or {version=1,members={},boss_recorded=true,shield_partition=true,hit_counts=true,kinds=true,basis="scoreboard_health_cache",minutes={version=1,members={}}},health=setmetatable({},{__mode="k"}),shield_health=setmetatable({},{__mode="k"}),observed_health=setmetatable({},{__mode="k"})}end
+function T.new(saved)return {data=saved and copy(saved)or {version=1,members={},boss_recorded=true,shield_partition=true,hit_counts=true,kinds=true,basis="scoreboard_health_cache",minutes={version=1,members={}}},health=setmetatable({},{__mode="k"}),shield_health=setmetatable({},{__mode="k"}),observed_health=setmetatable({},{__mode="k"}),replicated_health=setmetatable({},{__mode="k"})}end
 function T.seed(s,unit,hp,maximum)if unit and s.health[unit]==nil and valid(maximum)and maximum>0 then s.health[unit]=maximum end end
+-- A native heal observes the new balance before the next attack report.
+function T.health_restored(s,unit,hp)
+ if unit and s.health[unit]~=nil and valid(hp)then
+  s.health[unit]=hp;s.observed_health[unit]=true;s.replicated_health[unit]=nil
+ end
+end
 function T.hit(s,e)
  if not valid(e.damage)or e.damage<=0 then return end
 
- local useful,overkill,unknown=0,0,e.damage;local budget
+ local useful,overkill,unknown,capped=0,0,e.damage,0;local budget
  local health_known=e.target and s.observed_health[e.target]==true and valid(s.health[e.target])or false
  local shield=e.armour=="void_shield"
  if e.target and shield then
@@ -64,18 +75,42 @@ function T.hit(s,e)
  elseif e.target and (e.result=="damaged"or e.result=="died")then
   s.shield_health[e.target]=nil
   local hp=s.health[e.target]
-  if hp==nil then hp=valid(e.hp)and e.hp+e.damage or valid(e.maximum)and e.maximum or e.damage;if valid(e.maximum)then hp=math.min(hp,e.maximum)end end
-  budget=hp;useful=math.min(e.damage,math.max(0,hp));overkill=e.damage-useful;unknown=0
-  s.health[e.target]=e.result=="died"and nil or math.max(0,hp-useful)
+  local effective=e.damage
+  if valid(e.health_cap)and e.health_cap>0 and valid(e.maximum)and e.maximum>0 then
+   effective=math.min(effective,e.maximum*e.health_cap)
+   capped=e.damage-effective
+  end
+  local observed=valid(e.hp)and e.hp or nil
+  local previous=s.replicated_health[e.target]
+  -- A rise in replicated health can explain a surviving hit that exceeded the cached balance.
+  -- Keep the old budget on unchanged samples, which may be waiting for replication.
+  local recovered=hp and effective>hp and e.result=="damaged"and not e.boss and not e.health_cap
+   and previous and observed and observed>previous
+  if hp==nil or recovered then
+   hp=observed and observed+effective or valid(e.maximum)and e.maximum or effective
+   if valid(e.maximum)then hp=math.min(hp,e.maximum)end
+  end
+  budget=hp;useful=math.min(effective,math.max(0,hp));overkill=effective-useful;unknown=0
+  s.health[e.target]=math.max(0,hp-useful)
   s.observed_health[e.target]=e.result~="died"or nil
+  s.replicated_health[e.target]=e.result~="died"and observed or nil
  end
- add(s.data,e.actor or "unknown_operative",e.class,e.personal,T.category(e),e.armour or "unknown",e.damage,useful,overkill,unknown)
+ local category=T.category(e)
+ add(s.data,e.actor or "unknown_operative",e.class,e.personal,category,e.armour or "unknown",e.damage,useful,overkill,unknown,capped)
  if e.actor and not shield then tally(s,e.actor,e.at,"useful",useful)end
  -- weakspots and crits are counted per hit report on an enemy, as the server sends one for every hit
  if e.actor and (e.weakspot or e.critical)then local p=s.data.members[e.actor];local n=p.hits or {weakspot=0,critical=0};p.hits=n;if e.weakspot then n.weakspot=n.weakspot+1 end;if e.critical then n.critical=n.critical+1 end end
  if e.kind and e.actor and not shield then local p=s.data.members[e.actor];p.kinds=p.kinds or {};local k=p.kinds[e.kind]or bucket();p.kinds[e.kind]=k
-  k.reported=k.reported+e.damage;k.useful=k.useful+useful;k.overkill=k.overkill+overkill;k.unknown=k.unknown+unknown end
- if e.boss and e.actor then local p=s.data.members[e.actor];p.boss=p.boss or bucket();p.boss.reported=p.boss.reported+e.damage;p.boss.useful=p.boss.useful+useful;p.boss.overkill=p.boss.overkill+overkill;p.boss.unknown=p.boss.unknown+unknown;if shield then p.boss_void_shield=p.boss_void_shield or bucket();for field,value in pairs({reported=e.damage,useful=useful,overkill=overkill,unknown=unknown})do p.boss_void_shield[field]=p.boss_void_shield[field]+value end end end
+  add_amounts(k,e.damage,useful,overkill,unknown,capped)
+ end
+ if e.boss and e.actor then
+  local p=s.data.members[e.actor];p.boss=p.boss or bucket()
+  add_amounts(p.boss,e.damage,useful,overkill,unknown,capped)
+  if shield then
+   p.boss_void_shield=p.boss_void_shield or bucket()
+   add_amounts(p.boss_void_shield,e.damage,useful,overkill,unknown,capped)
+  end
+ end
  return {total=e.damage,useful=unknown==0 and useful or nil,health_before=budget,health_known=health_known}
 end
 function T.results(s)return copy(s.data)end
@@ -111,7 +146,7 @@ function T.from_run(run)
  return data
 end
 function T.summary(data,player,category,armour)
- local out=bucket();if not data then return out end
+ local out=bucket();out.capped=0;if not data then return out end
  for id,p in pairs(data.members or {})do if (not player or player==id)and id~="unknown_operative"then
   if category=="boss"and data.shield_partition then for field in pairs(out)do out[field]=out[field]+math.max(0,(p.boss and p.boss[field]or 0)-(p.boss_void_shield and p.boss_void_shield[field]or 0))end end
   for kind,groups in pairs(p.groups or {})do if not category or category=="total"or kind==category or category=="dot"and kind:sub(1,4)=="dot_"then

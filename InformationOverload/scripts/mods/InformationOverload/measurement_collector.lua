@@ -4,11 +4,13 @@ return function(mod,api,C,helpers)
  local Resource=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/resource_timeline")
  local defs=require("scripts/settings/damage/damage_settings")
  local mission,state,resources,previous,clock,accum=nil,nil,nil,{},nil,0
+ local proximity,Proximity
  local function active()
   if not api.enabled()then return end
   local m=api.tracker().mission;if not m or m.history_recorded then return end
   if m~=mission then
    mission=m;previous={};clock=nil;accum=0
+   if proximity then proximity() end
    m.measurements=m.measurements or E.from_legacy(m.experimental)
    state=E.new(m.measurements);m.measurements=state.data
    resources=Resource.new(state.data.peril_timeline);state.data.peril_timeline=resources.data
@@ -16,6 +18,10 @@ return function(mod,api,C,helpers)
    state.data.distance_class=m.context and m.context.class
   end
   return state
+ end
+ if helpers.identity then
+  Proximity=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/squad_proximity")
+  proximity=Proximity.collector(helpers)
  end
  local X={}
  function X.attack(action,category)
@@ -48,10 +54,23 @@ return function(mod,api,C,helpers)
   if m==mission then mission=nil;state=nil;resources=nil;previous={};clock=nil;accum=0 end
  end
  function X.tick(dt)
-  local s=active();if not s then return end;accum=accum+dt
+  local s=active()
+  if not s then
+   if proximity then proximity() end
+   return
+  end
+  accum=accum+dt
   if accum<.1 or not helpers.peril_players then return end
   local now=C.clock;local elapsed=clock and math.max(0,now-clock)or 0;local current={}
   local tm=Managers.time;local t=tm and tm:has_timer("gameplay")and tm:time("gameplay")or nil
+  if proximity then
+   local m=mission
+   local markers=m.completion_markers
+   local in_play=Proximity.enabled(mod) and m.context and m.context.difficulty~="psykhanium"
+       and not m.ended_clock and not (markers and markers.outro_start)
+       and (not m.timing_origin or t and t>=m.timing_origin)
+   helpers.invoke(proximity,s.data,in_play and t or nil)
+  end
   for _,p in ipairs(helpers.peril_players())do
    local old=previous[p.id]
    if old and old.unit==p.unit and elapsed<=1 then E.peril(s,p.id,p.personal,old.value,elapsed)end

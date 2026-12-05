@@ -1,5 +1,7 @@
 -- Store display-only profile snapshots; never retain live item/profile objects.
 local L={}
+local CAPTURE_SLOTS={{'melee','slot_primary'},{'ranged','slot_secondary'},
+ {'curio_1','slot_attachment_1'},{'curio_2','slot_attachment_2'},{'curio_3','slot_attachment_3'}}
 local Items=require("scripts/utilities/items")
 local Master=require("scripts/backend/master_items")
 local function master_items()
@@ -59,14 +61,46 @@ end
 function L.weapon_names(profile)
  local slots=profile.loadout or {};return {melee=item_name(slots.slot_primary),ranged=item_name(slots.slot_secondary)}
 end
+-- Cheap detached input key; title/description formatting remains in capture().
+-- Metadata still loading deliberately produces no key, so the caller retries.
+function L.input_key(profile)
+ if not master_items()then return end
+ local fields={}
+ local function add(v)
+  local kind=type(v);local text=(kind=='string'or kind=='number'or kind=='boolean')and tostring(v)or ''
+  fields[#fields+1]=kind..':'..#text..':'..text
+ end
+ local arch=profile.archetype
+ add(type(arch)=='table'and arch.name or arch)
+ if type(arch)=='table'then add(arch.talent_layout_file_path);add(arch.specialization_talent_layout_file_path)end
+ local slots=profile.loadout or {}
+ for _,slot in ipairs(CAPTURE_SLOTS)do
+  local item=slots[slot[2]];add(type(item))
+  if type(item)=='table'then
+   for _,field in ipairs({'id','inventory_id','gear_id','name','display_name','item_type','weapon_template'})do add(item[field])end
+   for _,field in ipairs({'weapon_family_display_name','weapon_pattern_display_name','weapon_mark_display_name'})do
+    local part=item[field];add(type(part)=='table'and part.loc_id or part)
+   end
+   for _,group in ipairs({'traits','perks'})do
+    local list=item[group]or {};add(#list)
+    for _,entry in ipairs(list)do add(entry.id);add(entry.rarity);add(entry.value)end
+   end
+  end
+ end
+ for _,group in ipairs({'selected_nodes','talents'})do
+  local values=profile[group]or {};local keys={};for key in pairs(values)do keys[#keys+1]=key end
+  table.sort(keys,function(a,b)return tostring(a)<tostring(b)end);add(#keys)
+  for _,key in ipairs(keys)do
+   add(key);local v=values[key]
+   if type(v)=='table'then add(v.tier);add(v.node_name)else add(v)end
+  end
+ end
+ return table.concat(fields,'|')
+end
 function L.capture(profile)
     local result={}
     local loadout=profile.loadout or {}
-    local slots={
-        {"melee","slot_primary"},{"ranged","slot_secondary"},
-        {"curio_1","slot_attachment_1"},{"curio_2","slot_attachment_2"},{"curio_3","slot_attachment_3"},
-    }
-    for _,slot in ipairs(slots) do
+    for _,slot in ipairs(CAPTURE_SLOTS) do
         local key,item=slot[1],loadout[slot[2]]
         result[key]=item_name(item)
         local weapon=key=="melee" or key=="ranged"

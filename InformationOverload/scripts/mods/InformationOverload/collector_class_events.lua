@@ -81,6 +81,7 @@ return function(mod,api,C,D)
             for _, sample in pairs(before) do
                 local c = live_context(nil, "ranged", sample.template)
                 local added = sample.component.current_ammunition_reserve - sample.value
+                if c and mod.io_attribution_ammo_returned then mod.io_attribution_ammo_returned(unit, math.max(0, added)) end
                 if c and added > 0 then
                     C.ammo_event = (C.ammo_event or 0) + 1
                     api.tracker():pbb_ammo(c, added, C.ammo_event, "pbb"); 

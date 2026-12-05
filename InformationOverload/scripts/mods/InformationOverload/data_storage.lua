@@ -243,7 +243,7 @@ local function merge(target,value)
  for k,v in pairs(value)do if type(v)=="table"and type(target[k])=="table"then merge(target[k],v)else target[k]=clone(v)end end
 end
 -- Keep compact reconstruction sources resident; large viewing/test data stays file-backed.
-local detail_fields={measurements=true,experimental=true,combat_timeline=true,party_records=true,damage=true,team_damage=true,performance=true,damage_diagnostics=true,compact_damage_test=true,talent_test=true,talent_calibration=true}
+local detail_fields={attribution=true,measurements=true,experimental=true,combat_timeline=true,party_records=true,damage=true,team_damage=true,performance=true,damage_diagnostics=true,compact_damage_test=true,talent_test=true,talent_calibration=true}
 -- What a match keeps in memory, its line: every field but these, large and read one match at a time, which stay in its file and
 -- are read when asked for, so a launch reads each patch's one file of lines and no match file.
 local file_fields={hyperviolence_poc=true,barrel_pops=true,friendly_fire_pairs=true,pickup_states=true}

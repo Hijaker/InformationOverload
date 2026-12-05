@@ -126,7 +126,9 @@ return function(mod, api)
     local sample_controls,survival=Incidents.sample_controls,Incidents.survival
     local control_states=Incidents.control_state_table()
     C.modifier_probe=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/modifier_probe")({extension=extension,identity=function(unit)return unit and identity(unit)end,is_enemy=is_enemy})
-    local Measurements=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/measurement_collector")(mod,api,C,{local_unit=local_unit,extension=extension,context=live_context,is_enemy=is_enemy,enemy_display=enemy_display,peril_players=peril_players})
+    local Attribution=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/attribution_collector")(mod,api)
+    mod=Attribution.collector_mod or mod
+    local Measurements=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/measurement_collector")(mod,api,C,{local_unit=local_unit,extension=extension,context=live_context,is_enemy=is_enemy,enemy_display=enemy_display,peril_players=peril_players,identity=identity,invoke=invoke})
     -- The gameplay function is always called unchanged; errors in collection
     -- are isolated. Only the original gameplay errors propagate normally.
     local PartyWeapon=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/party_weapon")
@@ -246,6 +248,7 @@ local EnemyCatalog=mod:io_dofile("InformationOverload/scripts/mods/InformationOv
         if trace then trace.finish("attack before",began)end
         if not ok then measurement=nil end
         local returns=pack(func(manager,profile,target,attacker,direction,position,weakspot,damage,result,attack_type,efficiency,critical,...))
+        invoke(Attribution.report,manager,profile,target,attacker,weakspot,damage,result,attack_type,critical)
         began=trace and trace.start()
         contained("add_attack_result",pcall(after_report,manager,profile,target,attacker,weakspot,damage,result,attack_type,measurement))
         if trace then trace.finish("attack after",began)end
@@ -305,7 +308,7 @@ local EnemyCatalog=mod:io_dofile("InformationOverload/scripts/mods/InformationOv
             if unit then survival(unit,"peril_detonated") end
         end)
     end)
-    for class_name,state in pairs({PlayerCharacterStateKnockedDown="knocked_down",PlayerCharacterStatePounced="pounced",PlayerCharacterStateNetted="netted",PlayerCharacterStateMutantCharged="mutant_charged",PlayerCharacterStateDead="dead",PlayerCharacterStateHogtied="hogtied",PlayerCharacterStateFalling="falling"}) do
+    for class_name,state in pairs({PlayerCharacterStateKnockedDown="knocked_down",PlayerCharacterStatePounced="pounced",PlayerCharacterStateNetted="netted",PlayerCharacterStateMutantCharged="mutant_charged",PlayerCharacterStateDead="dead",PlayerCharacterStateHogtied="hogtied",PlayerCharacterStateFalling="falling",PlayerCharacterStateWarpGrabbed="warp_grabbed"}) do
         local entered=state
         mod:hook_safe(class_name,"on_enter",function(_,unit)observe_control(unit,entered,true)end)
         if class_name~="PlayerCharacterStateDead" then
@@ -373,7 +376,7 @@ local EnemyCatalog=mod:io_dofile("InformationOverload/scripts/mods/InformationOv
     end)
     Mission=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/collector_mission")(mod,api,C,{
         Context=Context,Damage=Damage,RunResume=RunResume,Timeline=Timeline,DepartureTracking=DepartureTracking,
-        Attacks=Attacks,Incidents=Incidents,Bosses=Bosses,SocialNames=SocialNames,Experimental=Measurements,
+        Attacks=Attacks,Incidents=Incidents,Bosses=Bosses,SocialNames=SocialNames,Experimental=Measurements,Attribution=Attribution,
         timeline=timeline,sample_prophet=sample_prophet,sample_controls=sample_controls,drain_attacks=drain_attacks,
         update_dps=Damage.update_dps,finish_compact=finish_compact,live_context=live_context,
         reset_down_seen=function()down_seen=setmetatable({},{__mode="k"})end,invoke=invoke,
@@ -397,6 +400,7 @@ local EnemyCatalog=mod:io_dofile("InformationOverload/scripts/mods/InformationOv
         local marks=m.completion_markers or NO_MARKS;local boss=mod.io_display_options and (mod.io_display_options()or NO_MARKS).boss_map_timing;local stop=boss and marks.boss_death or marks.victory_request or marks.victory_transition or marks.outro_start
         local now=stop or mission_time();return now and math.max(0,now-m.tracked_from)
     end
+    if Attribution.install then Attribution.install()end
     return C
 end
 

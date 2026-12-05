@@ -48,6 +48,18 @@ function F.boss_death(run)
  return marks.boss_death
 end
 function F.marker(run,n)return type(n)=="number"and math.max(0,n-(run.timing_origin or 0))or nil end
+-- Gameplay elapsed through the result (or the last recorded clock on an early leave).
+function F.elapsed(run)
+ local origin=run.timing_origin
+ local marks,diagnostics=run.completion_markers or {},run.timing_diagnostics or {}
+ local ended=(diagnostics.events or {}).end_conditions or {}
+ local current=diagnostics.current or {}
+ local stop=marks.outro_start or ended.gameplay_seconds or marks.result_notification
+  or run.interrupted and current.gameplay_seconds
+ if type(origin)=="number"and type(stop)=="number"and stop>origin and stop-origin<=86400 then return stop-origin end
+ local backend=F.backend(run)
+ return backend and backend.seconds
+end
 function F.build(history,mode,basis)
  local out={};local totals={}
  for _,run in ipairs(history or {})do local c=run.context or {};local t=F.completion(run)

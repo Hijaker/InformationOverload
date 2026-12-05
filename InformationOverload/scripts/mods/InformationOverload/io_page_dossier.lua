@@ -68,7 +68,7 @@ local function down_card(view,cv,ch,y)
  for i=1,shown do local e=E[i]
   view:_jump(cv,x+8,yy+4,P.open_run(view,e.runs[#e.runs]))
   cv:text(e.n,x+36,yy,250,30,16,C.value)
-  local how={};if e.down>0 then how[#how+1]="Downed "..P.times(e.down)end;if e.death>0 then how[#how+1]="Killed You "..P.times(e.death)end
+  local how={};if e.down>0 then how[#how+1]="Downed "..P.times(e.down)end;if e.death>0 then how[#how+1]="Killed You "..P.times(e.death)end;if (e.assist or 0)>0 then how[#how+1]=e.assist..(e.assist==1 and " Assist"or " Assists")end
   local t=table.concat(how,", ");marks(view,cv,mx,yy+10,x+W-23-view:_w(t,14,F.medium),e.down,e.death)
   cv:text(t,x+W-313,yy,300,30,14,C.muted,"right",F.medium)
   cv:rect(x+25,yy+29,W-38,1,C.line,true);yy=yy+30

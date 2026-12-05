@@ -139,7 +139,19 @@ function M.own(view,deps)
  if type(map)~="string"then return nil end
  local ok,ex=pcall(view._extract_havoc_flags_data,view);if not ok or type(ex)~="table"then ex=flags(bp.flags)end
  local ids={};for id in pairs(ex.circumstances or {})do ids[#ids+1]=id end
- local a=M.assignment(map,order.data and order.data.rank,(next(ex.factions or {})),ids,deps);if a then a.assignment_id=order.id end
+ local a=M.assignment(map,order.data and order.data.rank,(next(ex.factions or {})),ids,deps);if a then
+  a.assignment_id,a.challenge,a.resistance=order.id,tonumber(bp.challenge),tonumber(bp.resistance)
+  for k,v in pairs(type(bp.flags)=="table" and bp.flags or {})do
+   local flag=type(k)=="string"and k or v
+   if type(flag)=="string"then
+    local name,tier=flag:match("^havoc%-mods%-([%w_]+)%-(%d+)$")
+    if name then
+     a.modifier_tiers=a.modifier_tiers or {}
+     a.modifier_tiers[name]=tonumber(tier)
+    end
+   end
+  end
+ end
  return a
 end
 -- your counted runs, read once per history change: the Havoc runs by map, everyone's record with you over every mode, who you played with last

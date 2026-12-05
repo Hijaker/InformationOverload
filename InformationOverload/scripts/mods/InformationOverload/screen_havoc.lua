@@ -320,9 +320,22 @@ return function(mod,api,collectors)
  end
  -- every texture pass holds a material of its own, so the widgets a redraw replaces are let go
  local function drop(view,list)if UIWidget then for _,w in ipairs(list or {})do pcall(UIWidget.destroy,view._ui_renderer,w)end end end
+ local ModifierDetails,HavocSettings,ModifierSchedule
+ local function modifier_details(m,a)
+  ModifierDetails=ModifierDetails or mod:io_dofile(base.."havoc_modifier_details")
+  if not HavocSettings then
+   local ok,settings=pcall(require,"scripts/settings/havoc_settings")
+   HavocSettings=ok and settings or {}
+  end
+  if not ModifierSchedule then
+   local ok,schedule=pcall(require,"scripts/settings/havoc/havoc_modifier_config")
+   ModifierSchedule=ok and schedule or {}
+  end
+  return ModifierDetails.groups(m,a,HavocSettings.modifier_templates,ModifierSchedule)
+ end
  local function lay(view,hv)
   Layout=Layout or mod:io_dofile(base.."havoc_layout")
-  local out=hv.pending or Layout.layout(hv.model,hv.st,measure(view,hv))
+  local out=hv.pending or Layout.layout(hv.model,hv.st,measure(view,hv),modifier_details)
   local fresh=widgets(out.ops or {})
   drop(view,hv.widgets);hv.widgets,hv.out,hv.dirty,hv.retime,hv.rehover,hv.pending=fresh,out,false,nil,nil,nil
  end
@@ -404,7 +417,7 @@ return function(mod,api,collectors)
  local function recolour(view,hv)
   hv.rehover=nil;local wd=hv.widgets and hv.widgets[1];local was=wd and wd.io_ops
   Layout=Layout or mod:io_dofile(base.."havoc_layout")
-  local out=Layout.layout(hv.model,hv.st,measure(view,hv));local ops=out.ops or {}
+  local out=Layout.layout(hv.model,hv.st,measure(view,hv),modifier_details);local ops=out.ops or {}
   local same=was and #ops==#was
   for i=1,same and #ops or 0 do local o,p=ops[i],was[i];for _,f in ipairs(SAME)do if o[f]~=p[f]then same=false;break end end;if not same then break end end
   if not same then hv.pending,hv.dirty=out,true;return end
@@ -462,19 +475,22 @@ return function(mod,api,collectors)
  end
  -- the topmost part under the mouse lights up and takes the click; a controller in use leaves the mouse alone
  local function pointer(view,hv,input,rs)
-  local st,hit=hv.st,nil;hv.cursor=nil
+  local st,hit,modifier=hv.st,nil,nil;hv.cursor=nil
   local ui=Managers and Managers.ui;local mouse=not (ui and ui.using_cursor_navigation)or ui:using_cursor_navigation()
   local o=view._ui_scenegraph.canvas.world_position
   if mouse and input and hv.out and o then
    local ok,c=pcall(input.get,input,"cursor")
    if ok and c then
     local k=rs and rs.inverse_scale or view._render_scale and 1/view._render_scale or 1;local x,y=c[1]*k-o[1],c[2]*k-o[2];hv.cursor={x,y}
+    for _,h in ipairs(hv.out.modifier_hits or {})do
+     if x>=h.x and x<h.x+h.w and y>=h.y and y<h.y+h.h then modifier=h.key;break end
+    end
     local hits=hv.out.hits or {}
     for i=#hits,1,-1 do local h=hits[i];if x>=h.x and x<h.x+h.w and y>=h.y and y<h.y+h.h then hit=h;break end end
    end
   end
   local key=hit and hit.key or nil
-  if key~=st.hover then st.hover=key;hv.rehover=true end
+  if key~=st.hover or modifier~=st.modifier_hover then st.hover,st.modifier_hover=key,modifier;hv.rehover=true end
   if hit and hit.act then local ok,down=pcall(input.get,input,"left_pressed");if ok and down==true then act(view,hv,hit.act)end end
  end
  -- with Extra Map Screenshots on, the shown Assignment's map's screenshots, yours or a teammate's, fade through over the game's picture all
@@ -753,7 +769,7 @@ return function(mod,api,collectors)
   if not hv then arrange(view);hv=view.io_hv;if not hv then return end end
   pin(view,hv);pcall(legend_pin,view,hv)
   -- nothing of I/O's over the options or the revoke question
-  if view._mission_board_options~=nil or view._revoke_popup_id~=nil then if hv.st.hover~=nil then hv.st.hover=nil;hv.dirty=true end;return end
+  if view._mission_board_options~=nil or view._revoke_popup_id~=nil then if hv.st.hover or hv.st.modifier_hover then hv.st.hover,hv.st.modifier_hover=nil,nil;hv.dirty=true end;return end
   t=t or 0;hv.t=t
   if not remodel(view,hv,t)then stand_aside(view);return end
   posts(hv,t)

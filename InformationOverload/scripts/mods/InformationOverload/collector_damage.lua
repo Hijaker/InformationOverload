@@ -16,7 +16,7 @@ return function(mod,api,C,Timeline,mission_time)
         return m.combat_timeline,t
     end
     mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/kill_streaks").install(
-        mod,api,C,Timeline,timeline,function()return local_unit()end)
+        mod,api,C,Timeline,timeline,function()return local_unit()end,function(unit)return member(unit)end)
     local dps_mission,dps_state
     local function ensure_dps()
         local m=api.tracker().mission;if not m then return end
@@ -142,12 +142,16 @@ return function(mod,api,C,Timeline,mission_time)
         local category=DOT_CATEGORY[name]or attack_type or "unknown"
         local shield=armour=="void_shield"and target and extension(target,"toughness_system");local shield_maximum=shield and shield.max_toughness and shield.max_toughness(shield);local shield_damage=shield and shield.toughness_damage and shield.toughness_damage(shield);local shield_hp=type(shield_maximum)=="number"and type(shield_damage)=="number"and math.max(0,shield_maximum-shield_damage)or nil
         local enemy_name=b and enemy_display(b,target)or "Unknown Enemy"
-        if id then party_hit(m,id,class,personal,target,attacker,profile,damage,attack_type,category,armour,enemy_name,result)end
         local e,kind=hit,enemy_kind(b)
         e.shield_hp=shield_hp;e.shield_maximum=shield_maximum;e.target=target;e.actor=id;e.class=class;e.personal=personal;e.boss=kind=="boss";e.kind=kind;e.account=account
-        e.profile=name;e.enemy=enemy_name;e.armour=armour;e.category=category;e.damage=damage;e.result=result;e.maximum=maximum;e.hp=hp
+        e.profile=name;e.enemy=enemy_name;e.armour=armour;e.category=category;e.damage=damage;e.result=result;e.maximum=maximum;e.hp=hp;e.health_cap=b and b.clamp_health_percent_damage
         e.weakspot=enemy and weakspot==true;e.critical=enemy and critical==true;e.at=now_ms()
+        if id then
+            local party_category=Compact.category(e)=="companion"and "companion"or category
+            party_hit(m,id,class,personal,target,attacker,profile,damage,attack_type,party_category,armour,enemy_name,result)
+        end
         local r=Compact.hit(damage_state,e);e.target=nil
+        local small=mod.io_small_boards;if small and small.capture then pcall(small.hit,m,target,id,kind=="boss",enemy_name,r,armour,result)end
         return r
     end
     function C:damage_snapshot(m)
@@ -176,6 +180,14 @@ return function(mod,api,C,Timeline,mission_time)
     mod:hook_safe("HealthExtension","init",function(health,ctx,unit,data)
         watch_prophet(health,ctx,unit)
         invoke(function()local hp=data and data.health;if unit and type(hp)=="number"and hp>0 then spawn_health[unit]={hp=hp,maximum=hp,mission=Managers.state and Managers.state.mission}end end)
+    end)
+    mod:hook_safe("HealthExtension","add_heal",function(health)
+        invoke(function()
+            local m=api.enabled()and api.tracker().mission
+            if m and m==damage_mission and health._unit and damage_state.health[health._unit]~=nil then
+                Compact.health_restored(damage_state,health._unit,health:current_health())
+            end
+        end)
     end)
     end
     local function checkpoint_party()

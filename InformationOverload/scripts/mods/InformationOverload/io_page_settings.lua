@@ -13,8 +13,10 @@ local Backup=mod:io_dofile(base.."statistics_backup")
 local Icons=mod:io_dofile(base.."io_icons")
 local Popup=mod:io_dofile(base.."io_popup")
 local Note=mod:io_dofile(base.."io_note")
+local Proximity=mod:io_dofile(base.."squad_proximity")
 local Imported=mod:io_dofile(base.."imported_records")
 local Private=mod:io_dofile(base.."private_games")
+local Attribution=mod:io_dofile(base.."attribution_settings")
 -- the switch under Import From Other Mods
 local IMPORTED_TITLE="Imported Matches Count For Records"
 local IMPORTED_HELP="Lets imported matches from other mods hold records and bests, their estimated times included."
@@ -181,7 +183,14 @@ local function scoreboard(view,cv,popup_cv,y)
   P.select(view,cv,popup_cv,"set_scoreboard_end",RX-280,ry+14,280,eshown,elist,function(v)mod:set("scoreboard_end_layout",v,true)end)end)
  peek(view,cv,"set_scoreboard_end",o.end_layout,y+h,rh);h=h+rh
  h=h+row(view,cv,y+h,"Extra Stats","Adds boss damage, weakspots hit, critical hits and kills by kind to the Squad Table and Squad Cards.",nil,toggle(view,cv,o.extra,function()mod:set("scoreboard_extra",not o.extra,true)end))
- h=places(view,cv,y,h,o,{{"squad","Scoreboard Position","held"}})
+ h=h+row(view,cv,y+h,"Live Stats","Shows squad damage, kills and HP lost during missions.",nil,toggle(view,cv,mod:get("scoreboard_live")==true,function()mod:set("scoreboard_live",mod:get("scoreboard_live")~=true,true)end))
+ h=h+row(view,cv,y+h,"Boss Damage Popup","Shows damage to each defeated boss for 12 seconds. Captures while enabled; excludes void shields.",nil,toggle(view,cv,mod:get("scoreboard_boss")==true,function()mod:set("scoreboard_boss",mod:get("scoreboard_boss")~=true,true)end))
+ h=places(view,cv,y,h,o,{{"squad","Scoreboard Position","held"},{"live","Live Stats Position"},{"boss","Boss Popup Position"}})
+ for _,kind in ipairs({"live","boss"})do
+  local key="scoreboard_"..kind.."_size";local n=math.floor(S.small_scale(kind,function(k)return mod:get(k)end)*100+.5)
+  h=h+row(view,cv,y+h,kind=="live"and "Live Stats Size"or "Boss Popup Size","Scales the whole overlay, including text. Default: 65%.",nil,function(ry,rh)
+   P.slider(view,cv,key,RX-220,ry+math.floor((rh-24)/2),220,n,40,120,n.."%",function(v)mod:set(key,v,true)end)end)
+ end
  h=screen_rows(view,cv,popup_cv,y,h,"scoreboard",{scoreboard_layout=true,scoreboard_end_layout=true})
  return h,NAME.scoreboard
 end
@@ -285,6 +294,27 @@ end
 local function recording(view,cv,y)
  local blo=mod:get("capture_blo")~=false
  local h=45+row(view,cv,y+45,"Burst Limiter Override","Counts the Ogryn's Burst Limiter Override procs for its records.",nil,toggle(view,cv,blo,function()mod:set("capture_blo",not blo,true)end))
+ return h
+end
+-- Talents & Blessings: what each match records of your own talents and blessings; Customise picks the parts and the classes
+local function talents_blessings(view,cv,popup_cv,y)
+ local get=function(k)return mod:get(k)end;local track=Attribution.track(get)
+ local list,shown={},nil;for _,t in ipairs(Attribution.TRACKS)do list[#list+1]={value=t[1],label=t[2],current=track};if t[1]==track then shown=t[2]end end
+ local h=45+row(view,cv,y+45,"Track","What each match records of your own talents and blessings, shown on the mission page's Build tab. Experimental.",nil,function(ry)
+  P.select(view,cv,popup_cv,"set_attribution_track",RX-280,ry+14,280,shown,list,function(v)
+   if v=="custom"and track~="custom"then view.io_attribution_collapsed=false end
+   mod:set(Attribution.TRACK,v,true)
+  end)end)
+ if track~="custom"then return h end
+ local collapsed=view.io_attribution_collapsed
+ h=h+row(view,cv,y+h,"Custom Options",nil,nil,
+  button(view,cv,160,collapsed and "Expand"or "Collapse",function()view.io_attribution_collapsed=not collapsed end))
+ if collapsed then return h end
+ for _,p in ipairs(Attribution.PARTS)do local key=Attribution.part_key(p[1]);local on=mod:get(key)~=false
+  h=h+row(view,cv,y+h,p[2],nil,nil,toggle(view,cv,on,function()mod:set(key,not on,true)end),24)end
+ cv:text("Record When Playing",X+36,y+h+4,600,26,16,C.gold);h=h+32
+ for _,c in ipairs(Attribution.CLASSES)do local key=Attribution.class_key(c);local on=mod:get(key)~=false
+  h=h+row(view,cv,y+h,Overview.class_names[c]or c,nil,nil,toggle(view,cv,on,function()mod:set(key,not on,true)end),24)end
  return h
 end
 -- a size in whole MB from 1 MB up, else in whole KB
@@ -445,6 +475,9 @@ local function your_data(view,cv,y)
  h=h+row(view,cv,y+h,"Import I/O Match History",held("Copy I/O match files into AppData\\Roaming\\Fatshark\\Darktide\\InformationOverload\\Import."),nil,button(view,cv,160,"Import…",not busy and function()
   popup("Import I/O Match History","Add the matches from the Import folder that are not already on this PC, and rebuild statistics?\nA backup is made first, which Restore Latest Backup uses to take them back out.","Import",reconstruct(true))end or nil,{dis=busy}))
  if mod.io_powerdi_request then h=h+powerdi_row(view,cv,y+h)end
+ local proximity=Proximity.enabled(mod)
+ h=h+row(view,cv,y+h,"Squad Proximity","Record coherency and average distance from teammates for the match overview.",nil,
+  toggle(view,cv,proximity,function()mod:set(Proximity.KEY,not proximity,true)end))
  h=h+imported_row(view,cv,y+h)
  return h
 end
@@ -462,6 +495,7 @@ return function(view,cv,popup_cv)
  elseif part=="help"then card(help,y)
  else
   local rh=recording(ghost,D.canvas(),y);view:_card(cv,X,y,W,rh,"Recording");cv.z=5;recording(view,cv,y);y=y+rh+10
+  local th=talents_blessings(ghost,D.canvas(),D.canvas(),y);view:_card(cv,X,y,W,th,"Talents & Blessings");cv.z=5;talents_blessings(view,cv,popup_cv,y);y=y+th+10
   local h=your_data(ghost,D.canvas(),y);view:_card(cv,X,y,W,h,"Your Data");cv.z=5;your_data(view,cv,y)
   powerdi_popup(view)
  end

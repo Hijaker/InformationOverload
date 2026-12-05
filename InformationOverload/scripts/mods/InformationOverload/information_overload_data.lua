@@ -14,7 +14,7 @@ return {
     description = mod:localize("mod_description"),
     is_togglable = true,
     options = { widgets = {
-        -- Dashboard options live on Settings; keybinds and collection switches stay here.
+        -- Dashboard options live on Settings; keybinds and the Psykhanium switch stay here.
         -- Tab out of the box; held in a mission it shows the scoreboard, and with nothing to hold the game's own Tab overlay
         { setting_id = "dashboard_key", type = "keybind", default_value = { "tab" }, keybind_trigger = "held",
             keybind_type = "function_call", function_name = "io_key" },

@@ -9,9 +9,9 @@ S.EXTRA={table=true,cards=true}
 S.KEY_MODES={{"hold_board","Hold For Scoreboard, Tap For I/O"},{"tap_board","Tap For Scoreboard, Hold For I/O"},{"hold_only","Hold For Scoreboard Only"},{"tap_only","Tap For Scoreboard Only"}}
 local KEY_VALID,HOLDS={hold_board=true,tap_board=true,hold_only=true,tap_only=true},{hold_board=true,hold_only=true}
 -- tm is the Tracker Panel with the key held or while dead, tm_esc the one beside the Esc menu
-S.KEYS={tm={"scoreboard_tm_x","scoreboard_tm_y"},tm_esc={"scoreboard_tm_esc_x","scoreboard_tm_esc_y"},squad={"scoreboard_squad_x","scoreboard_squad_y"}}
+S.KEYS={live={"scoreboard_live_x","scoreboard_live_y"},boss={"scoreboard_boss_x","scoreboard_boss_y"},tm={"scoreboard_tm_x","scoreboard_tm_y"},tm_esc={"scoreboard_tm_esc_x","scoreboard_tm_esc_y"},squad={"scoreboard_squad_x","scoreboard_squad_y"}}
 -- Unsaved places, in UI units: the squad under the Special Condition box, the Esc Tracker Panel beside the menu's buttons; the held one starts top right.
-local DEFAULT={squad={445,385},tm={0,11},tm_esc={725,330}}
+local DEFAULT={live={30,650},boss={1370,430},squad={445,385},tm={0,11},tm_esc={725,330}}
 -- the Esc menu's buttons in a mission: its 500 wide list, centred 25 above the middle
 S.ESC_MENU={185,330,500,370}
 S.ESC_TM={1920-185-725,370}
@@ -84,6 +84,7 @@ function S.held(st,now,ctx)
 end
 -- Sizes in UI units; the squad box grows with the number of players, and the Squad Table and Squad Cards with Extra Stats on.
 function S.size(kind,layout,n,record,extra)
+ if kind=="live"or kind=="boss"then return 520,kind=="boss"and 286 or 220 end
  n=math.max(1,math.min(4,n or 4))
  -- the end screen's Tracker Panel keeps one size: the time to beat sits under its clock, not in a row of its own; beside the Esc menu it
  -- matches the menu's 370 height and reaches as far right as the menu sits in from the left
@@ -135,7 +136,13 @@ end
 -- What the Move screen shows for kind, every place read as the HUD reads it through get: first the box, in the shape and place it usually shows,
 -- then for the squad an outline wherever it shows instead, each {x,y,w,h,label,say,strip}, strip marking a Tracker Panel whose bottom 50 shows only with a best clear.
 -- below is how far down an unmoved squad starts under this mission's Special Condition with the Tab overlay up, where that is known.
+function S.small_scale(kind,get)
+ local n=tonumber(get("scoreboard_"..kind.."_size"));if not n or n~=n then n=65 end
+ return math.max(40,math.min(120,n))/100
+end
+function S.small_size(kind,get)local w,h=S.size(kind);local f=S.small_scale(kind,get);return w*f,h*f end
 function S.move_boxes(kind,o,tab_key,layout,n,sw,sh,get,below)
+ if kind=="live"or kind=="boss"then local w,h=S.small_size(kind,get);local x,y=S.place(kind,get,sw,sh,w,h);return {{x=x,y=y,w=w,h=h}}end
  local out={}
  local SAY={["With The Tab Overlay"]="with the Tab overlay up",["Without The Tab Overlay"]="without the Tab overlay"}
  local function add(x,y,w,h,label,strip)out[#out+1]={x=x,y=y,w=w,h=h,label=label,say=SAY[label],strip=strip}end

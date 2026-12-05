@@ -107,12 +107,17 @@ local function lethality(tracker,runs)
   for _,e in ipairs(run.lethality_events or {})do if e.personal and (e.outcome=="down"or e.outcome=="down_to_death"or e.outcome=="direct_death")then
    local named,seen={},{};for _,s in ipairs(e.sources or {})do local l=s.label;if l and l~="Unknown cause"and not seen[l]then seen[l]=true;named[#named+1]=l end end
    if #named==0 then named={"Unknown Cause"}end;if #named>1 then two=true end
-   for _,l in ipairs(named)do local x=E[l];if not x then x={n=l,down=0,death=0,runs={}};E[l]=x;order[#order+1]=x end
+   for _,l in ipairs(named)do local x=E[l];if not x then x={n=l,down=0,death=0,assist=0,runs={}};E[l]=x;order[#order+1]=x end
     if e.outcome=="down"then x.down=x.down+1 else x.death=x.death+1 end;if x.runs[#x.runs]~=run.id then x.runs[#x.runs+1]=run.id end
+   end
+   -- a specialist that held you while something else downed or killed you; a cause seen later can name the holder itself
+   for _,a in ipairs(e.assists or {})do local l=a.label
+    if l and not seen[l]then seen[l]=true;local x=E[l];if not x then x={n=l,down=0,death=0,assist=0,runs={}};E[l]=x;order[#order+1]=x end
+     x.assist=x.assist+1;if x.runs[#x.runs]~=run.id then x.runs[#x.runs+1]=run.id end end
    end
   end end
  end end
- table.sort(order,function(a,b)local ua,ub=a.n=="Unknown Cause",b.n=="Unknown Cause";if ua~=ub then return ub end;if a.death~=b.death then return a.death>b.death end;if a.down~=b.down then return a.down>b.down end;return a.n<b.n end)
+ table.sort(order,function(a,b)local ua,ub=a.n=="Unknown Cause",b.n=="Unknown Cause";if ua~=ub then return ub end;if a.death~=b.death then return a.death>b.death end;if a.down~=b.down then return a.down>b.down end;if a.assist~=b.assist then return a.assist>b.assist end;return a.n<b.n end)
  return order,with,two
 end
 -- an operative's wins by difficulty, totals and weapons over some of their missions, oldest first, as the Dossier works them out over all of them

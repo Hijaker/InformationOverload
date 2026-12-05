@@ -22,7 +22,9 @@ return function(mod,api,C,D)
         local maximum=prophet_health:max_health();local hp=prophet_health:current_health()
         if maximum and maximum>0 and hp and hp<=0 then
             marker(m,"boss_death");if not (m.completion_markers and m.completion_markers.boss_death)then return end;m.completion_markers.boss_death_basis="replicated_prophet_health_depleted"
-            api.tracker():boss_defeated("renegade_wizard",EnemyCatalog.name("renegade_wizard"),boss_token(prophet_unit),false);api.save()
+            local label=EnemyCatalog.name("renegade_wizard")
+            api.tracker():boss_defeated("renegade_wizard",label,boss_token(prophet_unit),false);api.save()
+            if mod.io_small_boards then pcall(mod.io_small_boards.dead,m,prophet_unit,label)end
             prophet_unit=nil;prophet_health=nil;prophet_mission=nil
         end
     end
@@ -47,6 +49,8 @@ return function(mod,api,C,D)
         if m and final_captain(m,unit,b)then marker(m,"boss_death")end
         boss_identity_cache[unit]={id=id,label=label,weakened=weakened,token=boss_token(unit)}
         if api.tracker():boss_defeated(id,label,boss_token(unit),weakened) then api.save() end
+        -- the popup hears last, and cannot cost the record or the save
+        if mod.io_small_boards then pcall(mod.io_small_boards.dead,m,unit,label)end
     end
     -- DMF takes one hook a mod per function, so the Support page's pinned saves hear of each death here too
     mod:hook_safe("MinionDeathManager","set_dead",function(_,unit,_,_,profile_name)if C.support then C.support.dead(unit)end;boss_death(unit,profile_name)end)
