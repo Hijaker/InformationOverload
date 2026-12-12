@@ -19,7 +19,7 @@ local DIFFS={sedition="Sedition",uprising="Uprising",malice="Malice",heresy="Her
 local function day(ts)local _,m,d=tostring(ts or ""):match("^(%d%d%d%d)%-(%d%d)%-(%d%d)");return m and tonumber(d).." "..MONTHS[tonumber(m)]or DASH end
 function B.diff(c)local l=Overview.diff_label(c);if l:find(" Maelstrom$")then return "Maelstrom"end;return l end
 local function cls(id)return Overview.class_names[id]or Records.class_name(id)end
-local function clear(run,basis)local c=run.context;local t=Times.build({run},c.mode,basis)[tostring(c.difficulty)];t=t and t[c.mission_name];if t then return t.completion_time.seconds,t.completion_time.source=="backend"end end
+local function clear(run,basis)local c=run.context;local t=Times.build({run},c.mode,basis,true)[tostring(c.difficulty)];t=t and t[c.mission_name];if t then return t.completion_time.seconds,t.completion_time.source=="backend"end end
 -- the timed wins set side by side: the server's times where any are recorded, the mission clock's only where none are
 local function timed(runs)local backend=false;for _,r in ipairs(runs)do if r.won and r.time and r.backend then backend=true end end
  local out={};for _,r in ipairs(runs)do if r.won and r.time and r.backend==backend then out[#out+1]=r end end;return out end
@@ -122,7 +122,7 @@ function B.downs(m)
  table.sort(kinds,function(a,b)if byKind[a[1]]~=byKind[b[1]]then return byKind[a[1]]>byKind[b[1]]end;return a[2]<b[2]end)
  local top=kinds[1]and kinds[1][1];local tied={}
  if top then for _,k in ipairs(kinds)do if byKind[k[1]]==byKind[top]then tied[k[1]]=true;tied[#tied+1]=k[1]end end end
- if not top then d.head="Unknown Cause.";d.line=#ev==1 and "Your one down here was from an unknown cause."or "All "..#ev.." of your downs and deaths here were from an unknown cause."
+ if not top then d.head="Unknown Cause.";d.line=#ev==1 and "Your one "..(ev[1][3]=="down"and "down"or "death").." here was from an unknown cause."or "All "..#ev.." of your downs and deaths here were from an unknown cause."
  elseif #tied>1 then d.head="No Single Cause.";local p={};for _,k in ipairs(tied)do p[#p+1]=byKind[k].." "..KINDS[k][2]end;d.line=table.concat(p,", ").."."
  else d.head=KINDS[top][1];d.line=byKind[top].." of your "..#ev.." downs and deaths here "..(byKind[top]==1 and "was "or "were ")..KINDS[top][2].."."end
  table.sort(labels,function(a,b)local x,y=byLabel[a],byLabel[b];if x.n~=y.n then return x.n>y.n end
@@ -277,7 +277,7 @@ function B.layout(m,bd,rows,air,ms,nrun)
  if mates and #mates>0 then groups[#groups+1]={pad(function(y)
   y=hd(y,"Won Here With","Record Together, All Maps")+4
   for i=1,math.min(3,#mates)do local p=mates[i];local rh=23+7*air
-   text(cut(p.who,15.5,MED,290,ms),X,y,290,rh,15.5,C.white);text(p.cls,X+300,y,104,rh,15.5,C.grey);text(p.all[1].."–"..p.all[2],X+404,y,54,rh,15.5,C.white,BOLD,"right");y=y+rh end
+   text(cut(p.who,15.5,MED,290,ms),X,y,290,rh,15.5,C.white);text(cut(p.cls,15.5,MED,100,ms),X+300,y,104,rh,15.5,C.grey);text(p.all[1].."–"..p.all[2],X+404,y,54,rh,15.5,C.white,BOLD,"right");y=y+rh end
   if #mates>3 then local n={};for i=4,#mates do n[#n+1]=mates[i].who end;text(cut("And "..table.concat(n,", "),14,MED,CW,ms),X,y+4,CW,17,14,C.grey);y=y+21 end
   return y
  end)}end

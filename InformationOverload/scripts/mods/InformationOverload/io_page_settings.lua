@@ -10,6 +10,7 @@ local FriendStats=mod:io_dofile(base.."friend_stats")
 local S=mod:io_dofile(base.."scoreboard")
 local Screens=mod:io_dofile(base.."io_page_screens")
 local Backup=mod:io_dofile(base.."statistics_backup")
+local Patch=mod:io_dofile(base.."game_patch")
 local Icons=mod:io_dofile(base.."io_icons")
 local Popup=mod:io_dofile(base.."io_popup")
 local Note=mod:io_dofile(base.."io_note")
@@ -30,7 +31,16 @@ local function popup(title,body,label,fn)
  Managers.event:trigger("event_show_ui_popup",{title_text_unlocalized=title,description_text_unlocalized=body,
   options={{text=label,no_localization=true,close_on_pressed=true,callback=function()if mod.io_current()then fn()end end},{text="Cancel",no_localization=true,close_on_pressed=true,hotkey="back"}}})
 end
-local function row(view,cv,y,title,desc,msg,ctl,indent,dim)
+-- a row the intro names glows gold, and says where it is so the sheet can bring it into view
+local LIT_FILL,LIT_RINGS=D.rgba(221,183,99,.06),{D.rgba(221,183,99,.22),D.rgba(221,183,99,.1)}
+local function lit_row(view,cv,y,h,title)
+ local hi=view.intro and view.intro.hi;local on=mod.io_report_glow and mod.io_report_glow[title]or false
+ for _,t in ipairs(hi or {})do if t==title then on=true end end
+ if not on then return end
+ local x,w,z=X+1,W-14,cv.z;view.io_lit_at={y,h}
+ cv.z=4;cv:rect(x,y,w,h,LIT_FILL);cv.z=6;cv:edges(x,y,w,h,1,C.gold);cv:edges(x-3,y-3,w+6,h+6,3,LIT_RINGS[1]);cv:edges(x-7,y-7,w+14,h+14,4,LIT_RINGS[2]);cv.z=z
+end
+local function row(view,cv,y,title,desc,msg,ctl,indent,dim,minh)
  local x=X+(indent or 0);cv:rect(X+1,y,W-14,1,C.line,true)
  -- the help wraps short of the row's switch, button or choice, so a long line never runs under it
  local lines=type(desc)=="table"and desc or desc and P.wrap(view,desc,14,ctl and math.min(1000,RX-200-(x+36))or 1000,F.medium)or {}
@@ -39,7 +49,8 @@ local function row(view,cv,y,title,desc,msg,ctl,indent,dim)
  local ty=y+30
  for i,l in ipairs(lines)do cv:text(l,x+36,ty,1000,22,14,i==lines.hi and C.value or C.muted,"left",F.medium);ty=ty+22 end
  if msg then cv:text("“"..msg.."”",x+36,ty,900,22,14,C.label,"left",F.medium);ty=ty+22 end
- local h=sub and ty-y+10 or 55
+ local h=math.max(sub and ty-y+10 or 55,minh or 0)
+ lit_row(view,cv,y,h,title)
  if ctl then ctl(y,h)end
  return h
 end
@@ -65,7 +76,10 @@ local function display(view,cv,popup_cv,y)
  local keep=mod:get("keep_page_place")==true
  h=h+row(view,cv,y+h,"Pages Keep Your Place","Moving to another page and back keeps where you were inside it. Off, a page always opens at its start. Clicking the page you are on takes you to its start either way.",nil,
   toggle(view,cv,keep,function()mod:set("keep_page_place",not keep,true)end))
- h=h+row(view,cv,y+h,"Mission Timer","The mission clock in the top left while you play.",nil,toggle(view,cv,o.mission_timer==true,function()set_opt("mission_timer",not o.mission_timer)end))
+ local played=mod:get("pages_open_on")~="last_picked";local cur_open=played and "last_played"or "last_picked"
+ local open_on={{value="last_played",label="Last Played",current=cur_open},{value="last_picked",label="Last Picked",current=cur_open}}
+ h=h+row(view,cv,y+h,"Pages Open On","Last Played opens on the mode of your newest match. Last Picked opens on the mode you last chose.",nil,function(ry)
+  P.select(view,cv,popup_cv,"set_pages_open_on",RX-280,ry+14,280,played and "Last Played"or "Last Picked",open_on,function(v)mod:set("pages_open_on",v,true)end)end)
  return h,"Display"
 end
 -- a screen's own rows, drawn from what its module lists; a row's default stands until it is changed
@@ -90,11 +104,28 @@ local function clock_picture(cv,x,y,on)
  end
 end
 local PICTURES={clock=clock_picture}
+-- a row of labelled switches, one setting each, laid right to left from the row's edge, five at most to a line and the first line the fullest;
+-- the help wraps short of the widest line and the row grows to hold every line
+local function toggles_row(view,cv,y,r)
+ -- a row may name how many switches each line holds; otherwise at most five a line, the first the fullest
+ local n=#r.toggles;local lines=r.lines
+ if not lines then local nl=math.ceil(n/5);local per=math.ceil(n/nl);lines={};for l=1,nl do lines[l]=math.min(per,n-per*(l-1))end end
+ local nl,set,left,first=#lines,{},RX,1
+ for l=1,nl do local x=RX+24;local last=first+lines[l]-1
+  for i=last,first,-1 do local t=r.toggles[i];local v=mod:get(t.key);if v==nil then v=t.default end
+   local lw=view:_w(t.label,14,F.medium);x=x-24-46;set[i]={t=t,v=v==true,tx=x,lx=x-8-lw,lw=lw,line=l};x=x-8-lw end
+  left=math.min(left,x);first=last+1 end
+ local block=24+34*(nl-1)
+ return row(view,cv,y,r.label,P.wrap(view,r.help,14,left-40-(X+36),F.medium),nil,function(ry,rh)local top=ry+math.floor((rh-block)/2)
+  for _,s in ipairs(set)do local ty=top+34*(s.line-1);cv:text(s.t.label,s.lx,ty,s.lw+4,24,14,s.v and C.value or C.label,"left",F.medium)
+   P.toggle(view,cv,s.tx,ty,s.v,function()mod:set(s.t.key,not s.v,true)end)end end,nil,nil,block+38)
+end
 local function screen_rows(view,cv,popup_cv,y,h,id,skip)
  local m=mod.io_screens and mod.io_screens[id]
  if not m then if not skip then note(cv,y+h+8,"Nothing to set here yet.");h=h+38 end;return h end
- for _,r in ipairs(m.rows or {})do if not (skip and skip[r.key])then local v=mod:get(r.key);if v==nil then v=r.default end
-  if r.kind=="select"then local list,shown={},tostring(v)
+ for _,r in ipairs(m.rows or {})do if not (skip and r.key and skip[r.key])then local v=r.key and mod:get(r.key);if v==nil then v=r.default end
+  if r.kind=="toggles"then h=h+toggles_row(view,cv,y+h,r)
+  elseif r.kind=="select"then local list,shown={},tostring(v)
    for _,c in ipairs(r.choices or {})do list[#list+1]={value=c.value,label=c.label,current=v};if c.value==v then shown=c.label end end
    h=h+row(view,cv,y+h,r.label,r.help,nil,function(ry)P.select(view,cv,popup_cv,"set_"..r.key,RX-280,ry+14,280,shown,list,function(x)mod:set(r.key,x,true)end)end)
   elseif r.picture and PICTURES[r.picture]then local sw=toggle(view,cv,v==true,function()mod:set(r.key,v~=true,true)end)
@@ -107,9 +138,12 @@ end
 local NAME={};for _,s in ipairs(Screens.list)do NAME[s.id]=s.name end
 local function screen_tab(id)return function(view,cv,popup_cv,y)return screen_rows(view,cv,popup_cv,y,45,id),NAME[id]end end
 local function endscreen(view,cv,popup_cv,y)
- local rating=mod:get("hide_mission_rating")~=false;local h=screen_rows(view,cv,popup_cv,y,45,"endscreen",{})
- h=h+row(view,cv,y+h,"Hide Mission Rating","Hides the thumbs up and down on the end screen that ask you to rate the mission.",nil,
+ local rating=mod:get("hide_mission_rating")~=false;local h=screen_rows(view,cv,popup_cv,y,45,"endscreen",{hide_game_scoreboard=true})
+ h=h+row(view,cv,y+h,"Remove Game's Mission Rating","Hides the thumbs up and down on the end screen that ask you to rate the mission.",nil,
   toggle(view,cv,rating,function()mod:set("hide_mission_rating",not rating,true)end))
+ -- Remove Game's Scoreboard comes last, under the rating
+ local others={};local E0=mod.io_screens and mod.io_screens.endscreen;for _,r in ipairs(E0 and E0.rows or {})do if r.key~="hide_game_scoreboard"then others[r.key]=true end end
+ h=screen_rows(view,cv,popup_cv,y,h,"endscreen",others)
  local E=mod.io_screens and mod.io_screens.endscreen
  if E and E.KEEP then local m,K=E.keep_minutes(),E.KEEP
   -- wrapped short of the slider and the minutes named left of it
@@ -196,6 +230,9 @@ local function scoreboard(view,cv,popup_cv,y)
 end
 local function tracker_tab(view,cv,popup_cv,y)
  local o=S.options(function(k)return mod:get(k)end);local h=45
+ -- the Mission Timer heads the Tracker tab
+ local d=mod.io_display_options and mod.io_display_options()or {}
+ h=h+row(view,cv,y+h,"Mission Timer","The mission clock in the top left while you play.",nil,toggle(view,cv,d.mission_timer==true,function()set_opt("mission_timer",not d.mission_timer)end))
  if not Screens.on("scoreboard")then h=h+key_row(view,cv,popup_cv,y+h,o)end
  h=h+row(view,cv,y+h,"Tracker Panel On Esc","Your mission time, kill streak, downs and kills beside the Esc menu.",nil,toggle(view,cv,o.esc,function()mod:set("scoreboard_esc",not o.esc,true)end))
  h=h+row(view,cv,y+h,"Tracker Panel On Held","Adds the Esc menu's Tracker Panel to the scoreboard's keybind.",nil,toggle(view,cv,o.this_mission,function()mod:set("scoreboard_this_mission",not o.this_mission,true)end))
@@ -221,8 +258,8 @@ local function counting(view,cv,popup_cv,y)
  h=h+row(view,cv,y+h,"Boss Maps: Time To The Boss Death","On boss maps, the clear time stops when the final boss dies.",nil,toggle(view,cv,o.boss_map_timing==true,function()set_opt("boss_map_timing",not o.boss_map_timing)end))
  local tracked=mod:get("friend_stats_scope")~="off"
  h=h+row(view,cv,y+h,"Stats For Tracked Players","Keep stats for the players you track, as well as for your Steam friends.",nil,toggle(view,cv,tracked,function()mod:set("friend_stats_scope",tracked and "off"or "friends",true)end))
- local private=Private.on()
- h=h+row(view,cv,y+h,"Count Private Games","Counts your private games like any other match, in records, stats and streaks.",nil,toggle(view,cv,private,function()mod:set(Private.KEY,not private,true)end))
+ local separate=not Private.on()
+ h=h+row(view,cv,y+h,"Keep Private Games Separate",{"Keeps your private games in their own separate records under Private.","Disabling counts your private matches' records and bests among normal games."},nil,toggle(view,cv,separate,function()mod:set(Private.KEY,not separate,true)end))
  h=h+imported_row(view,cv,y+h)
  return h,"Counting"
 end
@@ -291,11 +328,6 @@ local function havoc_board(view,cv,popup_cv,y)
  end
  return h,NAME.havoc
 end
-local function recording(view,cv,y)
- local blo=mod:get("capture_blo")~=false
- local h=45+row(view,cv,y+45,"Burst Limiter Override","Counts the Ogryn's Burst Limiter Override procs for its records.",nil,toggle(view,cv,blo,function()mod:set("capture_blo",not blo,true)end))
- return h
-end
 -- Talents & Blessings: what each match records of your own talents and blessings; Customise picks the parts and the classes
 local function talents_blessings(view,cv,popup_cv,y)
  local get=function(k)return mod:get(k)end;local track=Attribution.track(get)
@@ -317,6 +349,15 @@ local function talents_blessings(view,cv,popup_cv,y)
   h=h+row(view,cv,y+h,Overview.class_names[c]or c,nil,nil,toggle(view,cv,on,function()mod:set(key,not on,true)end),24)end
  return h
 end
+local function recording(view,cv,popup_cv,y)
+ local blo=mod:get("capture_blo")~=false
+ local h=45+row(view,cv,y+45,"Burst Limiter Override","Counts the Ogryn's Burst Limiter Override procs for its records.",nil,toggle(view,cv,blo,function()mod:set("capture_blo",not blo,true)end))
+ local proximity=Proximity.enabled(mod)
+ h=h+row(view,cv,y+h,"Squad Proximity","Record coherency and average distance from teammates for the match overview.",nil,
+  toggle(view,cv,proximity,function()mod:set(Proximity.KEY,not proximity,true)end))
+ -- Talents & Blessings' rows follow, drawn as its own card drew them
+ return h+talents_blessings(view,cv,popup_cv,y+h-45)-45
+end
 -- a size in whole MB from 1 MB up, else in whole KB
 local function size(bytes)local mb=bytes/1048576;if mb>=1 then return string.format("%d MB",math.floor(mb+.5))end;return string.format("%d KB",math.floor(bytes/1024+.5))end
 -- Help: a report made on one button after its note is typed, kept in the Reports folder, and sent on another only once its popup is confirmed;
@@ -332,12 +373,15 @@ local function help(view,cv,popup_cv,y)
   P.button(view,cv,RX-160,by,160,34,"",nil,{dis=true});cv:cog(mod.io_cog_rects,RX-80,by+17,26,((view.now or 0)*120)%360,C.gold)end
  -- the tutorial first, then the Discord, then the report; Reset Tutorial plays the first-open intro and the End Screen tip again, as /io_intro does
  local h=45+row(view,cv,y+45,"Reset Tutorial",view.io_tutorial_reset and "The intro plays the next time I/O opens, and its tip shows on the next End Screen."or "Plays the first-open intro and the End Screen tip again.",nil,
-  button(view,cv,160,"Reset Tutorial",not view.io_tutorial_reset and function()mod:set("intro_seen",nil);mod:set("endscreen_debrief_tip_seen",nil);mod.io_intro_broken=nil;view.io_tutorial_reset=true end or nil,{dis=view.io_tutorial_reset==true}))
+  button(view,cv,160,"Reset Tutorial",not view.io_tutorial_reset and function()mod:set("intro_seen",nil);mod:set("intro_tour_seen",nil);mod:set("endscreen_debrief_tip_seen",nil);mod.io_intro_broken=nil;view.io_tutorial_reset=true end or nil,{dis=view.io_tutorial_reset==true}))
  h=h+row(view,cv,y+h,"Discord","Ask for help, report a problem or follow I/O's news on its Discord.",nil,
   button(view,cv,160,"Open Discord",R and R.discord and function()R.discord()end or nil,{dis=not (R and R.discord)}))
  h=h+row(view,cv,y+h,"Make Report",{st.stage=="make"and "Making the report"..dots or "If something looks wrong, make a report and send it.",
-  "A report holds your last five matches and game logs. Plus an optional note.","Players names and account ids are taken out and not sent to the cloud."},nil,
+  "A report holds your last five matches and game logs. Plus an optional note.","Players' names and account ids are taken out and not sent to the cloud."},nil,
   st.stage=="make"and function(ry,rh)cog(ry+math.floor((rh-34)/2))end or button(view,cv,160,"Make Report",not busy and function()
+   if mod.io_report_glow then mod.io_report_glow["Make Report"]=nil end
+   -- with saving off the report already says what went wrong, so no note is asked for
+   if mod.io_storage and mod.io_storage.unavailable then local ok,why=R.make();if not ok and mod.io_notify then mod.io_notify(why)end;return end
    view.io_modal=Note.new(view,{make=function(note)local ok,why=R.make(note);if not ok and mod.io_notify then mod.io_notify(why)end end})end or nil,{dis=busy}))
  local first=st.stage=="send"and "Sending the report"..dots or rep and rep.name..", "..size(rep.size).."."or "No report made yet."
  local second=st.said or "Send report file to cloud and receive a code you can quote if you would like to chase the issue."
@@ -351,7 +395,7 @@ local function help(view,cv,popup_cv,y)
    if not (Managers.event and Managers.event.trigger)then return end
    Managers.event:trigger("event_show_ui_popup",{title_text_unlocalized="Send Report",
     description_text_unlocalized="Send this report to the I/O report server?\nIt holds "..R.describe(rep)..".\nIts size is "..size(rep.size)..".",
-    options={{text="Send",no_localization=true,close_on_pressed=true,callback=function()if mod.io_current()then R.send()end end},{text="Cancel",no_localization=true,close_on_pressed=true,hotkey="back"}}})
+    options={{text="Send",no_localization=true,close_on_pressed=true,callback=function()if mod.io_current()then if mod.io_report_glow then mod.io_report_glow["Send Report"]=nil end;R.send()end end},{text="Cancel",no_localization=true,close_on_pressed=true,hotkey="back"}}})
   end or nil,{dis=not can})
   end
   if R and R.folder and R.folder()then P.button(view,cv,RX-330,by,160,34,"Open Folder",not busy and function()R.open()end or nil,{dis=busy})end end)
@@ -430,7 +474,8 @@ local function powerdi_popup(view)
   buttons={{"Import",function()if mod.io_current()then mod.io_powerdi_confirm()end end},{"Cancel",function()mod.io_powerdi_cancel()end}},
   cancel=function()if mod.io_powerdi_cancel then mod.io_powerdi_cancel()end end})
 end
-local function your_data(view,cv,y)
+-- which: "import" for the Import card under Your Data, its rows the imports
+local function your_data(view,cv,y,which)
  -- while an import from other mods runs, Reset, Restore and Delete Backups are greyed out with a line saying why
  local busy=mod.io_powerdi_busy and mod.io_powerdi_busy()or nil
  -- while it runs, the row's help is replaced by the line saying why
@@ -439,8 +484,29 @@ local function your_data(view,cv,y)
   local n=type(text)=="table"and #text or #P.wrap(view,text,14,math.min(1000,RX-200-(X+36)),F.medium)
   local l={"Unavailable while an import from other mods runs."};for i=2,n do l[i]=""end;return l end
  local h=45;local say=function(ok,reason)mod.io_notify(ok and (reason or "Statistics rebuilt.")or tostring(reason))end
+ local reconstruct=function(import)return function()
+  if import and mod.io_start_history_import then
+   local ok,reason=mod.io_start_history_import()
+   if ok then mod.io_notify("Importing match history.")else say(ok,reason)end
+  elseif mod.io_reconstruct_history then say(mod.io_reconstruct_history(import))end
+ end end
+ if which=="import"then
+ h=h+row(view,cv,y+h,"Import I/O Match History",held("Copy I/O match files into AppData\\Roaming\\Fatshark\\Darktide\\InformationOverload\\Import."),nil,button(view,cv,160,"Import…",not busy and function()
+  popup("Import I/O Match History","Add the matches from the Import folder that are not already on this PC, and rebuild statistics?\nA backup is made first, which Restore Latest Backup uses to take them back out.","Import",reconstruct(true))end or nil,{dis=busy}))
+ if mod.io_powerdi_request then h=h+powerdi_row(view,cv,y+h)end
+ h=h+imported_row(view,cv,y+h)
+  return h
+ end
  local st=mod.io_storage
  if st and st.unavailable then h=h+row(view,cv,y+h,"Saving Is Off",{"Saved data could not be opened, so nothing will be saved until this is fixed.","Your files were left as they are.",tostring(st.error or ""):sub(1,120),hi=1})end
+ -- Split Patch Records, after a No to a newer patch: the new patch's matches move to it with records of its own
+ local new_patch,day,old_patch;if mod.io_patch_split_offer then new_patch,day,old_patch=mod.io_patch_split_offer()end
+ if new_patch then local nd,od=Patch.display(new_patch),Patch.display(old_patch);if nd==od then nd,od=new_patch,old_patch end
+  local said=day and "Matches from "..day.." on, when Patch "..nd.." came out, move to Patch "..nd.." with their own records, as if you had picked Yes on the day.\nMatches before it stay on Patch "..od.."."
+   or "Matches from now on go to Patch "..nd.." with their own records.\nMatches so far stay on Patch "..od.."."
+  h=h+row(view,cv,y+h,"Split Patch Records",held("Give the new patch its own records."),nil,button(view,cv,160,"Split",not busy and function()
+   popup("Split Patch Records",said,"Split",function()local ok,n=mod.io_split_patch();mod.io_notify(ok and Backup.matches(n).." moved to Patch "..nd.."."or tostring(n))end)end or nil,{dis=busy}))
+ end
  if mod.io_request_reset then
   h=h+row(view,cv,y+h,"Reset Statistics",held("Moves all saved statistics into a backup. Settings are kept."),nil,button(view,cv,160,"Reset…",not busy and mod.io_request_reset or nil,{dis=busy}))
  end
@@ -464,27 +530,15 @@ local function your_data(view,cv,y)
   if backups[2]then h=h+row(view,cv,y+h,"Restore All Backups",held("Brings back "..Backup.describe(backups,true)..". "..effect(true)),nil,button(view,cv,160,"Restore All…",not busy and function()mod.io_request_restore(true)end or nil,{dis=busy}))end
   h=h+row(view,cv,y+h,"Delete Backups",held("Deletes "..(backups[2]and "all "..#backups.." backups"or "the backup").." for good. Your current statistics are kept."),nil,button(view,cv,160,"Delete…",not busy and mod.io_request_delete_backups or nil,{danger=true,dis=busy}))
  end
- local reconstruct=function(import)return function()
-  if import and mod.io_start_history_import then
-   local ok,reason=mod.io_start_history_import()
-   if ok then mod.io_notify("Importing match history.")else say(ok,reason)end
-  elseif mod.io_reconstruct_history then say(mod.io_reconstruct_history(import))end
- end end
  h=h+row(view,cv,y+h,"Rebuild Statistics",held("Recount every record and streak from your saved Match History."),nil,button(view,cv,160,"Rebuild",not busy and function()
   popup("Rebuild Statistics","Rebuild statistics from your saved Match History?\nYour matches are not changed.","Rebuild",reconstruct(false))end or nil,{dis=busy}))
- h=h+row(view,cv,y+h,"Import I/O Match History",held("Copy I/O match files into AppData\\Roaming\\Fatshark\\Darktide\\InformationOverload\\Import."),nil,button(view,cv,160,"Import…",not busy and function()
-  popup("Import I/O Match History","Add the matches from the Import folder that are not already on this PC, and rebuild statistics?\nA backup is made first, which Restore Latest Backup uses to take them back out.","Import",reconstruct(true))end or nil,{dis=busy}))
- if mod.io_powerdi_request then h=h+powerdi_row(view,cv,y+h)end
- local proximity=Proximity.enabled(mod)
- h=h+row(view,cv,y+h,"Squad Proximity","Record coherency and average distance from teammates for the match overview.",nil,
-  toggle(view,cv,proximity,function()mod:set(Proximity.KEY,not proximity,true)end))
- h=h+imported_row(view,cv,y+h)
  return h
 end
 return function(view,cv,popup_cv)
  local tracker=view:_tracker();local part=view.part or "screens"
  if view.io_set_part~=part then view.io_set_part=part;view.io_dropped=nil;view.scroll=view.scroll or {};view.scroll.settings=0 end
  if part=="screens"then return Screens.draw(view,cv)end
+ view.io_lit_at=nil
  view:_sheet(cv,D.top)
  local noop=function()end;local ghost=setmetatable({_jump=noop,_hit=noop,_ctl=noop},{__index=view})
  local function card(fn,y,...)local h,title=fn(ghost,D.canvas(),D.canvas(),y,...);view:_card(cv,X,y,W,h,title);cv.z=5;fn(view,cv,popup_cv,y,...);return h end
@@ -494,10 +548,17 @@ return function(view,cv,popup_cv)
  elseif part=="tracked"then card(tracked_players,y,tracker)
  elseif part=="help"then card(help,y)
  else
-  local rh=recording(ghost,D.canvas(),y);view:_card(cv,X,y,W,rh,"Recording");cv.z=5;recording(view,cv,y);y=y+rh+10
-  local th=talents_blessings(ghost,D.canvas(),D.canvas(),y);view:_card(cv,X,y,W,th,"Talents & Blessings");cv.z=5;talents_blessings(view,cv,popup_cv,y);y=y+th+10
-  local h=your_data(ghost,D.canvas(),y);view:_card(cv,X,y,W,h,"Your Data");cv.z=5;your_data(view,cv,y)
+  local rh=recording(ghost,D.canvas(),D.canvas(),y);view:_card(cv,X,y,W,rh,"Recording");cv.z=5;recording(view,cv,popup_cv,y);y=y+rh+10
+  local h=your_data(ghost,D.canvas(),y);view:_card(cv,X,y,W,h,"Your Data");cv.z=5;your_data(view,cv,y);y=y+h+10
+  local ih=your_data(ghost,D.canvas(),y,"import");view:_card(cv,X,y,W,ih,"Import");cv.z=5;your_data(view,cv,y,"import")
   powerdi_popup(view)
  end
  view:_sheet_end(cv)
+ -- the sheet brings the rows the intro names into view, once each step
+ local intro,at=view.intro,view.io_lit_at
+ if intro and intro.hi and at and intro.hi_shown~=intro.hi then intro.hi_shown=intro.hi
+  local sc=view.scroll or {};local top=sc.settings or 0;local y0,y1=D.top-2,D.bottom
+  local want=at[1]+at[2]-top>y1-8 and at[1]+at[2]-y1+24 or at[1]-top<y0 and at[1]-y0-24 or nil
+  if want then sc.settings=math.max(0,math.min(view.scroll_max or 0,want));view.scroll=sc;view.io_dirty=true end
+ end
 end

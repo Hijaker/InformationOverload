@@ -262,6 +262,7 @@ return function(mod, api, C, initial)
          if cause then DepartureTracking.hit(m,id,C.clock,cause)end
         end
         control_states[id]=state;control_transitions[id]={previous=previous,at=C.clock}
+        if previous=="warp_grabbed"and state~="dead"then warp_grabs[id]=nil end
         if state=="warp_grabbed"then warp_grabs[id]=warp_grabs[id]or "chaos_daemonhost"end
         if (previous=="knocked_down" or previous=="dead" or previous=="hogtied" or previous==nil and m.lethality_active and m.lethality_active[id]) and ({walking=true,jumping=true,dodging=true,sliding=true,sprinting=true,idle=true})[state] then recent_explosions[id]=nil;incap_sources[id]=nil;incap_counted[id]=nil;environment_sources[id]=nil;warp_grabs[id]=nil;api.tracker():lethality_recovered(id) end
         if state=="knocked_down"or state=="hogtied"then pickup_done[id]=nil;pickup_helpers[id]=nil;if m.clutch_bot_recovered then m.clutch_bot_recovered[id]=nil end end

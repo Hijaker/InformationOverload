@@ -10,6 +10,9 @@ local CORNERS={{0,0},{1,0},{0,1},{1,1}}
 -- the plain table stays 950 wide, short of the Tab overlay's Penances
 local COLS={{"Damage",520,"damage"},{"Kills",600,"kills"},{"Elites",680,"elites"},{"Specials",760,"specials"},{"Downs",840,"downs"},{"Deaths",920,"deaths"}}
 local CARD={{"Kills","kills"},{"Elites","elites"},{"Specials","specials"}}
+-- their Support page: Time In Coherency where Damage is, then three counts, Downs and Deaths kept
+local SUP_COLS={{"Coherency",520,"coherency"},{"Revives",600,"revives"},{"Saves",680,"saves"},{"Blocked",760,"blocked"},{"Downs",840,"downs"},{"Deaths",920,"deaths"}}
+local SUP_CARD={{"Revives","revives"},{"Saves","saves"},{"Attacks Blocked","blocked"}}
 -- the Strip's line of figures on each page: the field, then its name for one and for any other number
 local STRIP={{"kills","kill","kills"},{"elites","elite","elites"},{"specials","special","specials"},{"downs","down","downs"},{"deaths","death","deaths"}}
 local STRIP_SUPPORT={{"revives","revive","revives"},{"saves","save","saves"},{"blocked","blocked","blocked"},{"dodged","dodged","dodged"},{"blitzes","blitz","blitzes"},{"abilities","ability","abilities"}}
@@ -229,30 +232,37 @@ local function gold(r,f)if f=="coherency"and r.coherency_share then f="coherency
 local plain={downs=true,deaths=true}
 local function name_colour(r)return r.you and C.gold_hi or r.left and C.muted or C.value end
 local function class_line(r)return r.class..(r.left and " · Left"or "")end
-local function table_rows(pen,x,y,rows)
+-- the Support page's figures, worked out further down
+local fig
+local function table_rows(pen,x,y,rows,page)
  local w,h=S.size("squad","table",#rows);box(pen,x,y,w,h,C.frame)
- pen:text("PLAYER",x+30,y+14,200,26,15,C.muted,"left",F.body)
- for _,c in ipairs(COLS)do pen:text(c[1]:upper(),x+c[2]-80,y+14,80,26,15,C.muted,"right",F.body)end
+ local sup=page=="support";local cols=sup and SUP_COLS or COLS
+ pen:text("PLAYER",x+30,y+14,200,26,15,C.muted,"left",F.body);pen:text(sup and "SUPPORT"or "COMBAT",x+110,y+14,120,26,15,C.gold_hi,"left",F.body)
+ for j,c in ipairs(cols)do local cw=j==1 and 120 or 80;pen:text(c[1]:upper(),x+c[2]-cw,y+14,cw,26,15,C.muted,"right",F.body)end
  for i,r in ipairs(rows)do local ry=y+50+(i-1)*58
   pen:rect(x+20,ry,w-40,1,C.rule,1)
   if r.you then pen:rect(x+20,ry+1,w-40,57,C.on,1);pen:rect(x+20,ry+1,4,57,C.gold,2)end
   pen:text(S.cut(r.name,20),x+30,ry+6,290,26,20,name_colour(r),"left",F.body);pen:text(class_line(r),x+30,ry+31,290,20,15,C.muted,"left",F.medium)
-  pen:text(S.commas(r.damage),x+320,ry+4,200,32,26,gold(r,"damage"),"right",F.title);bar(pen,x+400,ry+40,120,r.share,r.you and C.gold or C.label)
-  for j=2,#COLS do local c=COLS[j];pen:text(S.commas(r[c[3]]),x+c[2]-80,ry,80,58,26,plain[c[3]]and C.value or gold(r,c[3]),"right",F.title)end
+  if sup then pen:text(fig(r,"coherency"),x+320,ry+4,200,32,26,gold(r,"coherency"),"right",F.title);if r.coherency_share then bar(pen,x+400,ry+40,120,r.coherency_share,r.you and C.gold or C.label)end
+  else pen:text(S.commas(r.damage),x+320,ry+4,200,32,26,gold(r,"damage"),"right",F.title);bar(pen,x+400,ry+40,120,r.share,r.you and C.gold or C.label)end
+  for j=2,#cols do local c=cols[j];pen:text(S.commas(r[c[3]]),x+c[2]-80,ry,80,58,26,plain[c[3]]and C.value or gold(r,c[3]),"right",F.title)end
  end
  return w,h
 end
-local function cards(pen,x,y,rows)
- local w,h=S.size("squad","cards",#rows)
+local function cards(pen,x,y,rows,page)
+ local w,h=S.size("squad","cards",#rows);local sup=page=="support"
  for i,r in ipairs(rows)do local cx=x+(i-1)*240;local cw=230
   box(pen,cx,y,cw,h,r.you and C.gold or C.frame)
   pen:text(S.cut(r.name,16),cx+16,y+12,cw-32,26,20,name_colour(r),"left",F.body);pen:text(class_line(r),cx+16,y+38,cw-32,20,15,C.muted,"left",F.medium)
-  pen:text("Damage",cx+16,y+62,cw-32,20,15,C.muted,"left",F.medium)
-  pen:text(S.commas(r.damage),cx+16,y+82,cw-32,46,40,gold(r,"damage"),"left",F.title)
-  bar(pen,cx+16,y+134,cw-32,r.share,r.you and C.gold or C.label)
-  pen:text(string.format("%.0f%% of the squad's damage",100*r.share),cx+16,y+144,cw-32,20,15,C.muted,"left",F.medium)
+  pen:text(sup and "Time In Coherency"or "Damage",cx+16,y+62,cw-32,20,15,C.muted,"left",F.medium);pen:text(sup and "SUPPORT"or "COMBAT",cx+16,y+62,cw-32,20,13,C.muted,"right",F.body)
+  if sup then pen:text(fig(r,"coherency"),cx+16,y+82,cw-32,46,40,gold(r,"coherency"),"left",F.title)
+   if r.coherency_share then bar(pen,cx+16,y+134,cw-32,r.coherency_share,r.you and C.gold or C.label);pen:text("With at least one teammate",cx+16,y+144,cw-32,20,15,C.muted,"left",F.medium)end
+  else pen:text(S.commas(r.damage),cx+16,y+82,cw-32,46,40,gold(r,"damage"),"left",F.title)
+   bar(pen,cx+16,y+134,cw-32,r.share,r.you and C.gold or C.label)
+   pen:text(string.format("%.0f%% of the squad's damage",100*r.share),cx+16,y+144,cw-32,20,15,C.muted,"left",F.medium)
+  end
   pen:rect(cx+16,y+172,cw-32,1,C.rule,1)
-  for j,f in ipairs(CARD)do local ry=y+176+(j-1)*26
+  for j,f in ipairs(sup and SUP_CARD or CARD)do local ry=y+176+(j-1)*26
    pen:text(f[1],cx+16,ry,120,26,17,C.label,"left",F.medium);pen:text(S.commas(r[f[2]]),cx+16,ry,cw-32,26,22,gold(r,f[2]),"right",F.title)
   end
   pen:rect(cx+16,y+258,cw-32,1,C.rule,1)
@@ -304,7 +314,7 @@ end
 local function pct(k)k=math.floor(100*k+.5);local s=PCT[k];if not s then s=string.format("%d%% of the squad's damage",k);PCT[k]=s end;return s end
 local CLK,SHARE,clk_n,share_n={}, {},0,0
 local share
-local function fig(r,f)
+function fig(r,f)
  local v=r[f];if f~="coherency"then return commas(v)end
  if r.coherency_share then return share(math.floor(100*r.coherency_share+.5))end;if v==nil then return DASH end
  v=math.floor(v);local s=CLK[v];if not s then if clk_n>600 then CLK,clk_n={},0 end;s=S.clock(v);CLK[v]=s;clk_n=clk_n+1 end;return s
@@ -513,7 +523,7 @@ local function strip(rows,seconds,page)
  return w,h
 end
 -- extra says Extra Stats is on, f the scale its layouts are drawn at, page "support" for the Support page and hover the cursor, {x,y,sw,sh} in
--- screen units, while it is up; the Strip has no extra figures, but has both pages. wide, for the Squad Table with Extra Stats, is how wide
+-- screen units, while it is up; every layout has both pages, and the Strip no extra figures. wide, for the Squad Table with Extra Stats, is how wide
 -- it may run: shrunk to fit its height it keeps that scale up and down and stretches across to wide
 function W.squad(pen,layout,x,y,rows,seconds,extra,f,page,hover,wide)
  if layout=="strip"or extra and (layout=="table"or layout=="cards")then
@@ -525,8 +535,8 @@ function W.squad(pen,layout,x,y,rows,seconds,extra,f,page,hover,wide)
   if HIT then caption(w*FX,h*FS)end;HP,HR=nil,nil
   local dw=w*FX;FX=FS;return dw,h*FS
  end
- if layout=="table"then return table_rows(pen,x,y,rows)end
- return cards(pen,x,y,rows)
+ if layout=="table"then return table_rows(pen,x,y,rows,page)end
+ return cards(pen,x,y,rows,page)
 end
 return W
 end

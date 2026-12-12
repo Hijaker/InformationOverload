@@ -1620,12 +1620,13 @@ function S.bind(mod,patch,adapter)
  if not ok then
   local error_text=tostring(store)
   -- Fail closed: keep all existing files/settings and disable disk writes.
-  store={values={},error=error_text,unavailable=true,history_refs={},get=function(self,key)return self.values[key]end,set=function(self,key,value)self.values[key]=value end,flush=function(self)return false,self.error end,inherit=function()end,release_details=function()end}
+  store={values={},error=error_text,unavailable=true,a=active_adapter,history_refs={},get=function(self,key)return self.values[key]end,set=function(self,key,value)self.values[key]=value end,flush=function(self)return false,self.error end,inherit=function()end,release_details=function()end}
   mod:echo("Saving is off. Saved data could not be opened, so nothing will be saved until this is fixed. Your files were left as they are.\n%s",error_text)
  else
   local files={};for _,path in ipairs(active_adapter.skipped or {})do files[path]=true end;for id in pairs(store.unreported or {})do files[id]=true end
   local count=0;for _ in pairs(files)do count=count+1 end
-  if count>0 then mod:echo("%d saved file(s) were missing or unreadable and were left out. Everything else loaded, and saving works.",count)end
+  if count>0 then mod:echo("%d saved file(s) were missing or unreadable and were left out. Everything else loaded, and saving works.",count)
+   local names={};for path in pairs(files)do names[#names+1]=tostring(path)end;table.sort(names);store.left_out=names end
   store.tell=function(...)mod:echo(...)end
  end
  mod.io_data_get=function(key)return store:get(key)end

@@ -31,7 +31,7 @@ end
 function Records:pbb_ammo(c, actual_added, event_id, source)
     local m = self.mission
     if not m or not c or c.excluded or c.class ~= "ogryn" or source ~= "pbb"
-        or key(c, true) ~= key(m.context, true) then return false end
+        or key(c, true, true) ~= key(m.context, true, true) then return false end
     local amount = tonumber(actual_added)
     if not amount or not (amount > 0) then return false end
     assert(event_id ~= nil, "Ammo returns need a stable deduplication ID")
@@ -72,8 +72,8 @@ function Records:save_run(m,victory,training_test)
     local timestamp=m.started_at or "Time unavailable"
     local saved_context=deep_copy(m.context)
     saved_context.test_build=nil
-    self.data.run_history[#self.data.run_history+1]={id=self.data.run_sequence,started_at=timestamp,timing_origin=m.timing_origin,completion_time=deep_copy(m.completion_time),completion_markers=deep_copy(m.completion_markers),timing_diagnostics=deep_copy(m.timing_diagnostics),
-        combat_timeline=deep_copy(m.combat_timeline),measurements=deep_copy(m.measurements),attribution=deep_copy(m.attribution),incidents=deep_copy(m.incidents),friendly_fire_pairs=deep_copy(m.friendly_fire_pairs),pickup_pairs=deep_copy(m.pickup_pairs),pickup_states=deep_copy(m.pickup_states),team_psykers=deep_copy(m.team_psykers),enemy_lethality=deep_copy(m.enemy_lethality),lethality_events=deep_copy(m.lethality_events),barrel_pops=deep_copy(m.barrel_pops),team_damage=deep_copy(m.team_damage),party_records=deep_copy(m.party_records),enemy_kill_counts=deep_copy(m.enemy_kill_counts),psyk_dps=deep_copy(m.psyk_dps),hyper_critical=deep_copy(m.hyper_critical),haymaker=deep_copy(m.haymaker),class_events=deep_copy(m.class_events),boss_kills=deep_copy(m.boss_kills),boss_operatives=deep_copy(m.boss_operatives),clutches=deep_copy(m.clutches),operative_clutches=deep_copy(m.operative_clutches),clutches_by_bot=not m.data_only and victory and deep_copy(m.clutches_by_bot)or nil,leave_abuse=deep_copy(m.leave_abuse),failed_leave_abuse=deep_copy(m.failed_leave_abuse),kill_categories=deep_copy(m.kill_categories),support=deep_copy(m.support),players_left=m.players_left,all_departures=deep_copy(m.all_departures),departure_events=deep_copy(m.departure_events),segments=m.segments,resumed=m.resumed,contributions=deep_copy(m.contributions),run_kind=m.interrupted and "early_leave"or m.resumed and "rejoined"or not m.full and (m.context.mode=="havoc"and "partial_unknown"or "late_join")or "full",field_improvisation=deep_copy(m.field_improvisation),failed=deep_copy(m.failed),exploded=m.exploded,kills=m.kills,records=deep_copy(m.record_values),damage=deep_copy(m.damage),context=saved_context,victory=victory,data_only=m.data_only,interrupted=m.interrupted,full=m.full}
+    self.data.run_history[#self.data.run_history+1]={id=self.data.run_sequence,started_at=timestamp,game_version=Records.game_version and Records.game_version()or nil,timing_origin=m.timing_origin,completion_time=deep_copy(m.completion_time),completion_markers=deep_copy(m.completion_markers),timing_diagnostics=deep_copy(m.timing_diagnostics),
+        combat_timeline=deep_copy(m.combat_timeline),measurements=deep_copy(m.measurements),attribution=deep_copy(m.attribution),incidents=deep_copy(m.incidents),friendly_fire_pairs=deep_copy(m.friendly_fire_pairs),pickup_pairs=deep_copy(m.pickup_pairs),pickup_states=deep_copy(m.pickup_states),team_psykers=deep_copy(m.team_psykers),enemy_lethality=deep_copy(m.enemy_lethality),lethality_events=deep_copy(m.lethality_events),barrel_pops=deep_copy(m.barrel_pops),team_damage=deep_copy(m.team_damage),party_records=deep_copy(m.party_records),enemy_kill_counts=deep_copy(m.enemy_kill_counts),psyk_dps=deep_copy(m.psyk_dps),hyper_critical=deep_copy(m.hyper_critical),haymaker=deep_copy(m.haymaker),class_events=deep_copy(m.class_events),boss_kills=deep_copy(m.boss_kills),boss_operatives=deep_copy(m.boss_operatives),clutches=deep_copy(m.clutches),operative_clutches=deep_copy(m.operative_clutches),clutches_by_bot=not m.data_only and victory and deep_copy(m.clutches_by_bot)or nil,leave_abuse=deep_copy(m.leave_abuse),failed_leave_abuse=deep_copy(m.failed_leave_abuse),kill_categories=deep_copy(m.kill_categories),support=deep_copy(m.support),players_left=m.players_left,all_departures=deep_copy(m.all_departures),departure_events=deep_copy(m.departure_events),segments=m.segments,resumed=m.resumed,contributions=deep_copy(m.contributions),run_kind=m.interrupted and "early_leave"or m.resumed and "rejoined"or not m.full and (m.context.mode=="havoc"and "partial_unknown"or "late_join")or "full",field_improvisation=deep_copy(m.field_improvisation),failed=deep_copy(m.failed),exploded=m.exploded,kills=m.kills,records=deep_copy(m.record_values),damage=deep_copy(m.damage),context=saved_context,trial=deep_copy(m.trial),victory=victory,data_only=m.data_only,interrupted=m.interrupted,full=m.full}
     -- a saved burst keeps its totals; who it hit and when only matter while it runs
     for _,e in pairs(self.data.run_history[#self.data.run_history].class_events or {})do for _,burst in ipairs(e.bursts or {})do burst.targets=nil;burst.at=nil end end
     -- its party records and combat timeline keep what its pages read
@@ -89,6 +89,7 @@ function Records:save_run(m,victory,training_test)
     for _,update in ipairs(m.record_update_keys or {}) do
         local row=self.data.rows[update.key];if row and row.best and row.best[update.name]==update.value then row.best_runs=row.best_runs or {};row.best_runs[update.name]=run_id end
     end
+    if m.private_late and not training_test then self.data.history_cache_rebuild_required=true end
     self.dirty=true
 end
 function Records:finish_mission(completed, victory, explicitly_count_partial)
@@ -145,7 +146,7 @@ function Records:finish_mission(completed, victory, explicitly_count_partial)
 end
 
 function Records:accept(c)
-    if not c or c.excluded or (c.mode ~= "havoc" and c.mode ~= "non-havoc") then return false end
+    if not c or c.excluded or (c.mode ~= "havoc" and c.mode ~= "non-havoc" and c.mode ~= "expedition" and c.mode ~= "mortis") then return false end
     for _, field in ipairs({"patch", "difficulty", "class", "character", "category", "weapon"}) do
         if c[field] == nil then return false end
     end
@@ -156,7 +157,7 @@ function Records:accept(c)
             self.dirty = true
         end
     end
-    local new_key = key(c, true)
+    local new_key = key(c, true, true)
     if self.session_key and self.session_key ~= new_key then self:boundary() end
     self.session_key = new_key
     return true

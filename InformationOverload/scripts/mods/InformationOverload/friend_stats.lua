@@ -2,6 +2,7 @@ local Grouping=get_mod("information_overload"):io_dofile("InformationOverload/sc
 -- Rebuildable Steam-account summaries. Match History remains the event source.
 local F={}
 local I=get_mod("information_overload"):io_dofile("InformationOverload/scripts/mods/InformationOverload/player_identity")
+local Private=get_mod("information_overload"):io_dofile("InformationOverload/scripts/mods/InformationOverload/private_games")
 function F.display_name(id,fallback)
  local sid=I.steam_id(id);if sid and Friends and Friends.name then local name=Friends.name(sid);if type(name)=="string"and name~=""then return name end end
  return fallback or "Steam name unavailable"
@@ -27,7 +28,7 @@ end
 function F.refresh(tracker,cache,scope)
  local people=F.people(tracker.data);cache=cache or {};local changed=false
  for id,p in pairs(people)do if F.enabled(tracker.data,id,p,scope)then
-  local file=cache[id];if file and (file.source_version~=3 or file.policy_revision~=(tracker.data.history_policy_revision or 0))then file=nil;changed=true end;file=file or {source_version=3,name=p.name,patches={},matches={},policy_revision=tracker.data.history_policy_revision or 0};cache[id]=file
+  local file=cache[id];if file and (file.source_version~=4 or file.policy_revision~=(tracker.data.history_policy_revision or 0))then file=nil;changed=true end;file=file or {source_version=4,name=p.name,patches={},matches={},policy_revision=tracker.data.history_policy_revision or 0};cache[id]=file
   if file.name~=p.name then file.name=p.name;changed=true end
   for _,run in ipairs(tracker.data.run_history or {})do local c=run.context
    if c and not run.stats_excluded and not run.discarded and not run.hidden_contributions and not run.data_only and not c.training_history_test and c.difficulty~="psykhanium"and c.difficulty~="TEST ONLY"and type(run.victory)=="boolean"and not file.matches[tostring(run.id)]then
@@ -36,7 +37,7 @@ function F.refresh(tracker,cache,scope)
     for _,row in pairs(run.operative_clutches or {})do if I.matches(row,id) then candidate=row;if row.character_id then roster[row.character_id]=true end end end
     for _,row in pairs(I.team_accounts(tracker.data,c))do if I.matches(row,id)then candidate=candidate or row end end
     if candidate then
-     file.patches[c.patch]=file.patches[c.patch]or {};local tally=file.patches[c.patch][c.mode]or {};file.patches[c.patch][c.mode]=tally
+     local mode=Private.mode(c);file.patches[c.patch]=file.patches[c.patch]or {};local tally=file.patches[c.patch][mode]or {};file.patches[c.patch][mode]=tally
      local credited={};for k,v in pairs(candidate)do credited[k]=v end;credited.account_id=credited.account_id or tostring(id):match("^account:(.+)$");local temp={context=c,victory=run.victory,operative_clutches={credited}}
      tracker.record_ally_overview({running_tallies=function()return tally end},temp)
      local summary=tally.allies[I.key(credited)];summary.enemies=summary.enemies or {};summary.matches=summary.matches or {};summary.matches[#summary.matches+1]=run.id
@@ -45,7 +46,7 @@ function F.refresh(tracker,cache,scope)
        local e=summary.enemies[source.enemy]or {label=source.label,count=0};summary.enemies[source.enemy]=e;e.count=e.count+1;break
       end end
      end end
-     file.matches[tostring(run.id)]={patch=c.patch,mode=c.mode};changed=true
+     file.matches[tostring(run.id)]={patch=c.patch,mode=mode};changed=true
     end
    end
   end
@@ -54,7 +55,7 @@ function F.refresh(tracker,cache,scope)
    if c and file.matches[key]and not file.outcome_matches[key]and not run.stats_excluded and not run.discarded and not run.hidden_contributions and not run.data_only then
     local roster={};for k,row in pairs(c.operative_roster or {})do if I.matches(row,id) then roster[k]=true end end
     for _,row in pairs(run.operative_clutches or {})do if I.matches(row,id) and row.character_id then roster[row.character_id]=true end end
-    local tally=file.patches[c.patch]and file.patches[c.patch][c.mode];local summary=tally and tally.allies and tally.allies[id]
+    local tally=file.patches[c.patch]and file.patches[c.patch][Private.mode(c)];local summary=tally and tally.allies and tally.allies[id]
     if summary then for _,event in ipairs(run.lethality_events or {})do if roster[event.victim]then
      for _,source in ipairs(event.sources or {})do if source.group~="environment"and source.group~="unknown"and source.enemy then
       local e=summary.enemies and summary.enemies[source.enemy]

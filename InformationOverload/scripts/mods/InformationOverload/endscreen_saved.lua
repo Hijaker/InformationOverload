@@ -28,7 +28,7 @@ function X.model(tracker,run)
  local D=Debrief.model(past,run,run,secs,basis)
  local team,party=Team.from_run(run),run.party_records
  local counts=type(tracker.incident_counts)=="function"and tracker.incident_counts(run)or {}
- local deps={Team=Team,Times=Times,clean=Used.clean,class_names=Overview.class_names,runs=Overview.runs,
+ local deps={Team=Team,Times=Times,clean=Used.clean,class_names=Overview.class_names,runs=Overview.runs,mode_of=Overview.mode_of,
   title=function(tr,c)return tr:run_mission_name(c).." · "..Overview.diff_label(c)end,parts=function(tr,c)return tr:run_mission_name(c),Overview.diff_label(c)end,
   incident_counts=function()return counts end}
  local sb=S.model({m=run,tracker=past,team=team,party=party,basis=basis,overkill=o.includes_overkill==true,cache={},final=true,exclude=run.id,backend=backend,saved=true},deps)

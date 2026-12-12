@@ -615,7 +615,7 @@ return function(view,cv,popup)
   view.io_crumbs={{"Weapons",all},{name}}
   class_filter(view.io_weap)
   local cls=CN[view.io_weap_class]
-  draw=function(y)view:_card(cv,X,y,W,136,"Not Used "..(cls and "By "..cls.." "or "").."In "..(view.scope.mode=="havoc"and "Havoc"or "Non-Havoc"),name)
+  draw=function(y)view:_card(cv,X,y,W,136,"Not Used "..(cls and "By "..cls.." "or "").."In "..(Overview.mode_names[view.scope.mode]or DASH),name)
    view:_ctl(cv,"base",X+36,y+56,220,34,all);cv:text("All Weapons",X+36,y+56,220,34,16,C.value,"center")end
  elseif w then
   local tab=view.io_weap_tab;local label;for _,t in ipairs(DTABS)do if t[1]==tab then label=t[2]end end;if not label then tab,label="hit","Per Hit";view.io_weap_tab=tab end

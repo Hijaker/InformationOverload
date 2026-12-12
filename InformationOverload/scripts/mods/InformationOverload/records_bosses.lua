@@ -1,19 +1,20 @@
 -- Existing boss reducers, composed into the shared Records facade.
 return function(Records)
+local Private=(function()local P="InformationOverload/scripts/mods/InformationOverload/private_games";local mod=get_mod and get_mod("information_overload");if mod and mod.io_dofile then return mod:io_dofile(P)end;return dofile(P..".lua")end)()
 function Records:class_bosses(patch,mode,class)
  self.data.class_boss_tallies=self.data.class_boss_tallies or {};local g=self.data.class_boss_tallies;g[patch]=g[patch] or {};g[patch][mode]=g[patch][mode] or {};g[patch][mode][class]=g[patch][mode][class] or {};return g[patch][mode][class]
 end
 function Records:initialize_class_bosses()
  if self.data.class_bosses_initialized then return end
- for _,run in ipairs(self.data.run_history or {}) do local c=run.context;for id,entry in pairs(run.boss_kills or {}) do local totals=self:class_bosses(c.patch,c.mode,c.class);local old=totals[id] or {label=entry.label,count=0};totals[id]=old;old.count=old.count+entry.count end end
+ for _,run in ipairs(self.data.run_history or {}) do local c=run.context;for id,entry in pairs(run.boss_kills or {}) do local totals=self:class_bosses(c.patch,Private.mode(c),c.class);local old=totals[id] or {label=entry.label,count=0};totals[id]=old;old.count=old.count+entry.count end end
  self.data.class_bosses_initialized=true;self.dirty=true
 end
 function Records:boss_defeated(id,label,token,weakened)
  local m=self.mission;if not m then return false end
  m.boss_seen=m.boss_seen or {};if m.boss_seen[token] then return false end;m.boss_seen[token]=true
- local scoped=self:class_bosses(m.context.patch,m.context.mode,m.context.class);local c=scoped[id] or {label=label,count=0};scoped[id]=c;c.count=c.count+1;if weakened then c.weakened=(c.weakened or 0)+1 end
+ local mode=Private.mode(m.context);local scoped=self:class_bosses(m.context.patch,mode,m.context.class);local c=scoped[id] or {label=label,count=0};scoped[id]=c;c.count=c.count+1;if weakened then c.weakened=(c.weakened or 0)+1 end
  m.boss_kills=m.boss_kills or {};local event=m.boss_kills[id] or {label=label,count=0};m.boss_kills[id]=event;event.count=event.count+1;if weakened then event.weakened=(event.weakened or 0)+1 end
- self.data.boss_tallies=self.data.boss_tallies or {};local groups=self.data.boss_tallies;local patch=m.context.patch;groups[patch]=groups[patch] or {};groups[patch][m.context.mode]=groups[patch][m.context.mode] or {};local totals=groups[patch][m.context.mode]
+ self.data.boss_tallies=self.data.boss_tallies or {};local groups=self.data.boss_tallies;local patch=m.context.patch;groups[patch]=groups[patch] or {};groups[patch][mode]=groups[patch][mode] or {};local totals=groups[patch][mode]
  local value=totals[id] or {label=label,count=0};totals[id]=value;value.count=value.count+1;if weakened then value.weakened=(value.weakened or 0)+1 end;self.dirty=true;return true
 end
 function Records:boss_killing_blow(id,label,token,weakened)

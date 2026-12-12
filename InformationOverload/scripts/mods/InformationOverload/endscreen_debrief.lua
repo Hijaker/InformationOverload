@@ -30,7 +30,7 @@ function B.broken(tracker,run,basis)
  local c=run.context or {};local out,cls={}, {};local history=tracker.data.run_history or {}
  -- a match imported from Power DI breaks no record, and is no record to break, unless Imported Matches Count For Records is on
  if not Imported.ranked(run)then return out,cls end
- local function clear(list)local maps=Times.build(list,c.mode,basis)[tostring(c.difficulty)];return maps and maps[c.mission_name]end
+ local function clear(list)local maps=Times.build(list,Overview.mode_of(c),basis)[Times.dkey(c)];return maps and maps[c.mission_name]end
  local own=clear({run})
  if own then local before={};for _,r in ipairs(history)do if r.id~=run.id and r.context and r.context.patch==c.patch then before[#before+1]=r end end
   local old=clear(before);local t=own.completion_time.seconds;local o=old and old.completion_time.seconds
@@ -48,7 +48,7 @@ function B.broken(tracker,run,basis)
  end
  if not Overview.accepted(run)then return out,cls end
  local same,mine={}, {}
- for _,r in ipairs(history)do local rc=r.context;if r.id~=run.id and rc and rc.mode==c.mode and Overview.accepted(r)and Imported.ranked(r)then same[#same+1]=r;if rc.class==c.class then mine[#mine+1]=r end end end
+ for _,r in ipairs(history)do local rc=r.context;if r.id~=run.id and rc and Overview.mode_of(rc)==Overview.mode_of(c)and Overview.accepted(r)and Imported.ranked(r)then same[#same+1]=r;if rc.class==c.class then mine[#mine+1]=r end end end
  for _,s in ipairs(B.STATS)do local v=s[3](run)
   if type(v)=="number"and v>0 then local p,who=best(same,s[3])
    if p and v>p then out[#out+1]={key=s[1],label=s[2],v=v,prev=p,who=who,how=s[4]}
@@ -97,7 +97,7 @@ function B.model(tracker,m,run,seconds,basis,list,cls)
  for _,list in ipairs({M.records,M.class_records})do for _,e in ipairs(list)do local r=e.who
   if r then local wc=r.context or {};local d=day(r.started_at);e.tail=", "..(clean(wc.character_name)or "Operative").." On "..tostring(tracker:run_mission_name(wc))..(d and ", "..d or "")end
  end end
- local before={};for _,r in ipairs(history)do if (not run or r.id~=run.id)and r.context and r.context.mode==c.mode and Overview.accepted(r)and Overview.diff_label(r.context)==M.diff then before[#before+1]=r end end
+ local before={};for _,r in ipairs(history)do if (not run or r.id~=run.id)and r.context and Overview.mode_of(r.context)==Overview.mode_of(c)and Overview.accepted(r)and Overview.mode_diff(r.context)==Overview.mode_diff(c)then before[#before+1]=r end end
  -- By Enemy Type: your kills against your average at this difficulty
  local total=kills(src);local cur=typed(src.kill_categories or {});local sum=cur[1]+cur[2]+cur[3]+cur[4]
  local tot,n={0,0,0,0,0},0

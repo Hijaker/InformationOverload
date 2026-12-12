@@ -480,10 +480,15 @@ return function(mod, ports)
     end
     function service.eligibility(owner, assignment_id) return eligibility(owner, assignment_id) end
 
+    -- a launch that turns to voting gets its own deadline, the owner's 90 seconds plus delivery slack
+    local function set_launch_status(status)
+        if status == "voting" and launch.status ~= "voting" then launch.voting_until = now() + 120 end
+        launch.status = status
+    end
     local function reply_to(sender, request, status)
         replies[sender] = {ack = request.session, status = status, id = request.id}
         if sender == board.myself and launch and launch.id == request.session .. "_" .. request.id then
-            launch.status = status
+            set_launch_status(status)
             if status ~= "accepted" and status ~= "voting" then board.consent = nil end
         end
         publish()
@@ -562,7 +567,7 @@ return function(mod, ports)
                 if launch and launch.owner == id then
                     local response = Protocol.decode("R", peer.raw[K["reply" .. index[board.myself]]])
                     if response and response.ack == session and session .. "_" .. response.id == launch.id then
-                        launch.status = response.status
+                        set_launch_status(response.status)
                         if response.status ~= "accepted" and response.status ~= "voting" then board.consent, wire_request = nil, nil end
                     end
                 end
@@ -742,7 +747,8 @@ return function(mod, ports)
                 if board then reply_to(operation.sender, operation.request, "expired") end
             end
         end
-        if launch and launch.status ~= "voting" and now() > launch.expires and (launch.status == "requesting" or launch.status == "accepted") then
+        if launch and ((launch.status == "voting" and launch.voting_until and now() > launch.voting_until)
+            or (now() > launch.expires and (launch.status == "requesting" or launch.status == "accepted"))) then
             launch.status, wire_request = "expired", nil
             if board then board.consent = nil end
         end

@@ -341,10 +341,10 @@ return function(mod,api,collectors)
  end
  -- the game's Help tour fades the screen but for the widgets its step names, which it draws lit, its popup at a place of its own: each step
  -- whose part I/O moves or hides names where I/O shows it and sets its popup beside that, HELP_GAP clear; Havoc Clearance & Weekly Timer
- -- lights HAVOC and I/O's reset line, Assignment Rank the label and badge, the Reward Cache the Weekly Best alone,
+ -- lights HAVOC and I/O's reset line, its popup's foot RESET_GAP over the line and level with its left, Assignment Rank the label and badge, the Reward Cache the Weekly Best alone,
  -- and Party Finder and Play keep theirs with the popup moved off the column; every step is pointed at once, and a fault puts the open
  -- tour back as the game built it and leaves its tours alone for the session
- local RESET_LIT,HELP_GAP,help_broken="io_havoc_reset",24,false
+ local RESET_LIT,HELP_GAP,RESET_GAP,help_broken="io_havoc_reset",24,14,false
  local STEP={"widgets_name","elements","position_data"}
  local function has(list,name)if type(list)~="table"then return false end;for _,x in ipairs(list)do if x==name then return true end end;return false end
  local function unaim(hv)for step in pairs(hv.toured or {})do for _,k in ipairs(STEP)do back(hv,step,k)end end;hv.toured=nil end
@@ -353,6 +353,20 @@ return function(mod,api,collectors)
  -- a popup's place in the tour's screen units: its right edge HELP_GAP left of canvas x, its top, middle or foot at canvas y
  local function beside(view,x,y,va)local c=view._ui_scenegraph.canvas.world_position or {0,0}
   return {x=(c[1]or 0)+x-HELP_GAP,y=(c[2]or 0)+y,z=0,horizontal_alignment="right",vertical_alignment=va}end
+ -- the reset line's band on the canvas: the record plate's last band from its rule to its foot, or the words with a margin round them
+ local function band(out)
+  local plate,rule,words={},nil,{}
+  for _,o in ipairs(out.ops or {})do
+   if o.k=="rect"and (o.id=="plate.blank"or o.id=="plate")then plate[#plate+1]=o elseif o.id=="plate.reset_rule"then rule=o
+   elseif o.k=="text"and (o.id=="plate.reset"or o.id=="plate.reset_time")then words[#words+1]=o end
+  end
+  if #words==0 then return nil end
+  local x0,y0,x1,y1=math.huge,math.huge,-math.huge,-math.huge
+  for _,o in ipairs(words)do x0,y0,x1,y1=math.min(x0,o.x),math.min(y0,o.y),math.max(x1,o.x+o.w),math.max(y1,o.y+o.h)end
+  local p=plate[#plate];local x,y,w,h
+  if p then x,w=p.x,p.w;y=rule and rule.y or y0-8;h=p.y+p.h-y else x,y,w,h=x0-8,y0-8,x1-x0+16,y1-y0+16 end
+  return {x=x,y=y,w=w,h=h},plate,rule,words
+ end
  local function help(view,hv)
   local ov=view._tutorial_overlay;local data=type(ov)=="table"and rawget(ov,"_tutorial_data")
   if type(data)~="table"then return end
@@ -361,6 +375,9 @@ return function(mod,api,collectors)
   local function put(_,t,k,v)set[#set+1]={t,k,v}end
   for _,step in ipairs(data)do local names=type(step)=="table"and step.widgets_name
    if has(names,"reward_timer_header")then put(hv,step,"widgets_name",{"page_header",RESET_LIT})
+    local b=hv.out and band(hv.out)
+    if b then local c=view._ui_scenegraph.canvas.world_position or {0,0}
+     put(hv,step,"position_data",{x=(c[1]or 0)+b.x,y=(c[2]or 0)+b.y-RESET_GAP,z=0,horizontal_alignment="left",vertical_alignment="bottom"})end
    elseif has(names,"rank_badge")then
     local lx,ly,lw,lh=at(view,"current_rank_header");local ts=wb.current_rank_header.style.text;local fs=ts.font_size or 36
     local half=measure(view,hv)(type(wb.current_rank_header.content.text)=="string"and wb.current_rank_header.content.text or LABEL,ts.font_type or "machine_medium",fs)/2
@@ -386,18 +403,10 @@ return function(mod,api,collectors)
   if type(ov)~="table"or type(ov.is_active)~="function"or not ov:is_active()or type(ov.draw_external_widget)~="function"then return nil end
   if not has(ov:active_tutorial_widgets_name(),RESET_LIT)then return nil end
   local out=hv.out;if not out then return nil end
-  local plate,rule,words={},nil,{}
-  for _,o in ipairs(out.ops or {})do
-   if o.k=="rect"and (o.id=="plate.blank"or o.id=="plate")then plate[#plate+1]=o elseif o.id=="plate.reset_rule"then rule=o
-   elseif o.k=="text"and (o.id=="plate.reset"or o.id=="plate.reset_time")then words[#words+1]=o end
-  end
-  if #words==0 then return nil end
+  local b,plate,rule,words=band(out);if not b then return nil end
   local key={tostring(out)};for i,o in ipairs(words)do key[i+1]=tostring(o.s)end;key=table.concat(key,"\1")
   if hv.lit and hv.lit.key==key then return hv.lit.w end
-  local x0,y0,x1,y1=math.huge,math.huge,-math.huge,-math.huge
-  for _,o in ipairs(words)do x0,y0,x1,y1=math.min(x0,o.x),math.min(y0,o.y),math.max(x1,o.x+o.w),math.max(y1,o.y+o.h)end
-  local p=plate[#plate];local x,y,w,h
-  if p then x,w=p.x,p.w;y=rule and rule.y or y0-8;h=p.y+p.h-y else x,y,w,h=x0-8,y0-8,x1-x0+16,y1-y0+16 end
+  local x,y,w,h=b.x,b.y,b.w,b.h
   local ops={}
   for _,o in ipairs(plate)do ops[#ops+1]={k="rect",x=x,y=y,w=w,h=h,c=o.c}end
   if rule then ops[#ops+1]=rule end

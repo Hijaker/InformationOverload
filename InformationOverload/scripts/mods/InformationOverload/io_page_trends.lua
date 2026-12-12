@@ -84,7 +84,7 @@ local function results(view,cv,ms,y,tracker)
   local rows={};for i=#days,1,-1 do local d=days[i];local p=per[d];if p.w+p.l>0 then rows[#rows+1]={K.dmy(d),tostring(p.w+p.l),tostring(p.w),tostring(p.l)}end end
   return {{"Day",10,"l"},{"Missions",500},{"Wins",800},{"Losses",W-48}},rows
  end)
- return vcard(view,cv,y,"winrate","Win Rate Over Time",(view.scope.mode=="havoc"and "Havoc"or "Non-Havoc").." · "..K.plural(n,"Mission"),318,function(cy,left)
+ return vcard(view,cv,y,"winrate","Win Rate Over Time",(K.mode_names[view.scope.mode]or DASH).." · "..K.plural(n,"Mission"),318,function(cy,left)
   if roll then K.seg(view,cv,left-8,cy+13,{{5,"Last 5"},{10,"Last 10"},{0,"All So Far"}},roll,function(v)view.io_trend_roll=v end)end
   K.legend(view,cv,X+25,cy+46,{{"ln",C.gold,roll>0 and "Win Rate Over The Last "..roll.." Missions"or "Win Rate Over Every Mission So Far"},{"sq",KC.win,"Win"},{"sq",KC.loss,"Loss"}})
   -- the figure for every mission, apart from the buttons, which only change the line
@@ -191,7 +191,7 @@ local function deaths(view,cv,ms,y,tracker)
  table.sort(list,function(a,b)if a.t~=b.t then return a.t>b.t end;if a.x~=b.x then return a.x>b.x end;return a.e<b.e end)
  if #list==0 then return K.empty(view,cv,y,"Nothing Has Downed You Yet")end
  local games=data.games>0 and data.games or nil
- return vcard(view,cv,y,"deaths","What Downed Or Killed You",(view.scope.mode=="havoc"and "Havoc"or "Non-Havoc")..", Every Mission",124+#list*24+12,function(cy)
+ return vcard(view,cv,y,"deaths","What Downed Or Killed You",(K.mode_names[view.scope.mode]or DASH)..", Every Mission",124+#list*24+12,function(cy)
   K.stats(view,cv,X+36,cy+46,{{"Downs",tostring(data.all.downs),games and string.format("%.1f Per Game",data.all.downs/games)},{"Deaths",tostring(data.all.deaths),games and string.format("%.1f Per Game",data.all.deaths/games)}})
   K.legend(view,cv,X+25,cy+100,{{"sq",KC.down,"Downs"},{"sq",KC.death,"Deaths"}});legend_right(view,cv,cy+100,"Worst First")
   local x0,x1=CX+196,CX+CW-60;local max=5;for _,e in ipairs(list)do max=math.max(max,e.t)end
@@ -296,7 +296,7 @@ local function classes(view,cv,ms,y,tracker)
  for _,x in ipairs(rows)do x.avgD=avg(x.ds);x.avgK=avg(x.ks)end
  table.sort(rows,function(a,b)if a.g~=b.g then return a.g>b.g end;return (ORDER[a.c]or 9)<(ORDER[b.c]or 9)end)
  local maxD,maxK=0,0;for _,x in ipairs(rows)do maxD=math.max(maxD,x.avgD or 0);maxK=math.max(maxK,x.avgK or 0)end
- y=vcard(view,cv,y,"classes","Class Comparison",view.scope.mode=="havoc"and "Havoc"or "Non-Havoc",46+26+#rows*32+2+12,function(cy,left)
+ y=vcard(view,cv,y,"classes","Class Comparison",K.mode_names[view.scope.mode]or DASH,46+26+#rows*32+2+12,function(cy,left)
   local kw=view:_w("Win",14)+view:_w("Loss",14)+58;K.legend(view,cv,left-kw-12,cy+16,{{"sq",KC.win,"Win"},{"sq",KC.loss,"Loss"}})
   local top=cy+46;local cw=CW-102;local cols={g=CX+150,wr=CX+178,d=CX+178+math.floor((352-178)*(cw-178)/(704-178)),k=CX+178+math.floor((550-178)*(cw-178)/(704-178)),m=CX+cw}
   local function wid(w)return math.floor(w*(cw-178)/(704-178))end

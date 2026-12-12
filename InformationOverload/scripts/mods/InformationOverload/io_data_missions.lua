@@ -3,6 +3,7 @@ local mod=get_mod("information_overload")
 local base="InformationOverload/scripts/mods/InformationOverload/"
 local D=mod:io_dofile(base.."io_view_definitions")
 local Overview=mod:io_dofile(base.."io_overview")
+local Private=mod:io_dofile(base.."private_games")
 local Records=mod:io_dofile(base.."records")
 local H=mod:io_dofile(base.."history_presentation")
 local Times=mod:io_dofile(base.."mission_times")
@@ -153,7 +154,7 @@ function M.history(tracker,scope)
  local private=scope.mode=="private";local runs,solo=Overview.history_runs(tracker,scope.mode);local everyone,known=newest_mates(runs,tracked);solo=solo or {}
  local out={};local today=os.time({year=tonumber(os.date("%Y")),month=tonumber(os.date("%m")),day=tonumber(os.date("%d")),hour=12})/86400
  for _,run in ipairs(runs)do local c=run.context
-  if (private or c.mode==scope.mode)and (scope.diff=="all"or Overview.diff_label(c)==scope.diff)and (not scope.patch or c.patch==scope.patch)then
+  if (private or Private.mode(c)==scope.mode)and (scope.diff=="all"or (private and Overview.private_label(c)or Overview.diff_label(c))==scope.diff)and (not scope.patch or c.patch==scope.patch)then
    -- the player's own useful damage, as Most Damage In A Mission counts it, so none for a match with no squad tally
    local own=Records.run_useful(run);local reported=own;local ts=tostring(run.started_at or "")
    local day=ts:match("^(%d%d%d%d%-%d%d%-%d%d)");local dn=day_number(day)

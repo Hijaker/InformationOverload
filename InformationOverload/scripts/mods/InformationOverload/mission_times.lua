@@ -60,7 +60,14 @@ function F.elapsed(run)
  local backend=F.backend(run)
  return backend and backend.seconds
 end
-function F.build(history,mode,basis)
+local Private
+local function counting(c)
+ if Private==nil then local mod=type(get_mod)=="function"and get_mod("information_overload")or nil
+  Private=mod and type(mod.io_dofile)=="function"and mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/private_games")or false end
+ return Private and Private.mode(c)or c.mode
+end
+function F.dkey(c)local d=tostring(c.difficulty);if counting(c)=="private"then return tostring(c.mode)..":"..d end;return d end
+function F.build(history,mode,basis,real)
  local out={};local totals={}
  for _,run in ipairs(history or {})do local c=run.context or {};local t=F.completion(run)
   if t and t~=run.completion_time then run=setmetatable({completion_time=t},{__index=run})end
@@ -69,8 +76,8 @@ function F.build(history,mode,basis)
    local marks=run.completion_markers or {};local chosen=basis=="boss"and F.boss_death(run)or marks.victory_request or marks.victory_transition or marks.win_condition~=marks.boss_death and marks.win_condition
    if chosen then run=setmetatable({completion_time={seconds=F.marker(run,chosen),source="mission_clock"}},{__index=run});t=run.completion_time else t=nil end
   end
-  if c.mode==mode and run.victory==true and not run.data_only and not run.discarded and not run.hidden_contributions and not c.training_history_test and t and type(t.seconds)=="number"and t.seconds>0 and t.seconds<=86400 and F.counts(run,t)then
-   local difficulty=tostring(c.difficulty);local map=c.mission_name
+  if (real and c.mode or counting(c))==mode and run.victory==true and not run.data_only and not run.discarded and not run.hidden_contributions and not c.training_history_test and t and type(t.seconds)=="number"and t.seconds>0 and t.seconds<=86400 and F.counts(run,t)then
+   local difficulty=real and tostring(c.difficulty)or F.dkey(c);local map=c.mission_name
    if map then
     totals[difficulty]=totals[difficulty]or {};out[difficulty]=out[difficulty]or {}
     local total=totals[difficulty][map]

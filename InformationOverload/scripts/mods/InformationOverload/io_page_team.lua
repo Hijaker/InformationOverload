@@ -18,7 +18,7 @@ return function(view,cv,popup)
  local tracker=view:_tracker();local m=view.model
  if not tracker or not m or m.empty then view:_card(cv,D.left,D.row2,D.width,92,"No Missions Recorded Yet");return end
  view:_scope(cv,popup,m,nil,true)
- local s=view.scope;local mode=s.mode;local mn=mode=="havoc"and "Havoc"or "Non-Havoc"
+ local s=view.scope;local mode=s.mode;local mn=P.mode_names[mode]or ""
  local t=P.team(tracker,s.patch,mode)
  view.io_team_tab=view.io_team_tab or "bosses";local tab=view.io_team_tab
  local name="Bosses";for _,e in ipairs(TABS)do if e[1]==tab then name=e[2]end end
@@ -42,7 +42,7 @@ return function(view,cv,popup)
     local cy=col[c];view:_card(cv,x2[c],cy,D.col,h,p.name);cv.z=5;view:_rows(cv,x2[c],cy+45,D.col,p.rows);col[c]=cy+h+10
    end
    y=math.max(col[1],col[2])
-   if t.quiet>0 then note(cv,102,y,t.quiet.." other teammates have no clutch wins and are not listed.")end
+   if t.quiet>0 then note(cv,102,y,t.quiet==1 and "1 other teammate has no clutch wins and is not listed."or t.quiet.." other teammates have no clutch wins and are not listed.")end
   end
  else
   local x,w=D.left,D.width;local open=view.io_team_fun~=false;local items={}

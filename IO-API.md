@@ -92,7 +92,7 @@ A number doesn't mean a slot. `api.player_damage(1)` finds no one.
 local live, history = api.revision()
 ```
 
-Two numbers that only ever go up. `live` goes up when anything `squad()`, `player_damage()`, `roster()`, `whoami()` or `streaks()` would show has changed: damage, kills, downs, deaths, who's in the squad, your streaks. `history` goes up when a match is saved, deleted or recounted, a clear time is edited, history is rebuilt, imported or restored, or the Boss timing setting, Imported Matches Count For Records or Count Private Games is changed.
+Two numbers that only ever go up. `live` goes up when anything `squad()`, `player_damage()`, `roster()`, `whoami()` or `streaks()` would show has changed: damage, kills, downs, deaths, who's in the squad, your streaks. `history` goes up when a match is saved, deleted or recounted, a clear time is edited, history is rebuilt, imported or restored, or the Boss timing setting, Imported Matches Count For Records or Keep Private Games Separate is changed.
 
 `mission()`'s `tracked_seconds` counts up until the mission is won, or the boss dies with Boss timing on, without moving `live`, so read `mission()` directly when you want a timer.
 
@@ -113,10 +113,10 @@ The mission being played. When there isn't one you still get a table, `{ active 
 | `name` | the mission's internal name, like `"cm_habs"` |
 | `display_name` | its name as the game shows it |
 | `difficulty` | the danger level, a Havoc rank as a string, or `"psykhanium"` |
-| `mode` | `"havoc"` or `"non-havoc"` |
+| `mode` | `"havoc"`, `"non-havoc"`, `"expedition"` or `"mortis"` (Mortis Trials) |
 | `patch` | the game patch it's played on |
 | `solo` | `true` in SoloPlay |
-| `training` | `true` in the Psykhanium |
+| `training` | `true` in the Psykhanium's training grounds, `false` in Mortis Trials |
 | `full` | `false` if I/O joined late, so it only saw part of the mission |
 | `tracked_seconds` | how long I/O has been watching, in seconds (`nil` in the Psykhanium) |
 
@@ -171,7 +171,7 @@ One player's damage this mission.
 
 When `found` is `false`, the zeros are real zeros, not an error. A player who's in the mission but hasn't hit anything yet is `found = true` with zeros.
 
-`category` can be `"total"` (the default), `"melee"`, `"ranged"`, `"other"`, `"boss"`, `"dot"` for all damage over time, or one kind of it: `"dot_bleed"`, `"dot_burn"`, `"dot_soulblaze"`, `"dot_toxin"`, `"dot_other"`.
+`category` can be `"total"` (the default), `"melee"`, `"ranged"`, `"other"`, `"boss"`, `"dot"` for all damage over time, or one kind of it: `"dot_bleed"`, `"dot_burn"`, `"dot_soulblaze"`, `"dot_toxin"`, `"dot_other"`. A companion's damage, such as a Cyber-Mastiff's, counts in `"total"` but has no category of its own here, and isn't in `"other"`.
 
 `armour` is the game's own armour key: `"unarmored"`, `"armored"` (Flak), `"resistant"` (Unyielding), `"disgustingly_resilient"` (Infested), `"super_armor"` (Carapace), `"berserker"` (Maniac) or `"unknown"`.
 
@@ -257,7 +257,7 @@ Each match in `matches`:
 | `damage.own_reported` | your damage with overkill: `0` if you dealt none, `nil` only if the match kept no damage figures at all |
 | `run_kind` | `"full"` for a whole mission, `"late_join"` when I/O joined partway, `"partial_unknown"` for a partial Havoc mission it can't tell apart, `"early_leave"` when you left, `"rejoined"` for a mission you left and came back to |
 
-Only matches I/O counts in its own statistics are listed. Missions you left, late joins and rejoins are included, marked by `run_kind` and `full`, unless your Counting settings leave them out. What isn't listed (private games, unless the player switches on Count Private Games (the setting `count_private_games`), discarded or hidden matches, matches your Counting settings exclude, and games with no result) is counted in `excluded`.
+Only matches I/O counts in its own statistics are listed. Missions you left, late joins and rejoins are included, marked by `run_kind` and `full`, unless your Counting settings leave them out. What isn't listed (discarded or hidden matches, matches your Counting settings exclude, and games with no result) is counted in `excluded`. Private games are listed with their real `mode`, but I/O counts them in its own Private mode, apart from public games, unless the player switches off Keep Private Games Separate (the setting `keep_private_games_separate`: unset or `true` keeps them apart, `false` counts them with the rest).
 
 SoloPlay matches are kept separately and don't appear here.
 
@@ -344,7 +344,7 @@ When they come:
 - `mission_end` comes when I/O finishes the match: right at the end for one you played through, or once you're back in the Mourningstar for one you left.
 - If you rejoin a mission straight after a crash, before getting back to the Mourningstar, no second `mission_start` is sent and one `mission_end` comes at the end.
 - If the part you left was already finished in the Mourningstar, rejoining sends `mission_start` again. I/O then joins the two parts into one match, and the second `mission_end` gives the joined match's id. The id the first `mission_end` gave no longer names a match.
-- The Psykhanium sends neither. Private games send `mission_start` but no `mission_end`, as I/O doesn't keep them as matches, unless Count Private Games is on, when they end as any other match.
+- The Psykhanium sends neither. Private games send both, and end as any other match. I/O counts them in Private unless Keep Private Games Separate is off, when they count in their real mode.
 - After a mods reload you need to call `on` again.
 
 ### reader
@@ -403,7 +403,7 @@ Damage to void shields is left out of every number, as it is on I/O's own pages.
 
 - Steam ids, Steam names, account ids and friends' names. Other players didn't agree to share those with every mod, so they're taken out of everything, full matches included. Where a match keeps something under a player's account id, you get it under their character id instead.
 - Anything that changes I/O: recording, settings, deleting or importing matches.
-- Talent and blessing breakdowns. I/O doesn't record them separately.
+- Talents & Blessings figures. What I/O records of your own talents and blessings in a match, shown on its Build tab, isn't handed out, not even by `history_match()`.
 
 ## Versions
 

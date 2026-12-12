@@ -3,6 +3,7 @@ if mod and mod.io_enemy_grouping then return mod.io_enemy_grouping end
 -- an operative's kills by enemy, as the mission keeps them or as a saved match packs them
 local Party;local function enemy_kills(p,counts)if not Party and mod and mod.io_dofile then Party=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/party_records")end;return Party and Party.kills(p,counts)or p.enemy_kills or {}end
 local G={}
+local Private;local function counting(c)if Private==nil then Private=mod and mod.io_dofile and mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/private_games")or false end;if Private then return Private.mode(c)end;return c.mode end
 G.groups={{id="normal",label="Trash Enemies"},{id="elite",label="Elites"},{id="special",label="Specials"},{id="boss",label="Bosses"},{id="environment",label="Environment"}}
 G.subgroups={normal={{id="ranged",label="Ranged"},{id="bruiser",label="Bruiser"},{id="horde",label="Horde"}},elite={{id="ranged",label="Ranged"},{id="melee",label="Melee"}},boss={{id="monstrosity",label="Monstrosities"},{id="captain",label="Captains"},{id="daemonhost",label="Daemonhosts"}}}
 local ranged={cultist_assault=true,renegade_assault=true,renegade_rifleman=true}
@@ -32,7 +33,7 @@ function G.build(tracker,patch,mode,E,player)
  local key=tostring(patch)..":"..tostring(mode)..":"..tostring(player or "personal");if c.values[key]then return c.values[key]end
  local result={all=bucket(),groups={},games=0,killed={}};local catalog=E.catalog();identity=identity or get_mod("information_overload"):io_dofile("InformationOverload/scripts/mods/InformationOverload/player_identity");if player then identity.learn(data)end
  for _,run in ipairs(data.run_history or {})do local ctx=run.context
-  if ctx and (patch==nil or ctx.patch==patch)and ctx.mode==mode and not run.stats_excluded and not run.data_only and type(run.victory)=="boolean"then
+  if ctx and (patch==nil or ctx.patch==patch)and counting(ctx)==mode and not run.stats_excluded and not run.data_only and type(run.victory)=="boolean"then
    local victims={};if player then for id,p in pairs(ctx.operative_roster or {})do if identity.matches(p,player)then victims[id]=true end end;for _,p in pairs(run.operative_clutches or {})do if identity.matches(p,player)and p.character_id then victims[p.character_id]=true end end end
    local present=not player or next(victims)~=nil
    -- the oldest matches saved no downs, so only matches that did count as games for the per-game figures

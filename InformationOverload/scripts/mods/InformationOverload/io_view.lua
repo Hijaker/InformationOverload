@@ -3,6 +3,7 @@ local mod=get_mod("information_overload")
 require("scripts/ui/views/base_view")
 local D=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/io_view_definitions")
 local Overview=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/io_overview")
+local Private=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/private_games")
 local Patch=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/game_patch")
 local Icons=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/io_icons")
 local S=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/scoreboard")
@@ -20,7 +21,7 @@ local ORDER={"overview","last","history","trends","records","weapons","classes",
 -- Help sits next to the cog, so Data stays at the top under the credits
 local PARTS={{"help","Help"},{"display","Display"},{"counting","Counting"},{"tracked","Tracked Players","friends"},{"data","Data"}}
 local PART_NAMES={screens="Screens"};for _,p in ipairs(PARTS)do PART_NAMES[p[1]]=p[2]end;for _,s in ipairs(Screens.list)do PART_NAMES[s.id]=s.name end
-local LOCKED,SEP=D.rgba(169,191,153,.3),D.rgba(60,78,57,.75)
+local LOCKED,SEP,DIM=D.rgba(169,191,153,.3),D.rgba(60,78,57,.75),D.rgba(169,191,153,.55)
 local CREDITS={{"HijaKer","Data, Records & Tracking"},{"LilyMods","Interface & Layout"}}
 -- the tops of Settings' two groups, each under its heading
 local GROUPS={{"base",10},{"rail",12},{"drawer",40},{"popup",70}}
@@ -50,13 +51,24 @@ function View:on_enter()
  if self.io_run then self.page="run";self.stack={"history"};self.io_params={run=self.io_run};self.io_tab="overview";self.io_run=nil end
  -- the first open plays the intro instead of the page, unless a tap in a mission opened it
  self.intro=mod:get("intro_seen")~=true and not self.io_tap and not mod.io_intro_broken and Intro.new()or nil
+ -- saved data that would not open stops all saving: once a session the cog says so and shows Make Report and Send Report,
+ -- which glow until each is used
+ local st=mod.io_storage
+ if not self.intro and not self.io_tap and st and st.unavailable and not mod.io_saving_off_told then mod.io_saving_off_told=true
+  self.intro=Intro.saving_off();mod.io_report_glow={["Make Report"]=true,["Send Report"]=true}
+ -- saved files left out on load: said the same way, once a session
+ elseif not self.intro and not self.io_tap and st and st.left_out and #st.left_out>0 and not mod.io_left_out_told then mod.io_left_out_told=true
+  self.intro=Intro.saving_off(true);mod.io_report_glow={["Make Report"]=true,["Send Report"]=true}
+ -- a player updating who saw the intro before gets the Catch-up once, on an open with nothing else to say first
+ elseif not self.intro and mod:get("intro_seen")==true and mod:get("intro_tour_seen")~=true and not self.io_tap and not mod.io_intro_broken then self.intro=Intro.new_catchup()
+ end
  self:_refresh()
 end
 function View:on_exit()
  -- a popup I/O drew goes with the panel, as Cancel, and so does a Power DI import still waiting to ask
  local modal=self.io_modal;if modal then pcall(modal.back,modal,self);self.io_modal=nil end
  if mod.io_powerdi_leave then pcall(mod.io_powerdi_leave)end
- self.layers={};self.hits={};self.model=nil;self.rows=nil;self.leaving=nil;self.intro=nil;self.io_flash=nil;self.io_tip=nil;self.io_doss=nil;self.io_bar_drag=nil;self.io_slide=nil;self.io_paint=nil;mod.io_view_open=nil
+ self.layers={};self.hits={};self.model=nil;self.rows=nil;self.leaving=nil;self.intro=nil;self.io_flash=nil;self.io_slide_box=nil;self.io_tip=nil;self.io_doss=nil;self.io_bar_drag=nil;self.io_slide=nil;self.io_paint=nil;mod.io_view_open=nil
  if mod.io_storage and mod.io_storage.release_details then mod.io_storage:release_details()end
  if mod.io_release_talent_art then mod.io_release_talent_art()end
  if View.super.on_exit then View.super.on_exit(self)end
@@ -81,6 +93,7 @@ function View:_refresh()
  local tracker=self:_tracker();self.model=nil;self.rev=self:_revision()
  if tracker then
   if not self.scope then self.scope=Overview.defaults(tracker)end
+  if self.scope.mode=="private"and Private.on()then local d=Overview.defaults(tracker);self.scope.mode=d.mode;self.scope.diff=d.diff end
   local ok,result=pcall(Overview.build,tracker,self.scope)
   if ok then self.model=result else mod:error("%s",tostring(result))end
  end
@@ -168,9 +181,15 @@ function View:_page_top()
 end
 function View:_open_settings()if self.page~="settings"then self.settings_from=self.page;self.page="settings";self.io_dropped=nil end end
 function View:_leave_settings()self.page=self.settings_from or "overview";self.settings_from=nil end
--- every way out of Settings during the first open ends the intro as the cog does
+-- every way out of Settings during the first open ends the intro as the cog does; Skip and leaving Settings end the saving-off message too
 function View:_close_settings()
- local intro=self.intro;if intro and intro.first then local ok,err=pcall(intro.done,intro);if ok then return end;self:_intro_broken(err)end;self:_leave_settings()
+ local intro=self.intro;if intro and intro.first then local ok,err=pcall(intro.done,intro);if ok then return end;self:_intro_broken(err)
+ elseif intro and intro.saveoff and intro.phase=="screens"then local ok,err=pcall(intro.stop,intro);if not ok then self:_intro_broken(err)end;if self.page~="settings"then return end end
+ self:_leave_settings()
+end
+-- whether Match History has a match to list, and so draws its Mode dropdown, as io_page_history decides
+function View:_history_listed()
+ local m=self.model;return self:_tracker()~=nil and m~=nil and self.scope~=nil and (not m.empty or m.private~=nil and (m.private.count or 0)>0)
 end
 function View:_intro_broken(err)
  mod.io_intro_broken=true;self.intro=nil;self.io_dirty=true;mod:error("I/O intro: %s",tostring(err))
@@ -179,9 +198,13 @@ function View:_rail()
  local entries={};local intro=self.intro
  if self.page=="settings"then
   -- Settings stacks up from the cog, which stays in its place lit as the selected slot and closes Settings; Screens heads the bar, and the pin sits above the bar on its own.
-  entries[1]={key="settings",label="Close Settings",top=788,sel=true,away=intro and intro.away,fn=function()self:_close_settings()end}
-  for i,p in ipairs(PARTS)do local id=p[1];entries[#entries+1]={key=id,icon=p[3],label=p[2],top=788-i*44,sel=self.part==id,fn=function()self.part=id end}end
-  entries[#entries+1]={key="screens",label="Screens",top=68,sel=self.part=="screens",fn=function()self.part="screens"end}
+  -- the intro leaves Close Settings unlit until its cog goes home, and while its highlight slides no row is selected
+  local slide=intro and intro.slide
+  -- while the tutorial tours Settings, Close Settings is greyed and does nothing; Skip in Back's place is the way out
+  local touring=intro and intro.phase=="screens"and not intro.tour_done
+  entries[1]={key="settings",label="Close Settings",top=788,sel=not (intro and intro.phase~="over"and not intro.tour_done),away=intro and intro.away,dim=touring or nil,fn=function()if not touring then self:_close_settings()end end}
+  for i,p in ipairs(PARTS)do local id=p[1];entries[#entries+1]={key=id,icon=p[3],label=p[2],top=788-i*44,sel=not slide and self.part==id,fn=function()self.part=id end}end
+  entries[#entries+1]={key="screens",label="Screens",top=68,sel=not slide and self.part=="screens",fn=function()self.part="screens"end}
   entries[#entries+1]={sep=true,top=114}
   -- each screen's tab stays locked until the screen is turned on in Screens
   for i,s in ipairs(Screens.list)do local id=s.id;local open=Screens.on(id)
@@ -345,8 +368,8 @@ function View:_render()
  -- each row is its own widget so a swap can scroll the rows inside the bar
  local rows={}
  for i,e in ipairs(entries)do span[1]=math.min(span[1],e.top);span[2]=math.max(span[2],e.top+40)
-  local ik=e.icon or e.key;local hv=e.locked and {}or nil
-  local rk=e.sep and "sep|"..e.top or table.concat({e.key,ik,tostring(e.sel),tostring(e.lit),tostring(e.locked),tostring(e.away),tostring(e.icon_only),tostring(e.label),tostring(e.sub),tostring(e.count),e.top,
+  local ik=e.icon or e.key;local hv=(e.locked or e.dim)and {}or nil
+  local rk=e.sep and "sep|"..e.top or table.concat({e.key,ik,tostring(e.sel),tostring(e.lit),tostring(e.locked),tostring(e.dim),tostring(e.away),tostring(e.icon_only),tostring(e.label),tostring(e.sub),tostring(e.count),e.top,
    tostring(ik=="classes"and class_art()),tostring(not Icons[ik]and mod.io_icons_ready and mod.io_icons_ready())},"|")
   local dk=rk.."|"..tostring(drawer.cx);local p=reuse and reuse[i];local row={y=e.top,h=40,key=e.key,rk=rk,dk=dk}
   local rc,dc
@@ -356,7 +379,7 @@ function View:_render()
    if e.sep then rc:rect(26,e.top,36,1,SEP)
    else
     self:_ctl(rc,"rail",22,e.top,44,40,e.fn,{sel=e.sel,rail=i,hv=hv})
-    if not e.away then self:_icon(rc,ik,34,e.top+10,e.locked and LOCKED or (e.sel or e.lit)and C.gold_hi or C.label)end
+    if not e.away then self:_icon(rc,ik,34,e.top+10,e.locked and LOCKED or e.dim and DIM or (e.sel or e.lit)and C.gold_hi or C.label)end
     if e.locked then rc:icon(Icons.lock,51,e.top+25,C.muted,nil,14)end
    end
   end
@@ -367,7 +390,7 @@ function View:_render()
     self:_ctl(dc,"drawer",-208,e.top,216,40,e.fn,{sel=e.sel,rail=i,hv=hv})
     if e.sub then dc:text(e.label,-194,e.top+3,188,20,16,C.value);dc:text(e.sub,-194,e.top+21,188,16,13,C.muted,"left",F.medium)
     -- a screen turned off has its name greyed, as its icon is
-    else dc:text(e.label,-194,e.top,e.count and 150 or 188,40,16,e.sel and C.gold_hi or e.locked and C.muted or C.value)end
+    else dc:text(e.label,-194,e.top,e.count and 150 or 188,40,16,e.sel and C.gold_hi or (e.locked or e.dim)and C.muted or C.value)end
     if e.count then dc:text(e.count,-120,e.top,106,40,14,e.sel and C.gold_hi or C.muted,"right")end
    end
   end
@@ -411,8 +434,12 @@ function View:_render()
   local can_back=settings or #self.stack>0 or self:_up()~=nil
   -- a click anywhere clears what forward would redo, except on Back itself, so several Backs can all be redone
   self.io_back_fn=self.io_back_fn or function()self:_back()end
+  -- while the tutorial runs in Settings, Back is Skip, which ends it as closing Settings at its end would
+  if intro and intro.phase=="screens"then local k=self:_ctl(base,"base",100,20,110,34,function()self:_close_settings()end);base:text("Skip",100,20,110,34,16,C.value,"center",nil,k)
+  else
   local k=self:_ctl(base,"base",100,20,110,34,self.io_back_fn,{dis=not can_back})
   base:chevron(112,34,"left",8,C.value,k);base:text("Back",130,20,70,34,16,C.value,"left",nil,k)
+  end
   self:_crumbs(base)
  end
  D.picks=nil
@@ -549,10 +576,15 @@ function View:_rows(cv,x,y,w,rows,jump)
   if not r.more then cv:text(r[1],x+36,ry,w-200,26,16,C.label)end;cv:text(r[2],x+w-313,ry,300,26,16,C.value,"right")
  end
 end
+local LIT_RINGS={D.rgba(221,183,99,.22),D.rgba(221,183,99,.1)}
 -- with no pick it is drawn dimmed and does nothing
 function View:_dropdown(base,popup,id,x,w,label,value,options,pick)
  local open=pick and self.dd==id
  local k,h=self:_ctl(base,"base",x,D.top,w,34,function()self.dd=not open and id or nil end,{open=open,dis=not pick});self:_wheel(h,options,pick)
+ -- the one the Catch-up names glows gold, as the rows it names in Settings do
+ local g=self.intro and self.intro.glow
+ if g and g.id==id and g.page==self.page then local y,z=D.top,base.z
+  base.z=6;base:edges(x,y,w,34,1,C.gold);base:edges(x-3,y-3,w+6,40,3,LIT_RINGS[1]);base:edges(x-7,y-7,w+14,48,4,LIT_RINGS[2]);base.z=z end
  local lw=self:_w(label,16);base:text(label,x+12,D.top,lw+4,34,16,C.label,nil,nil,k);base:text(self:_fit(value,16,w-lw-56),x+20+lw,D.top,w-lw-56,34,16,C.value,nil,nil,k)
  base:chevron(x+w-24,D.top+13,"down",10,C.value,k)
  if open then self:_options(popup,x,D.top+38,math.max(w,260),options,pick)end
@@ -571,18 +603,18 @@ function View:_options(popup,x,y,w,options,pick)
  end
 end
 -- allow_all gives the page an All Patches entry, kept apart from the patch the other pages use; a page whose figures count every difficulty shows Difficulty dimmed at N/A;
--- private gives Match History its Private entry, with a Difficulty of its own, so the other pages keep the real mode and difficulty last picked
+-- private gives Match History its Private entry, every private game and SoloPlay match, with a Difficulty of its own
 function View:_scope(base,popup,m,allow_all,no_diff,private)
  local s=self.scope;local runs=function(n)n=n or 0;return n..(n==1 and " Run"or " Runs")end
  -- what is picked is kept, so the pages open on it next time
  local function keep()if mod.set then mod:set("io_last_scope",{mode=s.mode,diff=s.diff,patch=s.patch,all_patches=s.all_patches})end end
  -- the runs counted are the Patch picked's, every patch's only on All Patches
  local every=allow_all and s.all_patches;local counts,total=m.mode_counts,m.mode_total;if not every then counts,total=m.patch_counts or {},m.patch_total end
- local modes={};local pm=private and m.private;local on=pm and s.private==true;local mode_now=on and "private"or s.mode
- for _,mode in ipairs({"havoc","non-havoc"})do modes[#modes+1]={value=mode,current=mode_now,label=Overview.mode_names[mode],n=runs(counts[mode])}end
- if pm then modes[#modes+1]={value="private",current=mode_now,label="Private",n=runs(every and pm.count or pm.patch_count)}end
- self:_dropdown(base,popup,"mode",100,200,"Mode:",on and "Private"or Overview.mode_names[s.mode]or DASH,modes,function(v)
-  if v=="private"then s.private=true;s.pdiff="all"else s.private=nil;s.mode=v;s.diff="all";keep()end end)
+ local modes={};local pm=private and m.private;local on=pm and (s.private==true or s.mode=="private");local mode_now=on and "private"or s.mode
+ -- with Keep Private Games Separate off, Private is Match History's alone
+ for _,mode in ipairs({"havoc","non-havoc","expedition","mortis","private"})do if mode~="private"or pm or not Private.on()then modes[#modes+1]={value=mode,current=mode_now,label=Overview.mode_names[mode],n=runs(mode=="private"and pm and (every and pm.count or pm.patch_count)or counts[mode])}end end
+ self:_dropdown(base,popup,"mode",100,200,"Mode:",Overview.mode_names[mode_now]or DASH,modes,function(v)
+  s.pdiff="all";if v=="private"and pm and Private.on()then s.private=true else s.private=nil;s.mode=v;s.diff="all";keep()end end)
  if no_diff then self:_dropdown(base,popup,"diff",310,290,"Difficulty:","N/A")else
   local cur,list,n,all=s.diff,m.diffs,total,s.mode=="havoc"and "All Havoc"or "All"
   if on then cur,list,n,all=s.pdiff or "all",pm.diffs,every and pm.count or pm.patch_count,"All"end
@@ -797,6 +829,8 @@ function View:update(dt,t,input)
   if self.dd and (not hit or hit.g~="popup")then self.dd=nil end
   -- a press on something that can be dragged waits to see whether it drags or is a click, which runs on letting go
   if hit and hit.grab then self.io_grab={x0=x,lx=x,hit=hit,page=self.page}else self:_press(hit,y)end
+ -- while the tutorial plays, right click and the side buttons do nothing, so they cannot step out of it
+ elseif self.intro and self.intro.phase~="over"and (pressed(input,"right_pressed")or side("extra_1")or side("extra_2"))then
  elseif pressed(input,"right_pressed")then
   if self.dd then self.dd=nil else self:_step_back()end;self:_render()
  -- the mouse's rear side button is the Back button and its front one goes forward again, as in a browser; neither closes the panel
@@ -873,6 +907,19 @@ function View:_draw_widgets(dt,t,input_service,ui_renderer,render_settings)
   end
  end
  rows(self.leaving,-dir*772*e);rows(self.rows,dir*772*(1-e))
+ -- the intro's highlight slides along the bar from one part to the next
+ local sl=self.intro and self.intro.slide
+ if sl and self.page=="settings"and not s then local a,b
+  for _,r in ipairs(self.rows or {})do if r.key==sl.from then a=r.y end;if r.key==sl.to then b=r.y end end
+  if a and b then local bx=self.io_slide_box
+   if not bx then bx={};for i,x in ipairs({{22,44},{-208,216}})do local cv=D.canvas();cv.z=6
+     cv:rect(x[1],0,x[2],40,D.rgba(221,183,99,.12));cv:edges(x[1],0,x[2],40,1,C.sel)
+     for k,al in ipairs({.22,.14,.07})do cv:edges(x[1]-k,-k,x[2]+2*k,40+2*k,1,D.rgba(221,183,99,al))end
+     bx[i]=cv:widgets("io_slide"..i,46)end;self.io_slide_box=bx end
+   local y=a+(b-a)*Intro.slide_ease((t-sl.t0)/Intro.SLIDE_T)
+   bx[1].offset[2]=y;UIWidget.draw(bx[1],ui_renderer);if self.drawer then bx[2].offset[2]=y;UIWidget.draw(bx[2],ui_renderer)end
+  end
+ end
  -- a tab its screen has just unlocked flashes gold and fades
  local u=self.io_unlock;local uk=u and (t-u[2])/1.2
  if uk and (uk>=1 or uk<0)then self.io_unlock=nil;u=nil end

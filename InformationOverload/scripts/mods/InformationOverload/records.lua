@@ -27,6 +27,9 @@ local Imported
 if mod and mod.io_dofile then Imported=part("InformationOverload/scripts/mods/InformationOverload/imported_records")
 else Imported=dofile("InformationOverload/scripts/mods/InformationOverload/imported_records.lua")end
 Records.ranked=Imported.ranked
+local Private
+if mod and mod.io_dofile then Private=part("InformationOverload/scripts/mods/InformationOverload/private_games")
+else Private=dofile("InformationOverload/scripts/mods/InformationOverload/private_games.lua")end
 Records.rows_for,Records.best,Records.mission_row=Core.rows_for,Core.best,Core.mission_row
 
 -- Completed history rows are not modified by live collection. Snapshot their
@@ -61,7 +64,7 @@ function Records:remove_known_bots()
    for field,value in pairs(person.counts or {})do if type(value)=="number"then local team=run.incidents.team or {};team[field]=math.max(0,(team[field]or 0)-value)end end
    local rc=c
    for _,row in pairs(self.data.rows or {})do local x=row.context
-    if row.aggregate and x.patch==rc.patch and x.mode==rc.mode and x.class==rc.class and x.character==rc.character and tostring(x.difficulty)==tostring(rc.difficulty)then
+    if row.aggregate and x.patch==rc.patch and x.mode==rc.mode and Private.mode(x)==Private.mode(rc)and x.class==rc.class and x.character==rc.character and tostring(x.difficulty)==tostring(rc.difficulty)then
      for field,value in pairs(person.counts or {})do if type(value)=="number"and row.combat_totals then local key="team_"..field;if row.combat_totals[key]then row.combat_totals[key]=math.max(0,row.combat_totals[key]-value)end end end
     end
    end
@@ -76,7 +79,7 @@ function Records:remove_known_bots()
   if run then local scope,field=metric:match("^(team)_([%w_]+)_mission$");if not scope then scope,field=metric:match("^(teammate)_([%w_]+)_mission$")end
    if scope and not field:find("^boss_")and field~="ritual_stops"then local best,best_run,best_source=0,nil,nil
     for _,candidate in ipairs(self.data.run_history or {})do local c=candidate.context;local rc=row.context
-     if c.patch==rc.patch and c.mode==rc.mode and c.class==rc.class and c.character==rc.character and tostring(c.difficulty)==tostring(rc.difficulty)then local inc=candidate.incidents or {}
+     if c.patch==rc.patch and c.mode==rc.mode and Private.mode(c)==Private.mode(rc)and c.class==rc.class and c.character==rc.character and tostring(c.difficulty)==tostring(rc.difficulty)then local inc=candidate.incidents or {}
       if scope=="team"then local value=inc.team and inc.team[field]or 0;if value>best then best=value;best_run=candidate.id;best_source={class=c.class}end
       else for id,p in pairs(inc.members or {})do local value=p.counts and p.counts[field]or 0;if value>best then best=value;best_run=candidate.id;local identity=c.operative_identities and c.operative_identities[id];best_source={class=p.class,friend_name=identity and identity.friend_name}end end end
      end

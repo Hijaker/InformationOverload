@@ -156,7 +156,7 @@ local function pl(n,one,many)return n.." "..(n==1 and one or many)end
 local function wl(w,l)return (w or 0).." Won, "..(l or 0).." Lost"end
 local function pct(a,b)if not b or b<=0 then return nil end;return math.floor((a or 0)/b*100+.5)end
 local function dec(x,n)local k=10^n;return string.format("%."..n.."f",math.floor(x*k+.5)/k)end
-local function join(t,sep)local o={};for _,v in ipairs(t)do if v~=nil and v~=""then o[#o+1]=tostring(v)end end;return table.concat(o,sep)end
+local function join(t,sep)local o={};for i=1,table.maxn(t)do local v=t[i];if v and v~=""then o[#o+1]=tostring(v)end end;return table.concat(o,sep)end
 local function rankup(rank,mine,top)if not rank or not mine or mine>=(top or 40)then return 0 end;local g=rank-mine;return g>=10 and 3 or g>=6 and 2 or g>=0 and 1 or 0 end
 local function wintext(u)if u>0 then return "Win: +"..u..(u==1 and " Rank"or " Ranks")end;return "No Rank Up"end
 local function runs_of(rec)return rec and rec.runs or 0 end
@@ -467,11 +467,15 @@ local function team_tab(model,st,team)
  local list=model.together or {};local n=math.min(3,#list);local z,bz=gs(MED,12.5),gs(BOLD,12.5)
  if n==0 then put(cut("No Games Together Yet",MED,z,615.8),641.6,906,615.8,18,MED,z,C.grey,"center",615.8,"mates.none");return end
  local y=874.2+(81.2-(18*n+4*(n-1)))/2
+ -- the games and record columns grow to their widest counts, taking the room from the bar track
+ local gw,rw=76,120;for i=1,n do local r=list[i];gw=math.max(gw,math.ceil(W(pl(r.games or 0,"Game","Games"),MED,z)));rw=math.max(rw,math.ceil(W(wl(r.won,r.lost),MED,z)))end
+ gw,rw=math.min(gw,120),math.min(rw,160)
+ local tx,tw,rx=749.6+gw+12,235.8-(gw-76)-(rw-120),1205.4-rw
  for i=1,n do local r=list[i];local id="mate"..i;local p=pct(r.won,r.games)or 0
   put(cut(r.who,BOLD,bz,96),641.6,y,96,18,BOLD,bz,C.white,"left",96,id..".name")
-  put(cut(pl(r.games or 0,"Game","Games"),MED,z,76),749.6,y,76,18,MED,z,C.grey,"left",76,id..".games")
-  frame(837.6,y+4,235.8,10,1,C.bar,id..".track");rect(837.6,y+4,235.8*p/100,10,C.bar,id..".fill")
-  put(cut(wl(r.won,r.lost),MED,z,120),1085.4,y,120,18,MED,z,C.white,"left",120,id..".record")
+  put(cut(pl(r.games or 0,"Game","Games"),MED,z,gw),749.6,y,gw,18,MED,z,C.grey,"left",gw,id..".games")
+  frame(tx,y+4,tw,10,1,C.bar,id..".track");rect(tx,y+4,tw*p/100,10,C.bar,id..".fill")
+  put(cut(wl(r.won,r.lost),MED,z,rw),rx,y,rw,18,MED,z,C.white,"left",rw,id..".record")
   local ps=cut(p.."%",MED,z,40);put(ps,1217.4,y,40,18,MED,z,C.white,"right",40,id..".pct")
   y=y+22
  end
@@ -493,7 +497,7 @@ end
 local function strip(a,rec)
  local R=L.R.strip;rect(R[1],R[2],R[3],R[4],C.io,"strip");frame(R[1],R[2],R[3],R[4],2,C.rule,"strip")
  local z1,z2=gs(MED,14),gs(MED,11);local runs=rec and rec.strip or {}
- local cw=0;for i=1,math.min(12,#runs)do local r=runs[i];cw=math.max(cw,W("Havoc "..(r[1]or ""),MED,z2),W(tostring(r[2]or ""),MED,z2),W(r[3]and "Won"or "Lost",MED,z2))end
+ local cw=0;for i=1,math.min(12,#runs)do local r=runs[i];cw=math.max(cw,W("Havoc"..(r[1]and " "..r[1]or ""),MED,z2),W(tostring(r[2]or ""),MED,z2),W(r[3]and "Won"or "Lost",MED,z2))end
  local lw=math.max(W("Latest Runs",MED,z1),W("Newest First",MED,z2));local base=a.base or a.name or ""
  local avail=1143.8-1.6-24;local need=12*cw+66;local labw=math.max(lw,W(base,MED,z2))
  -- the map name gives way first, then the run columns
@@ -506,7 +510,7 @@ local function strip(a,rec)
  local x=131.6+LW+1.6+12
  for i=1,math.min(12,#runs)do local r=runs[i];local id="run"..i
   rect(x,987.6,cw,4,r[3]and C.bar or C.lost,id..".tick")
-  put(cut("Havoc "..(r[1]or ""),MED,z2,cw),x,998.6,cw,15,MED,z2,C.grey,"left",cw,id..".rank")
+  put(cut("Havoc"..(r[1]and " "..r[1]or ""),MED,z2,cw),x,998.6,cw,15,MED,z2,C.grey,"left",cw,id..".rank")
   put(cut(r[2],MED,z2,cw),x,1013.6,cw,15,MED,z2,C.white,"left",cw,id..".class")
   put(cut(r[3]and "Won"or "Lost",MED,z2,cw),x,1028.6,cw,15,MED,z2,r[3]and C.icon or C.grey,"left",cw,id..".result")
   x=x+cw+6

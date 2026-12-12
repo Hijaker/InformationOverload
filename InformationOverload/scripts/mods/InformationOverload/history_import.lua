@@ -28,13 +28,13 @@ function I.read(storage,pause)
   -- spread over frames, a big file is read, decoded and unpacked over several slices
   local full=pause and storage.read_sliced and storage:read_sliced(path,pause)or nil
   local run=assert(storage.history_load and storage:history_load({file=path},full)or full or storage:read(path),"Unreadable import file")
-  assert(type(run.id)=="number"and run.id>0 and run.id%1==0 and type(run.context)=="table"and (run.context.mode=="havoc"or run.context.mode=="non-havoc")and type(run.context.patch)=="string"and type(run.context.class)=="string","The folder contains a file that is not a saved match")
+  assert(type(run.id)=="number"and run.id>0 and run.id%1==0 and type(run.context)=="table"and (run.context.mode=="havoc"or run.context.mode=="non-havoc"or run.context.mode=="expedition"or run.context.mode=="mortis")and type(run.context.patch)=="string"and type(run.context.class)=="string","The folder contains a file that is not a saved match")
   -- SoloPlay and the Psykhanium keep histories of their own; a Psykhanium trial Match History keeps hidden is its own
   local c=run.context;assert(c.solo~=true and not c.psykhanium_log and not c.training_history_test and (c.difficulty~="psykhanium"or run.hidden_contributions),"The folder holds a SoloPlay or Psykhanium match, and Import only brings in online matches")
   local old=byid[run.id]
   if old then
    local a,b=old.run.context,run.context
-   assert(a.patch==b.patch and a.character==b.character and a.class==b.class and a.mission_instance==b.mission_instance,"Conflicting matches share the same record number")
+   assert(a.character==b.character and a.class==b.class and a.mission_instance==b.mission_instance,"Conflicting matches share the same record number")
   else count=count+1 end
   -- Native match filenames sort by monotonically increasing snapshot revision.
   local revision=tonumber(path:match("%-(%d+)%.json$"))
@@ -50,7 +50,7 @@ function I.read(storage,pause)
  return I.order(history)
 end
 function I.rebuild(R,H,data,policy,history,M,legacy,pause)
- local source={schema=R.schema or 1,rows={},run_history=history or data.run_history or {},run_sequence=0,friend_tracking=H.clone(data.friend_tracking),friend_tracking_revision=data.friend_tracking_revision,history_policy_revision=(data.history_policy_revision or 0)+1,character_names=H.clone(data.character_names)}
+ local source={schema=R.schema or 1,rows={},run_history=history or data.run_history or {},run_sequence=0,friend_tracking=H.clone(data.friend_tracking),friend_tracking_revision=data.friend_tracking_revision,history_policy_revision=(data.history_policy_revision or 0)+1,character_names=H.clone(data.character_names),private_mode_v1=data.private_mode_v1}
  for _,run in ipairs(source.run_history)do source.run_sequence=math.max(source.run_sequence,run.id or 0)end
  -- new stats groups, the old damage reset and a pending leave are placed by this PC's match numbers, so only a rebuild keeps them
  if not history then source.run_sequence=math.max(source.run_sequence,data.run_sequence or 0);for _,k in ipairs({"history_patch_carries","history_damage_reset_after","self_leave_pending"})do source[k]=H.clone(data[k])end end
@@ -74,8 +74,9 @@ end
 function I.renumber(storage,history,current,seq,pause,merge)
  local KEY="lifetime_records_v1";local floor,known,unread,missions=seq or 0,{},{},{}
  local function top(id)floor=math.max(floor,tonumber(id)or 0)end
- local function key(run)local c=run.context or {};return table.concat({tostring(c.character),tostring(c.patch),tostring(run.started_at),tostring(c.mission_instance)},"|")end
- local function mission(run)local c=run.context or {};if type(c.mission_instance)=="string"and c.mission_instance~=""then return table.concat({c.mission_instance,tostring(c.character),tostring(c.class),tostring(c.patch)},"|")end end
+ -- no patch in a match's identity, so one Split Patch Records moved is still the match an import holds under the old patch
+local function key(run)local c=run.context or {};return table.concat({tostring(c.character),tostring(run.started_at),tostring(c.mission_instance)},"|")end
+ local function mission(run)local c=run.context or {};if type(c.mission_instance)=="string"and c.mission_instance~=""then return table.concat({c.mission_instance,tostring(c.character),tostring(c.class)},"|")end end
  local function mark(run)local m=run.completion_markers;return type(m)=="table"and m.end_screen or nil end
  local function know(id,run,m)id=tonumber(id);if not id then return end;local k=key(run);known[k]=known[k]or {};table.insert(known[k],{id=id,parts=run.merged_segment_ids,mark=m});local mk=mission(run);if mk then missions[mk]=true end end
  local function lost(list)for _,r in ipairs(list or {})do if r.key==KEY and r.match then top(r.id)end end end

@@ -1,4 +1,5 @@
 local P={}
+local Private=(function()local path="InformationOverload/scripts/mods/InformationOverload/private_games";local mod=get_mod and get_mod("information_overload");if mod and mod.io_dofile then return mod:io_dofile(path)end;return dofile(path..".lua")end)()
 -- the patch a match goes under when the one it was played on is not known: shown under All Patches only, never as a patch to pick
 P.UNKNOWN="unverified-patch"
 function P.display(value)
@@ -10,7 +11,8 @@ end
 -- Merge persistent rows, not just their labels. Historical maxima retain
 -- the matching weapon/run provenance; counters are summed only when additive.
 local function row_key(c,aggregate)
-    local parts={c.mode,c.patch,c.difficulty,c.class,c.character}
+    local mode=Private.mode(c);local parts={mode,c.patch,c.difficulty,c.class,c.character}
+    if mode==Private.MODE then parts[#parts+1]=c.mode end
     if not aggregate then parts[#parts+1]=c.category;parts[#parts+1]=c.explosive and "explosive" or "non-explosive";parts[#parts+1]=c.weapon end
     for i,v in ipairs(parts) do v=tostring(v);parts[i]=#v..":"..v end
     return table.concat(parts,"|")
@@ -190,6 +192,14 @@ function P.carry(data,old,new,policy)
  end
  return true
 end
+-- whether patch a came before patch b: numbered patches in order, then any other after them in string order
+function P.older(a,b)
+ local x,y={tostring(a):match("^(%d+)%.(%d+)%.(%d+)$")},{tostring(b):match("^(%d+)%.(%d+)%.(%d+)$")}
+ if #x==3 and #y==3 then for i=1,3 do if tonumber(x[i])~=tonumber(y[i])then return tonumber(x[i])<tonumber(y[i])end end;return false end
+ if #x==3 or #y==3 then return #x==3 end;return tostring(a)<tostring(b)
+end
+-- what a Yes gives the new patch: a copy of every kind of record
+function P.policy(old,new)return {old=old,new=new,categories={damage=true,streaks=true,class=true,non_damage=true,tallies=true},classes={},weapons={}}end
 function P.bind(mod,previous)
     local state=(mod.io_data_get and mod.io_data_get("stats_patch_group_v1")or mod:get("stats_patch_group_v1"))or {}
     state.group=P.normalize(state.group);state.seen=P.normalize(state.seen)
@@ -207,7 +217,15 @@ function P.bind(mod,previous)
             state.seen=state.group
             persist()
         end
-        if actual~=state.seen then pending=actual end
+        -- a hotfix, the same patch with a new last number, goes in with its patch without asking
+        if actual~=state.seen and state.seen and P.display(actual)==P.display(state.seen)then
+            if not state.split_from and state.group and P.display(state.seen)~=P.display(state.group)and P.display(state.settled)~=P.display(state.seen) then state.split_from=state.seen end
+            state.seen=actual;persist()
+        end
+        if actual~=state.seen then pending=actual
+            -- the moment a new patch was first seen, so a No can be changed later from the right match
+            if not state.split_from and not (type(state.seen_at)=="table"and state.seen_at.version==actual)and os and os.date then state.seen_at={version=actual,at=os.date("%Y-%m-%d %H:%M:%S")};persist()end
+        end
         return state.group
     end
     local function update(allowed)
@@ -215,23 +233,30 @@ function P.bind(mod,previous)
         if not pending or shown or not allowed or not Managers.event then return end
         local actual=pending;shown=true
         local function choose(new_group)
-            if new_group then state.group=actual end
+            -- a No leaves the first version answered No as the one a later split starts its patch from; a Yes clears it
+            if new_group then state.group=actual;state.split_from=nil
+            else state.split_from=state.split_from or (state.seen and state.group and P.display(state.seen)~=P.display(state.group)and P.display(state.settled)~=P.display(state.seen) and state.seen)or actual end
             state.seen=actual;pending=nil;shown=false;persist()
         end
         -- after a mods reload the answers of a popup still up belong to the old load, so they do nothing
         Managers.event:trigger("event_show_ui_popup",{
-            title_text_unlocalized="Information Overload: new game patch",
-            description_text_unlocalized="Game version "..actual.." detected. Does it change balance for the statistics you track?",
+            title_text_unlocalized="Information Overload: New Game Patch",
+            description_text_unlocalized="Game version "..actual.." detected. Should this patch get its own records? They start from your current ones, and the old patch keeps its records as they are.",
             options={
-                {text="No - keep existing stats group",no_localization=true,close_on_pressed=true,callback=function() if get_mod("information_overload")~=mod then return end;choose(false) end},
-                {text="Yes - start a new stats group",no_localization=true,close_on_pressed=true,callback=function()
+                {text="No, Keep My Current Records",no_localization=true,close_on_pressed=true,callback=function() if get_mod("information_overload")~=mod then return end;choose(false) end},
+                {text="Yes, Give This Patch Its Own Records",no_localization=true,close_on_pressed=true,callback=function()
                     if get_mod("information_overload")~=mod then return end
-                    local policy={old=state.group,new=actual,categories={damage=true,streaks=true,class=true,non_damage=true,tallies=true},classes={},weapons={}}
+                    local policy=P.policy(state.group,actual)
                     if mod.io_apply_patch then mod.io_apply_patch(state.group,actual,policy) end;choose(true)
                 end},
             },
         })
     end
-    return current,update
+    -- the patch matches go under, the first newer one answered No (from before that was kept, the newest the game has run) and when it
+    -- was first seen, if it was; take makes it the patch matches go under from now on, for a No changed later
+    local control={state=function()current();local new=state.split_from or (state.seen~=state.group and P.display(state.seen)~=P.display(state.group)and P.display(state.settled)~=P.display(state.seen) and P.older(state.group,state.seen)and state.seen)or nil
+        local at=new and type(state.seen_at)=="table"and state.seen_at.version==new and state.seen_at.at or nil;return state.group,new,at end,
+        take=function(new)state.group=new;state.split_from=nil;state.settled=state.seen;persist()end}
+    return current,update,control
 end
 return P

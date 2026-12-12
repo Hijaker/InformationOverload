@@ -63,7 +63,7 @@ return function(mod, api, ports)
         end
         if result.runs > 0 then result.win_rate = result.wins / result.runs end
         local options = mod.io_display_options and mod.io_display_options() or {}
-        local timing = Times.build(history, "havoc", options.boss_map_timing and "boss" or "victory")
+        local timing = Times.build(history, "havoc", options.boss_map_timing and "boss" or "victory", true)
         local best
         for _, maps in pairs(timing) do
             local run = maps[map]

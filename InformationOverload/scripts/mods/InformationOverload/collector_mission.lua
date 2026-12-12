@@ -8,14 +8,12 @@ return function(mod,api,C,deps)
     local finish_compact,reset_down_seen,set_control_states=deps.finish_compact,deps.reset_down_seen,deps.set_control_states
     local invoke=deps.invoke
     local Timing=deps.Timing
-    local Private=mod.io_dofile and mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/private_games")
-    -- a private game is kept as data only unless Count Private Games is on
-    local function held(c)if Private then return Private.held(c)end;return c.private_game==true end
     local function stored_set(key,value)if mod.io_data_set then mod.io_data_set(key,value)else mod:set(key,value,false)end end
     -- the records a mission set, by the key of their rows, which a relaunch builds again, so a mission brought back from its checkpoint names
     -- its match on them as it would without a crash; only a row's highest value in the mission can still be its best, so that one is kept
     local function credit_keys(m)
-        local rows,key_of=api.tracker().data.rows or {},{}
+        -- a checkpoint only ever holds a main-records match, so its keys are on the main records even while a SoloPlay one runs
+        local rows,key_of=(api.dashboard_tracker or api.tracker)().data.rows or {},{}
         for k in pairs(m.recovery_rows or {})do if rows[k]then key_of[rows[k]]=k end end
         local function keyed(refs,kept,field)
             local top,out={},{}
@@ -34,7 +32,7 @@ return function(mod,api,C,deps)
     if mod.get then
         local recovered=mod.io_data_get and mod.io_data_get("unfinished_run_v1")or mod:get("unfinished_run_v1")
         -- a checkpoint holding its mission's result is that mission as it ended; any other is a mission left part way
-        if type(recovered)=="table" and recovered.context then local review=type(recovered.private_review_victory)=="boolean";local finished=review or type(recovered.finished_victory)=="boolean";if not finished then recovered.interrupted=true;recovered.full=false end;pending_result={mission=recovered,victory=recovered.private_review_victory==true or not review and recovered.finished_victory==true,private_review=review,interrupted=not finished} end
+        if type(recovered)=="table" and recovered.context then if type(recovered.private_review_victory)=="boolean"then recovered.finished_victory=recovered.private_review_victory end;recovered.private_review_victory=nil;local finished=type(recovered.finished_victory)=="boolean";if not finished then recovered.interrupted=true;recovered.full=false end;pending_result={mission=recovered,victory=recovered.finished_victory==true,interrupted=not finished} end
     end
     local completed_timing
     local entry_clock, entry_clock_manager
@@ -72,12 +70,13 @@ return function(mod,api,C,deps)
             local origin=intro_origin
             C:boundary()
             intro_origin=origin
-            if pending_result and not pending_result.interrupted and not pending_result.private_review then pending_result=nil end
+            if pending_result and not pending_result.interrupted then pending_result=nil end
             mission_manager, ended = manager, false
             saw_intro = participated
         end
-        if pending_result and pending_result.private_review then return end
         if not ended and not api.tracker().mission and pending_result and pending_result.interrupted and RunResume.restore(api.tracker(),pending_result.mission,c)then pending_result=nil;stored_set("unfinished_run_v1",nil)end
+        -- a match left part way is saved before another begins on the same records, so its counts end where it did
+        if not ended and not api.tracker().mission and pending_result and pending_result.interrupted and c.solo~=true and c.difficulty~="psykhanium" then C:count_partial()end
         if not ended and not api.tracker().mission then completed_timing=nil;api.tracker():begin_mission(c, c.solo==true or saw_intro == true or api.debug()) end
         if Timing then invoke(Timing.observe,api.tracker().mission)end
     end
@@ -141,21 +140,21 @@ return function(mod,api,C,deps)
         finish_compact(m)
         -- the result goes into the mission's checkpoint, written now in one go, so the save of its match can spread over frames: a crash
         -- before that save commits brings the mission back as it ended, not as its checkpoint from up to a minute before
-        local private=held(m.context)
-        if private then m.private_review_victory=outcome=="won"else m.finished_victory=outcome=="won"end
+        m.finished_victory=outcome=="won"
         if api.keep_result then api.keep_result()end
         api.save()
-        if tracker.mission.full and not private then
+        if tracker.mission.full then
             tracker:finish_mission(true, outcome == "won", false); api.save()
             if outcome=="won"then completed_timing={id=tracker.data.run_sequence,markers=m.completion_markers};if Managers.time then local t=Managers.time:time("main");if type(t)=="number"then completed_timing.main=t;completed_timing.seconds=m.completion_markers and m.completion_markers.result_notification end end end
         else
-            pending_result = {mission = tracker.mission, victory = outcome == "won",private_review=private}
-            if pending_result.private_review then m.private_review_victory=pending_result.victory end
+            -- a match left part way that waits through this one, as one does through a SoloPlay match, keeps waiting once this is saved
+            local waiting=pending_result and pending_result.interrupted and pending_result
+            pending_result = {mission = tracker.mission, victory = outcome == "won"}
             tracker.mission = nil
-            -- nothing asks: a late join or a rejoin counts like any mission, and a private game is kept as data only; Match History deletes either
-            if pending_result.private_review then C:save_private()
-            -- a counted win keeps the moment its end screen opened, as a full mission's does
-            elseif C:count_partial()and outcome=="won"then completed_timing={id=tracker.data.run_sequence}end
+            -- nothing asks: a late join or a rejoin counts like any mission, and Match History deletes it; a counted win keeps the moment
+            -- its end screen opened, as a full mission's does
+            if C:count_partial()and outcome=="won"then completed_timing={id=tracker.data.run_sequence}end
+            if waiting and not pending_result then pending_result=waiting;C:checkpoint()end
         end
         if tracker.mission==nil and not pending_result and api.mission_finished then api.mission_finished() end
     end
@@ -187,21 +186,10 @@ return function(mod,api,C,deps)
             if mod.io_data_get and mod.io_data_get("unfinished_run_v1")~=nil or not mod.io_data_get and mod:get("unfinished_run_v1")~=nil then stored_set("unfinished_run_v1",nil)end;return
         end
         local snapshot={}
-        for _,name in ipairs({"private_review_victory","finished_victory","data_only","started_at","timing_origin","completion_time","completion_markers","timing_diagnostics","context","full","exploded","failed","damage","barrel_pops","team_damage","party_records","support","psyk_dps","record_values","replay_best","replay_armour","replay_kill_segments","replay_blo_contexts","replay_blo_best","data_before","ammo","ammo_seen","kills","incidents","friendly_fire_pairs","pickup_pairs","pickup_states","team_psykers","field_improvisation","enemy_lethality","hyper_critical","haymaker","class_events","clutches","clutch_bot_recovered","operative_clutches","kill_categories","leave_hits","departure_snapshot","departure_events","all_departures","segments","resumed","bot_links","bot_candidates","bot_appearances","bot_pickup_events","last_departure","last_observed_clock","ended_clock","ended_wall","boss_seen","boss_credit_seen","boss_operative_seen","boss_operatives","boss_kills","departed_players","players_left","lethality_events","lethality_active","enemy_kill_counts","recovery_rows","experimental","measurements","combat_timeline"}) do snapshot[name]=m[name] end
+        for _,name in ipairs({"finished_victory","private_late","data_only","started_at","timing_origin","completion_time","completion_markers","timing_diagnostics","context","full","exploded","failed","damage","barrel_pops","team_damage","party_records","support","psyk_dps","record_values","replay_best","replay_armour","replay_kill_segments","replay_blo_contexts","replay_blo_best","data_before","ammo","ammo_seen","kills","incidents","friendly_fire_pairs","pickup_pairs","pickup_states","team_psykers","field_improvisation","enemy_lethality","hyper_critical","haymaker","class_events","clutches","clutch_bot_recovered","operative_clutches","kill_categories","leave_hits","departure_snapshot","departure_events","all_departures","segments","resumed","bot_links","bot_candidates","bot_appearances","bot_pickup_events","last_departure","last_observed_clock","ended_clock","ended_wall","boss_seen","boss_credit_seen","boss_operative_seen","boss_operatives","boss_kills","departed_players","players_left","lethality_events","lethality_active","enemy_kill_counts","recovery_rows","experimental","measurements","combat_timeline","trial"}) do snapshot[name]=m[name] end
         if api.recovery_delta and m.data_before then snapshot.progress_delta=api.recovery_delta(m)end
         snapshot.record_update_keys,snapshot.enemy_update_keys=credit_keys(m)
         stored_set("unfinished_run_v1",snapshot)
-    end
-    function C:save_interrupted(data_only)
-        if not pending_result or not pending_result.interrupted then return false end
-        local m=pending_result.mission
-        if not data_only then return self:count_partial() end
-        m.data_only=true;m.interrupted=true
-        finish_compact(m)
-
-        api.tracker():save_run(m,nil)
-        pending_result=nil;if mod.set then stored_set("unfinished_run_v1",nil) end;api.save(true,true)
-        return true
     end
     function C:count_partial()
         if not pending_result then return false end
@@ -220,23 +208,11 @@ return function(mod,api,C,deps)
     end
     function C:forget_partial() pending_result=nil end
     function C:partial_pending() return pending_result ~= nil end
-    -- a private game is kept as data only, with its result: out of the win and loss streaks, as any data-only run
-    function C:save_private()
-        local result=pending_result;if not result or not result.private_review then return false end
-        -- one waiting since before Count Private Games was switched on counts as any other
-        if Private and Private.on()then result.private_review=nil;return self:count_partial()end
-        local m=result.mission;m.data_only=true
-        finish_compact(m);api.tracker():save_run(m,result.victory)
-        pending_result=nil;if mod.set then stored_set("unfinished_run_v1",nil)end;api.save(true,true)
-        return true
-    end
-    -- nothing asks: back in the Mourningstar, a mission left and not rejoined counts as a loss, or as data only when it was a private game,
-    -- and a rejoin later merges with it; a private game still waiting from before a crash is kept as data only, and a finished result left
-    -- waiting by an error is tried once more and then let go, so nothing that waits on it waits forever
+    -- nothing asks: back in the Mourningstar, a mission left and not rejoined counts as a loss, and a rejoin later merges with it; a finished
+    -- result left waiting by an error is tried once more and then let go, so nothing that waits on it waits forever
     function C:settle_pending()
         local result=pending_result;if not result or api.tracker().mission or not api.enabled()then return false end
-        if result.private_review then return self:save_private()end
-        if result.interrupted then if api.in_hub and api.in_hub()then return self:save_interrupted(held(result.mission.context))end;return false end
+        if result.interrupted then if api.in_hub and api.in_hub()then return self:count_partial()end;return false end
         if result.tried then pending_result=nil;if mod.set then stored_set("unfinished_run_v1",nil)end;return false end
         result.tried=true;return self:count_partial()
     end

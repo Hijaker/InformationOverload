@@ -6,6 +6,7 @@ return function(mod, api)
     local function mission_time(...)return Mission.mission_time(...)end
     local function marker(...)return Mission.marker(...)end
     local Faction=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/havoc_faction")
+    local Private=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/private_games")
     local Loadouts=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/operative_loadout")
     local Armor = require("scripts/utilities/attack/armor")
     local Attack = require("scripts/utilities/attack/attack")
@@ -79,7 +80,9 @@ return function(mod, api)
         Mission:observe_context(c)
         local m=api.tracker().mission
         if m then
-            if c.private_game==true then m.context.private_game=true elseif m.context.private_game==nil then m.context.private_game=c.private_game end
+            -- found private only part way in, what it already wrote went under its real mode, which its save has the rebuild put right
+            if c.private_game==true then if m.context.private_game~=true and not m.context.solo and not Private.on()then m.private_late=true end;m.context.private_game=true elseif m.context.private_game==nil then m.context.private_game=c.private_game end
+            c.private_game=m.context.private_game
             m.context.mission_instance=m.context.mission_instance or c.mission_instance
             m.context.mission_name=m.context.mission_name or c.mission_name
             m.context.mission_display_name=m.context.mission_display_name or c.mission_display_name
@@ -368,7 +371,10 @@ local EnemyCatalog=mod:io_dofile("InformationOverload/scripts/mods/InformationOv
             Mission:play_cutscene(system,name,client_channel_id)
         end)
     end)
+    local Trials=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/mortis_trials")
+    Trials.install(mod,api,invoke)
     mod:hook_safe("GameModeManager", "_set_end_conditions_met", function(_, outcome)
+        invoke(Trials.ended,outcome)
         invoke(function()Mission:end_conditions(outcome)end)
     end)
     mod:hook_safe("EndPlayerView","on_enter",function()
@@ -388,6 +394,7 @@ local EnemyCatalog=mod:io_dofile("InformationOverload/scripts/mods/InformationOv
         local result=update(self,...);local m=api.tracker().mission
         Damage.refresh_squad(m)
         if Support then invoke(Support.update,self.clock)end
+        if m then invoke(Trials.update)end
 
         return result
     end

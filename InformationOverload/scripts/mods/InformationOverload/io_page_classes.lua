@@ -38,8 +38,8 @@ local function overview(view,cv,tracker,cls,name)
  local function place(side,title,sub,rows)if #rows==0 then return end;if side==nil then side=col[1]<=col[2]and 1 or 2 end
   local h=K.card(view,cv,side==1 and L or R,col[side],W,title,sub,rows);col[side]=col[side]+h+10 end
  place(1,"Results",mode,m.results)
- place(2,"Mission Bests","Both Modes",linked(view,m.bests))
- place(1,"Most Kills By Type In A Mission","Both Modes",linked(view,m.kills))
+ place(2,"Mission Bests",m.span,linked(view,m.bests))
+ place(1,"Most Kills By Type In A Mission",m.span,linked(view,m.kills))
  place(2,"Bosses And Clutches",mode,m.other)
  place(nil,"Hyper-Critical",nil,m.hyper)
  place(nil,"Perils Of The Warp",nil,m.perils)
@@ -93,7 +93,11 @@ return function(view,cv,popup)
  local x=extras(view,tracker,cls);local list={TABS[1],TABS[2]}
  for _,t in ipairs(MORE)do if x[t[1]]then list[#list+1]=t end;if t[3]then list[#list+1]=TABS[3]end end
  local tab=view.io_cls_tab or "overview";local tl;for _,t in ipairs(list)do if t[1]==tab then tl=t[2]end end;if not tl then tab,tl="overview","Overview"end
- local function set(v)view.io_cls_tab=v;if view.scroll then view.scroll[view.page]=0 end end
+ local function set(v)
+  view.io_cls=cls
+  view.io_cls_tab=v
+  if view.scroll then view.scroll[view.page]=0 end
+ end
  K.tabs(view,cv,list,tab,set)
  local up=tab~="overview"and function()set("overview")end or nil
  view.io_crumbs={{"Classes",up},{name,up},{tl}}

@@ -52,7 +52,7 @@ return function(mod,collectors,api)
  local function load()
   if deps then return deps end
   local Overview=mod:io_dofile(base.."io_overview")
-  deps={Team=mod:io_dofile(base.."team_damage"),Times=mod:io_dofile(base.."mission_times"),Imported=mod:io_dofile(base.."imported_records"),clean=mod:io_dofile(base.."display_name").clean,class_names=Overview.class_names,runs=Overview.runs,
+  deps={Team=mod:io_dofile(base.."team_damage"),Times=mod:io_dofile(base.."mission_times"),Imported=mod:io_dofile(base.."imported_records"),clean=mod:io_dofile(base.."display_name").clean,class_names=Overview.class_names,runs=Overview.runs,mode_of=Overview.mode_of,
    title=function(tracker,c)return tracker:run_mission_name(c).." · "..Overview.diff_label(c)end,parts=function(tracker,c)return tracker:run_mission_name(c),Overview.diff_label(c)end,
    incident_counts=function(m)return api.dashboard_tracker().incident_counts(m)end}
   return deps
@@ -162,11 +162,11 @@ return function(mod,collectors,api)
    else tx,ty=S.place("tm_esc",get,sw,sh,tw,th);local k=th/312;W.tm(pen,tx,ty,sb.tm,seconds,tw/k,k)end end
   if squad_too and #sb.squad>0 then
    if not fin then local b=tab and below(tab,sw,sh);if tab then seen={m=api.tracker().mission,sw=sw,sh=sh,b=b or nil}end;x,y,f=S.squad_place(get,sw,sh,w,h,b,extra)end
-   -- the Strip, and with Extra Stats the Squad Table and Squad Cards, have a Combat and a Support page, flipped and hovered with the mouse
-   local pages=extra or layout=="strip";local paged=pages and SB.input;local ctx=fin and "end"or "hud"
+   -- every layout has a Combat and a Support page, flipped with the mouse; only the Strip and Extra Stats layouts take a cursor in a mission
+   local pages=true;local paged=pages and SB.input;local ctx=fin and "end"or "hud";local plain=not extra and layout~="strip"
    local hover=paged and SB.input.hover(ctx,input,k,sw,sh)or nil
    local dw,dh=W.squad(pen,layout,x,y,sb.squad,seconds,extra,f,pages and S.page(SB.state)or nil,hover,not fin and S.squad_wide(sw,x,w,f,layout,extra)or nil)
-   if paged then SB.input.drawn(ctx,x,y,dw,dh,input,k)end
+   if paged then SB.input.drawn(ctx,x,y,dw,dh,input,k,plain)end
   end
  end
  local function draw(renderer,z,squad_too,tm_too,esc,layout,tab,fin,input,el)
@@ -226,11 +226,17 @@ return function(mod,collectors,api)
   end)
  end)
  -- on the end screen, held, inside the end view's own pass; screen_endscreen's hook calls it with the view it hooked and that view's input
- function SB.over_end(renderer,name,input)
-  if broken or not renderer or not on()then return end
-  local ui=Managers.ui;if not ui or ui:active_top_view()~=name or not S.held(SB.state,os.clock(),SB.finished())then return end
+ -- what the held end screen board shows, squad and Tracker Panel, or nil when nothing is drawn, a faulted board among them
+ local function end_board()
+  if broken or not on()or not S.held(SB.state,os.clock(),SB.finished())then return end
   local o=SB.options();local squad,tm=board_on()and o.end_layout~="off",tracker_on()and o.end_tm
-  if not squad and not tm then return end
+  if (squad or tm)and SB.live()then return squad,tm,o end
+ end
+ function SB.end_board_shown()return end_board()~=nil end
+ function SB.over_end(renderer,name,input)
+  if not renderer then return end
+  local ui=Managers.ui;if not ui or ui:active_top_view()~=name then return end
+  local squad,tm,o=end_board();if squad==nil then return end
   draw(renderer,200,squad,tm,false,o.end_layout,nil,true,input)
  end
  return SB

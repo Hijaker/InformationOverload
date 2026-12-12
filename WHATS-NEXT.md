@@ -4,7 +4,7 @@
 
 ## Havoc Board
 
-The Havoc Board is in. It brings the Assignments of Strike Team members using Information Overload into one view, with each Assignment's map, rank and modifiers alongside your own stats for that map. You can vote for the Assignments you'd like to play, press **Play** on a teammate's shared Assignment if they allow it, and see who is blocking a start and why. See [Other Game Screens](https://github.com/Hijaker/InformationOverload/wiki/Other-Game-Screens#what-does-the-havoc-board-add).
+The Havoc Board is in. It brings the Assignments of Strike Team members using Information Overload into one view, with each Assignment's map, rank and modifiers alongside your own stats for that map. You can vote for the Assignments you'd like to play, press **Play** on a teammate's shared Assignment if they allow it, and see who is blocking a start and why. Hover a modifier to see what it does. See [Other Game Screens](https://github.com/Hijaker/InformationOverload/wiki/Other-Game-Screens#what-does-the-havoc-board-add).
 
 Still planned: preset your readiness state, to automatically accept a "Mission Start" popup.
 
@@ -14,11 +14,13 @@ Still planned: preset your readiness state, to automatically accept a "Mission S
 
 ## Talents and blessings
 
-**In the Psykhanium**, the plan is to add a Hyper-Violence breakdown and show more detail for individual talents and blessings. You'll be able to choose which recorded blessing and perk setups to compare in Psykhanium Stats. Damage per second against a single armour type is also planned for more focused comparisons.
+**In live missions**, Event-Based Attribution is in, and still experimental. Each match counts what your own talents and blessings were seen doing, such as how many of your hits had a bonus active, how long a buff was up, the average bonus it gave, stacks gained, debuffs such as Brittleness, estimated reload time saved, and additional targets from cleave. The mission's **Build** tab shows it, under **What Your Talents Did** and on the talent tree, and when you hover a blessing on your weapons. **Track**, under **Recording** in **Settings › Data**, picks what's recorded: All, Nothing, or Customise for talents, melee or ranged blessings and which classes. See [Settings and Your Data](https://github.com/Hijaker/InformationOverload/wiki/Settings-and-Your-Data#does-turning-off-a-panel-stop-io-recording).
 
-**In live missions**, the first step is to count relevant events. For example, a breakdown could show that Headtaker was observed at five stacks on 800 out of 1,000 eligible hits. That tells you how often you brought the bonus into play. For now this is a WIP, the first goal was to try to get detailed breakdowns with numbers for talents, but for now we haven't found a reliable way to accomplish this, so first step will be pinning down Event-Based Attribution.
+These are counts of what was seen, not detailed breakdowns with numbers for how much each talent added. We still haven't found a reliable way to do that, so it stays planned.
 
-Other areas to explore include reload time saved by using reload speed talents, debuff stacks, such as brittleness and Skullcrusher, how many enemies you were able to stagger due to an Impact Talent or Blessing, and how often a cleave bonus lets an attack reach additional targets, and how many that might be.
+Still planned: **In the Psykhanium**, the plan is to add a Hyper-Violence breakdown and show more detail for individual talents and blessings. You'll be able to choose which recorded blessing and perk setups to compare in Psykhanium Stats. Damage per second against a single armour type is also planned for more focused comparisons.
+
+Other areas to explore include how many enemies you were able to stagger due to an Impact Talent or Blessing.
 
 ## Impact and Cleave Calculator
 
@@ -48,11 +50,13 @@ The planned integration with LucLeto's **Overflow Meter** will let you save its 
 
 Improve hit tracking and the useful damage and overkill breakdown for explosives, the Psyker Force Staves and the Flamer. For explosives, a longer-term goal is to link delayed blasts to the shot that fired them. For flame weapons, the aim is to distinguish direct hits from damage over time more reliably.
 
-Other combat details to explore include stagger, suppression, impact, grab assists (Giving a trapper an "Assist" in your down or death, if you're downed while trapped) and more concrete contributions from companions such as the Cyber-Mastiff and Servo-Skull.
+Grab assists are in: a Pox Hound, Trapper or Mutant that had you held when something else downed or killed you gets an assist in that down or death. Companion damage, from the Cyber-Mastiff and the Servo-Skull, now has its own **Companion** category on a mission's **Damage** tab.
+
+Other combat details to explore include stagger, suppression, impact and more concrete contributions from companions beyond their damage.
 
 ## Major boss encounters
 
-Starting with the Prophet of Decay, the plan is to give major fights their own breakdown. See how long the encounter took, how much each player dealt to the boss and to other enemies, and the kills, downs and deaths during the fight. Complete encounters could contribute to fastest fight records and filtered averages.
+Starting with the Prophet of Decay, the plan is to give major fights their own breakdown. See how long the encounter took, how much each player dealt to the boss and to other enemies, and the kills, downs and deaths during the fight. Complete encounters could contribute to fastest fight records and filtered averages. The **Boss Damage Popup** already shows how much each operative dealt to a boss when it dies.
 
 ## Comparing Missions
 
@@ -61,6 +65,7 @@ In a future patch, we're planning on adding the ability to compare 2 matches to 
 ## Expansion to the Scoreboard
 
 What started out as a "Keep track of things" mod, has expanded to what can only be called an unnecessary amount of detail. We realised that we have basically created a scoreboard mod, so our goal is to look into how much more we could/want to add on the in-mission scoreboard.
+The first two are in: **Live Stats** shows the squad's damage, kills and HP lost during a mission without holding a key, and the **Boss Damage Popup** shows each operative's damage to a boss as it dies. Both are on the **Scoreboard** tab in Settings. See [Scoreboard and Tracker](https://github.com/Hijaker/InformationOverload/wiki/Scoreboard-and-Tracker#can-i-see-the-squads-damage-without-holding-a-key).
 
 ## Online Match History Sharing and Leaderboards
 

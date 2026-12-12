@@ -13,7 +13,8 @@ local function held(d)return d and (next(d.rows or {})or next(d.run_history or {
 local function empty(d)return not held(d)and not next(d and d.history_patch_carries or {})and not (d and d.history_damage_reset_after)end
 -- Rows and tallies from before match history existed cannot be rebuilt from matches.
 local function legacy(b)return b and (next(b.rows or {})or next(b.history_legacy_patches or {})or next(b.boss_tallies or {})or next(b.blo_global or {})or (b.run_sequence or 0)>0)and true or false end
-local function same(a,b)local x,y=a.context or {},b.context or {};return x.mission_instance==y.mission_instance and x.character==y.character and x.patch==y.patch and a.started_at==b.started_at end
+-- no patch: Split Patch Records moves a match to another patch and it stays the same match
+local function same(a,b)local x,y=a.context or {},b.context or {};return x.mission_instance==y.mission_instance and x.character==y.character and a.started_at==b.started_at end
 local function store(storage,s)for k,key in pairs(SETS)do storage:set(key,s[k])end;storage:set("friend_summaries_v1",s.friends or {})end
 -- the save before a reset or import may be the first into Loaded Data/, so its folders are made by one mkdir, not one at a time as it writes
 local function prepare(storage)if storage.prepare_folders then storage:prepare_folders()end end
@@ -51,7 +52,7 @@ function B.reset(storage,R,H,state,now)
  store(storage,state);prepare(storage);if not storage:flush()then return nil,"Save failed. Nothing reset."end
  local seq={};for _,k in ipairs({"lifetime","solo","logs"})do seq[k]=math.max(state[k]and state[k].run_sequence or 0,B.floor(storage,k))end
  local out={lifetime=R.new(),solo=R.new(),logs=R.new()}
- for k,n in pairs(seq)do out[k].data.run_sequence=n;out[k].data.counted_entries=3 end
+ for k,n in pairs(seq)do out[k].data.run_sequence=n;out[k].data.counted_entries=3;out[k].data.private_mode_v1=true end
  local life=out.lifetime.data;life.history_policy_revision=(state.lifetime.history_policy_revision or 0)+1
  -- Tracked Players are a setting, so they stay with the names given them, and the new revision has friend stats follow.
  life.friend_tracking=H.clone(state.lifetime.friend_tracking);life.friend_tracking_revision=(state.lifetime.friend_tracking_revision or 0)+1
@@ -96,12 +97,18 @@ function B.merge(d,policy,sets,drop,ids,gone)
  out.baseline=out.baseline or now.baseline or {schema=R.schema or 1,rows={},run_sequence=0,history_legacy_patches={}}
  for _,k in ipairs({"lifetime","solo","logs"})do
   local full,seq,rev,history,seen={},0,0,{},{};local dropped=false
+  -- a match from before a split, held only in a backup, goes to the patch the split gave its like
+  local splits={};for _,e in ipairs(now[k]and now[k].history_patch_carries or {})do if type(e)=="table"and e.split then splits[#splits+1]=e end end
+  local again=splits[1]and d.split and function(run)for _,e in ipairs(splits)do run=d.split.again(run,e,d.older)end;return run end
   for _,s in ipairs(sets)do local x=s[k]
    if x then seq=math.max(seq,x.run_sequence or 0);rev=math.max(rev,x.history_policy_revision or 0)
-    for _,run in ipairs(x.run_history or {})do local id=run.id or 0;seq=math.max(seq,id)
+    for _,run in ipairs(x.run_history or {})do local id=run.id or 0;seq=math.max(seq,id);if again and s~=now then run=again(run)end
      local lost=gone and type(gone[k])=="table"and gone[k][tostring(id)]
      if (k=="lifetime"and imported(run,drop,ids))or (lost and lost==tostring(run.started_at))then dropped=true
-     elseif seen[id]then assert(same(seen[id],run),"Two matches share #"..tostring(id)..". Nothing restored.")else seen[id]=run;history[#history+1]=run end
+     elseif seen[id]then assert(same(seen[id],run),"Two matches share #"..tostring(id)..". Nothing restored.")
+      -- a later set moved it to another patch, so its later copy is the one kept
+      if (run.context or {}).patch~=(seen[id].context or {}).patch then for i,h in ipairs(history)do if h==seen[id]then history[i]=run end end;seen[id]=run end
+     else seen[id]=run;history[#history+1]=run end
     end
     if not empty(x)then full[#full+1]=x end
    end
@@ -111,6 +118,8 @@ function B.merge(d,policy,sets,drop,ids,gone)
   local data
   if (#full>1 or dropped)and k~="logs"then
    local source={schema=R.schema or 1,rows={},run_history=history,run_sequence=seq,record_credits={}};local carries,known,names={},{},{}
+   -- a set from before the private-game migration has it run on its own matches, once; the rest are not migrated again
+   if R.migrate_private then for _,s in ipairs(sets)do local x=s[k];if x and not x.private_mode_v1 then R.migrate_private({run_history=x.run_history})end end;source.private_mode_v1=true end
    for _,s in ipairs(sets)do for id,by in pairs(R.record_credits and R.record_credits(s[k]and s[k].rows)or {})do source.record_credits[id]=by end end
    for _,s in ipairs(sets)do local x=s[k]or {}
     for _,c in ipairs(x.history_patch_carries or {})do local id=tostring(c.old).."|"..tostring(c.new).."|"..tostring(c.after_run);if not known[id]then known[id]=true;carries[#carries+1]={c=c,i=#carries}end end

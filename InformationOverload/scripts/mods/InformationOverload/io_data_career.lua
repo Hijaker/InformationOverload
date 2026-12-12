@@ -3,6 +3,7 @@ local mod=get_mod("information_overload")
 local base="InformationOverload/scripts/mods/InformationOverload/"
 local D=mod:io_dofile(base.."io_view_definitions")
 local Overview=mod:io_dofile(base.."io_overview")
+local Private=mod:io_dofile(base.."private_games")
 local Nav=mod:io_dofile(base.."dashboard_navigation")
 local Records=mod:io_dofile(base.."records")
 local H=mod:io_dofile(base.."history_presentation")
@@ -123,7 +124,7 @@ function K.streaks(tracker,patch,mode,class)
  if class=="psyker"then add(mine,"Games Without A Peril Detonation",cur.personal_peril_safe,best.personal_peril_safe)end
  for _,p in ipairs(TEAM)do add(team,p[2],cur[p[1]],best[p[1]])end
  local top=Nav.summary(tracker,{patch=patch,mode=mode,class=class}).best
- local active=tracker.mission and tracker.mission.context and tracker.mission.context.mode==mode and (not class or tracker.mission.context.class==class)
+ local active=tracker.mission and tracker.mission.context and Private.mode(tracker.mission.context)==mode and (not class or tracker.mission.context.class==class)
  for _,p in ipairs(COMBAT)do mine[#mine+1]={p[2],active and count(tracker.current[p[1]])or DASH,count(top[p[1]])}end
  return mine,team
 end
@@ -147,7 +148,10 @@ function K.class_overview(tracker,scope,class)
  pair("Win Streak",win.current,win.best);pair("Loss Streak",general.current.loss,general.best.loss)
  if mode=="non-havoc"then local ms=tracker:maelstrom_streak(key,class);pair("Maelstrom Win Streak",ms.current.win,ms.best.win);pair("Maelstrom Loss Streak",ms.current.loss,ms.best.loss)end
  local high={kills=0,damage=0,categories={}};local src={}
- for _,each in ipairs(Nav.modes())do local stats=Nav.class_missions(tracker,patch,each,class);local runs=Nav.mission_sources(tracker,patch,each,stats,class)
+ -- the bests span Havoc and Non-Havoc together, Expeditions, Mortis Trials and Private only their own
+ local own=mode=="expedition"or mode=="mortis"or mode=="private"
+ local span=own and {mode}or {"havoc","non-havoc"};m.span=own and Overview.mode_names[mode]or "Both Modes"
+ for _,each in ipairs(span)do local stats=Nav.class_missions(tracker,patch,each,class);local runs=Nav.mission_sources(tracker,patch,each,stats,class)
   for _,k in ipairs({"kills","damage"})do if stats[k]>high[k]then high[k]=stats[k];src[k]=runs[k]end end
   for id,n in pairs(stats.categories or {})do if n>(high.categories[id]or 0)then high.categories[id]=n;src[id]=runs[id]end end
  end
@@ -175,7 +179,7 @@ function K.class_overview(tracker,scope,class)
   if best>0 or now>0 then m.perils={{"Missions Without A Peril Detonation (Best)",tostring(best)},{"Missions Without A Peril Detonation (Current)",tostring(now)}}end
  end
  local runs={};for _,run in ipairs(Overview.runs(tracker))do local c=run.context
-  if c.mode==mode and c.class==class and (not patch or c.patch==patch)then runs[#runs+1]=run end end
+  if Private.mode(c)==mode and c.class==class and (not patch or c.patch==patch)then runs[#runs+1]=run end end
  m.bars={};for i=math.min(40,#runs),1,-1 do local run=runs[i]
   local mo,d=tostring(run.started_at or ""):match("^%d+%-(%d+)%-(%d+)");m.bars[#m.bars+1]={id=run.id,win=run.victory==true,damage=(Records.run_mission_damage(run)),date=d and d.."/"..mo or ""}end
  return m
@@ -225,7 +229,7 @@ local function zone(c)
 end
 function K.speed(tracker,scope)
  local opts=mod.io_display_options and mod.io_display_options()or {};local basis=opts.boss_map_timing and "boss"or "victory"
- local history={};for _,run in ipairs(tracker.data.run_history or {})do local c=run.context;if c and (scope.diff=="all"or Overview.diff_label(c)==scope.diff)and (scope.all_patches or not scope.patch or c.patch==scope.patch)then history[#history+1]=run end end
+ local history={};for _,run in ipairs(tracker.data.run_history or {})do local c=run.context;if c and (scope.diff=="all"or (Private.mode(c)=="private"and Overview.private_label(c)or Overview.diff_label(c))==scope.diff)and (scope.all_patches or not scope.patch or c.patch==scope.patch)then history[#history+1]=run end end
  local built=Times.build(history,scope.mode,basis);local maps={}
  if scope.mode=="havoc"and scope.diff=="all"then local key;for k in pairs(built)do if not key or (tonumber(k)or 0)>(tonumber(key)or 0)then key=k end end;maps=key and built[key]or {}
  else for _,list in pairs(built)do for map,run in pairs(list)do if not maps[map]or Times.faster(run,maps[map])then maps[map]=run end end end end

@@ -40,7 +40,7 @@ return function(view,cv,popup)
  local draw
  do
   if tab=="damage"then
-   local played,seen={},{};for _,row in pairs(tracker.data.rows or {})do local c=row.context;if c.mode==s.mode and (not s.patch or c.patch==s.patch)and CN[c.class]and not seen[c.class]then seen[c.class]=true;played[#played+1]=c.class end end
+   local played,seen={},{};for _,row in pairs(tracker.data.rows or {})do local c=row.context;if K.mode_of(c)==s.mode and (not s.patch or c.patch==s.patch)and CN[c.class]and not seen[c.class]then seen[c.class]=true;played[#played+1]=c.class end end
    local order={veteran=1,zealot=2,psyker=3,ogryn=4,adamant=5,broker=6,cryptic=7};table.sort(played,function(a,b)return (order[a]or 9)<(order[b]or 9)end)
    local cls=view.io_rec_class;if cls and not seen[cls]then cls=nil;view.io_rec_class=nil end
    local rows=RD.rows_of(tracker,s,cls)

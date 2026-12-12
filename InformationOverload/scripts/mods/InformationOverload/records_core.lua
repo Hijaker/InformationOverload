@@ -1,4 +1,5 @@
 local Records = {}
+local Private=(function()local P="InformationOverload/scripts/mods/InformationOverload/private_games";local mod=get_mod and get_mod("information_overload");if mod and mod.io_dofile then return mod:io_dofile(P)end;return dofile(P..".lua")end)()
 
 local function copy(t)
     local result = {}
@@ -18,8 +19,11 @@ local function checkpoint_copy(data)
  end;return out
 end
 
-local function key(c, aggregate)
-    local parts = {c.mode, c.patch, c.difficulty, c.class, c.character}
+-- rows go by the mode a match counts in; real keeps the game's own mode, as a session does
+local function key(c, aggregate, real)
+    local mode = real and c.mode or Private.mode(c)
+    local parts = {mode, c.patch, c.difficulty, c.class, c.character}
+    if mode == Private.MODE then parts[#parts + 1] = c.mode end
     if not aggregate then
         parts[#parts + 1] = c.category
         parts[#parts + 1] = c.explosive and "explosive" or "non-explosive"
@@ -45,7 +49,7 @@ function Records:rows_for(c)
 end
 
 function Records:best(c, name, value)
- if self.mission then local m=self.mission;m.replay_best=m.replay_best or {};local id=key(c,false).."|"..name.."|"..tostring(c.enemy);local old=m.replay_best[id];if not old or value>old.value then local source={};for _,field in ipairs({"mode","patch","difficulty","class","character","character_name","category","weapon","explosive","enemy","grenade"})do source[field]=c[field]end;m.replay_best[id]={context=source,name=name,value=value}end end
+ if self.mission then local m=self.mission;m.replay_best=m.replay_best or {};local id=key(c,false).."|"..name.."|"..tostring(c.enemy);local old=m.replay_best[id];if not old or value>old.value then local source={};for _,field in ipairs({"mode","private_game","solo","patch","difficulty","class","character","character_name","category","weapon","explosive","enemy","grenade"})do source[field]=c[field]end;m.replay_best[id]={context=source,name=name,value=value}end end
     if self.mission then
         self.mission.record_values=self.mission.record_values or {}
         self.mission.record_values[name]=math.max(self.mission.record_values[name] or 0,value)

@@ -178,12 +178,15 @@ S.CATS=CATS
 local function bests(src,deps,c)
  local cache,final,backend=src.cache,src.final==true,src.backend==true
  local I=deps.Imported;local imports=I~=nil and I.on()
- if cache.mission==src.m and cache.basis==src.basis and cache.final==final and cache.backend==backend and cache.imports==imports then return cache end
- cache.mission,cache.basis,cache.final,cache.backend,cache.imports,cache.clear,cache.kills,cache.clear_clock,cache.clear_est=src.m,src.basis,final,backend,imports,nil,nil,nil,nil
- local history=src.tracker and src.tracker.data and src.tracker.data.run_history;local skip=src.exclude
+ local mode_of=deps.mode_of or function(x)return x.mode end;local mode=mode_of(c)
+ if cache.mission==src.m and cache.basis==src.basis and cache.final==final and cache.backend==backend and cache.imports==imports and cache.mode==mode then return cache end
+ cache.mission,cache.basis,cache.final,cache.backend,cache.imports,cache.mode,cache.clear,cache.kills,cache.clear_clock,cache.clear_est=src.m,src.basis,final,backend,imports,mode,nil,nil,nil,nil
+ local history=src.tracker and src.tracker.data and src.tracker.data.run_history;local skip,inst=src.exclude,c.mission_instance~=""and c.mission_instance or nil
+ -- a part of this same mission saved before a rejoin is never one to beat
+ local function other(run)local rc=run.context or {};return (skip==nil or run.id~=skip)and (inst==nil or rc.mission_instance~=inst or rc.character~=c.character)end
  -- a finished mission is already saved, so its bests are the ones from before it
- if skip then local kept={};for _,run in ipairs(history or {})do if run.id~=skip then kept[#kept+1]=run end end;history=kept end
- local maps=deps.Times.build(history,c.mode,src.basis)[tostring(c.difficulty)]
+ if skip or inst then local kept={};for _,run in ipairs(history or {})do if other(run)then kept[#kept+1]=run end end;history=kept end
+ local maps=deps.Times.build(history,mode,src.basis)[deps.Times.dkey and deps.Times.dkey(c)or tostring(c.difficulty)]
  local best=maps and maps[c.mission_name];local t=best and best.completion_time
  -- the server's times and the mission clock's cannot be compared, so a best is set only beside a time from the same clock
  cache.clear=t and (t.source=="backend")==backend and t.seconds or nil
@@ -192,7 +195,7 @@ local function bests(src,deps,c)
  -- an imported match's estimate, which shows marked as one
  cache.clear_est=cache.clear~=nil and deps.Times.estimate~=nil and deps.Times.estimate(best)~=nil or nil
  for _,run in ipairs(src.tracker and deps.runs(src.tracker)or {})do local rc=run.context or {}
-  if (skip==nil or run.id~=skip)and (imports or not run.imported)and rc.mission_name==c.mission_name and rc.mode==c.mode and tostring(rc.difficulty)==tostring(c.difficulty)and type(run.kills)=="number"then cache.kills=math.max(cache.kills or 0,run.kills)end
+  if other(run)and (imports or not run.imported)and rc.mission_name==c.mission_name and mode_of(rc)==mode and rc.mode==c.mode and tostring(rc.difficulty)==tostring(c.difficulty)and type(run.kills)=="number"then cache.kills=math.max(cache.kills or 0,run.kills)end
  end
  return cache
 end

@@ -3,14 +3,29 @@
 return function(mod,api,collectors)
  local base="InformationOverload/scripts/mods/InformationOverload/"
  local M={id="charselect",name="Character Select",place="Main Menu",icon="charselect",rows={
+  {label="Modes Shown",help="Select which modes to show.",kind="toggles",lines={6,4},toggles={
+   {key="charselect_mode_sedition",label="Sedition",default=true},{key="charselect_mode_uprising",label="Uprising",default=true},
+   {key="charselect_mode_malice",label="Malice",default=true},{key="charselect_mode_heresy",label="Heresy",default=true},
+   {key="charselect_mode_damnation",label="Damnation",default=true},{key="charselect_mode_auric",label="Auric",default=true},
+   {key="charselect_mode_havoc",label="Havoc",default=true},{key="charselect_mode_mortis",label="Mortis Trials",default=true},{key="charselect_mode_expeditions",label="Expeditions",default=true},
+   {key="charselect_mode_private",label="Private Games",default=false}}},
   {key="charselect_record",label="Service Record",help="Missions won, kills and damage for the operative you pick, one mode at a time.",kind="toggle",default=true},
   {key="charselect_weapons",label="Weapons Taken Most",help="The weapons that operative takes out most.",kind="toggle",default=true},
   {key="charselect_downs",label="What Downs Them",help="What downs and grabs that operative most.",kind="toggle",default=true},
   {key="charselect_news",label="News Bar",help="Adds a remade news panel to replace the one I/O hides while its Service Record is enabled for Character Select. Off hides the news altogether.",kind="toggle",default=true},
  }}
- local defaults={};for _,r in ipairs(M.rows)do defaults[r.key]=r.default end
+ local defaults={};for _,r in ipairs(M.rows)do if r.key then defaults[r.key]=r.default end;for _,t in ipairs(r.toggles or {})do defaults[t.key]=t.default end end
  local function row(key)local v=mod:get(key);if v==nil then return defaults[key]end;return v==true end
  local function on()return mod:is_enabled()and mod:get("screen_charselect")~=false end
+ local MODES=M.rows[1].toggles
+ -- once: the old single Missions switch stored off starts every difficulty off, then goes
+ local old=mod:get("charselect_mode_missions")
+ if old~=nil then if old==false then for i=1,6 do mod:set(MODES[i].key,false)end end;mod:set("charselect_mode_missions",nil)end
+ -- each mode's switch on Modes Shown; any other mode goes by its difficulty, the Service Record's name for it with Maelstrom folded in,
+ -- and a difficulty the record cannot name goes with Sedition
+ local MODE_KEY={havoc="charselect_mode_havoc",expedition="charselect_mode_expeditions",mortis="charselect_mode_mortis",private="charselect_mode_private"}
+ local DIFF_KEY={};for i=2,7 do DIFF_KEY[MODES[i].label]=MODES[i].key end
+ local function mode_on(x)return row(MODE_KEY[x.kind]or DIFF_KEY[x.name]or "charselect_mode_sedition")end
  local function record_on()return row("charselect_record")or row("charselect_weapons")or row("charselect_downs")end
  -- how far the wallet drops, in UI units, so its foot sits level with the title under the model
  M.wallet_drop=132
@@ -63,11 +78,11 @@ return function(mod,api,collectors)
  -- the mode played last first, then the rest by missions played, the latest played first on a tie
  local function slim(ch)
   local Pp=people();local by,list={},{}
-  local function mode(run)local c=run.context;return c.mode=="havoc"and "Havoc"or Pp.mode_label(c)end
-  for i,run in ipairs(ch.runs)do local key=mode(run);local g=by[key];if not g then g={name=key,runs={}};by[key]=g;list[#list+1]=g end;g.runs[#g.runs+1]=run;g.at=i end
+  local function mode(run)local c=run.context;local m=Pp.mode_of(c);return m=="non-havoc"and Pp.mode_label(c)or Pp.mode_names[m]or Pp.mode_label(c)end
+  for i,run in ipairs(ch.runs)do local key=mode(run);local g=by[key];if not g then g={name=key,kind=Pp.mode_of(run.context),runs={}};by[key]=g;list[#list+1]=g end;g.runs[#g.runs+1]=run;g.at=i end
   local last=mode(ch.runs[#ch.runs])
   table.sort(list,function(a,b)if (a.name==last)~=(b.name==last)then return a.name==last end;if #a.runs~=#b.runs then return #a.runs>#b.runs end;return a.at>b.at end)
-  local modes={};for i,g in ipairs(list)do local r=figures(g.runs);r.name=g.name;modes[i]=r end
+  local modes={};for i,g in ipairs(list)do local r=figures(g.runs);r.name,r.kind=g.name,g.kind;modes[i]=r end
   return {cls=ch.cls,modes=modes}
  end
  local model,model_data,model_seq,model_n,model_rev
@@ -86,16 +101,21 @@ return function(mod,api,collectors)
  local WHITE,GOLD,LABEL,SHADOW={255,218,228,210},{255,199,167,129},{255,117,126,110},{150,0,0,0}
  local function w(s)return "{#color(218,228,210)}"..s.."{#reset()}"end
  local function times(n)if n==1 then return w("Once")elseif n==2 then return w("Twice")end;return w(people().commas(n)).." Times"end
+ -- whether a mode is switched on and has anything to show under the rows that are on; the news card steps aside by the same test
+ local function has(x,r,wp,dn)return mode_on(x)and (r or wp and #x.weapons>0 or dn and x.inc>0)end
  -- one mode's record as lines of text centred under one axis, built once each when the operative, the rows or the scale change
  function M.lines(id,k,i)
   i=i or 1
   local r,wp,dn=row("charselect_record"),row("charselect_weapons"),row("charselect_downs")
   local m=M.model();local key=lines_key
-  if not (key[1]==id and key[2]==r and key[3]==wp and key[4]==dn and key[5]==k and key[6]==m)then lines,lines_key={},{id,r,wp,dn,k,m}end
+  -- every Modes Shown switch is part of the key, so a switch shows on the next read
+  local same=key[1]==id and key[2]==r and key[3]==wp and key[4]==dn and key[5]==k and key[6]==m
+  for j=1,#MODES do if same and key[6+j]~=row(MODES[j].key)then same=false end end
+  if not same then lines,lines_key={},{id,r,wp,dn,k,m};for j=1,#MODES do lines_key[6+j]=row(MODES[j].key)end end
   if lines[i]then return lines[i]end
   -- only the modes with something to show under the rows that are on take a turn, so the cycle never lands on an empty one
   local all=m and m[tostring(id)];local list={}
-  for _,x in ipairs(all and all.modes or {})do if r or wp and #x.weapons>0 or dn and x.inc>0 then list[#list+1]=x end end
+  for _,x in ipairs(all and all.modes or {})do if has(x,r,wp,dn)then list[#list+1]=x end end
   local rec=list[i];local Pp=people();local L,y={n=math.max(1,#list)},0
   -- the shadow keeps the size changes so it sits exactly under the text, and only the colours go
  local function add(t,size,h,c,dx)L[#L+1]={t=t,p=(t:gsub("{#color%([^)]*%)}","")),s=size,h=h,y=y,c=c,x=dx or 0}end
@@ -144,8 +164,8 @@ return function(mod,api,collectors)
  end
  local function shows(id)
   if row("charselect_record")then return true end
-  local m=M.model();local all=m and m[tostring(id)]
-  for _,rec in ipairs(all and all.modes or {})do if row("charselect_weapons")and #rec.weapons>0 or row("charselect_downs")and rec.inc>0 then return true end end
+  local m=M.model();local all=m and m[tostring(id)];local wp,dn=row("charselect_weapons"),row("charselect_downs")
+  for _,rec in ipairs(all and all.modes or {})do if has(rec,false,wp,dn)then return true end end
   return false
  end
  -- each mode shows for HOLD seconds and fades into the next over FADE

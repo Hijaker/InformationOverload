@@ -8,14 +8,32 @@ local C,F=D.c,D.font
 local PAGES={{"Hello!","Welcome to Information Overload!","You can call me I/O.","I'm here to keep a record of every mission you play."},
  {"But that's not the only way I can be of assistance.","","Here, let me show you."}}
 local SCREENS_SAY={"This is where you choose when I turn up.","Using your own scoreboard?","You can disable mine here."}
-local REPLY={"Perfect! If you change your mind I'll be right over here"}
+local REPLY={"Perfect! If you need to adjust anything else, I'll be right over here. Now go out there and collect some data!"}
 local PIN_SAY={"See this pin? Use it to make the menu stay expanded or not."}
+-- after the pin the cog shows Data and Help from its own slot, the rows it names lit
+local TOUR={{part="data",hi={"Import From Other Mods"},say={"Used other mods to record mission data in the past?","'Import From Other Mods' brings them over to me."}},
+ {part="help",hi={"Make Report"},say={"If something looks wrong.","You can 'Make Report' which packages recent log files together into one zip."}},
+ {part="help",hi={"Send Report"},say={"'Send Report' will upload that zip to my cloud to be analysed.","If you do generate a report, please add a short description of the problem."}}}
+-- saved data that would not open: the cog says so from its slot, then shows Help with Make Report and Send Report lit
+local SAVEOFF_SAY={"Something went wrong opening your saved data.","I've stopped saving so nothing gets lost.","Your files are safe."}
+local SAVEOFF_TOUR={{part="help",hi={"Make Report","Send Report"},say={"Press 'Make Report', then 'Send Report', so it can be fixed."}}}
+-- saved files that would not read and were left out: the cog says so, then shows Help the same way
+local SKIPPED_SAY={"Some of your saved matches couldn't be read, so I left them out.","Everything else loaded, and saving works."}
+local SKIPPED_TOUR={{part="help",hi={"Make Report","Send Report"},say={"Press 'Make Report', then 'Send Report', so they can be looked at."}}}
+-- for players updating who saw the intro before: the cog speaks from its slot, shows Match History's Mode and Keep Private Games Separate,
+-- then the same Data and Help steps, and closes Settings onto Overview with its goodbye
+local CATCHUP_SAY={"Welcome back!","I've picked up a couple of new tricks since we last spoke."}
+local CATCHUP_REPLY={"Know you are appreciated, and take care out there! If you're enjoying the mod, please consider endorsing."}
+local CATCHUP_TOUR={{page="history",glow="mode",say={"Match History's 'Mode' now has Private and Expeditions, so you can look at those games on their own."}},
+ {part="counting",hi={"Keep Private Games Separate"},say={"Private games now keep their own records.","'Keep Private Games Separate' lets you count them with everything else instead."}},
+ TOUR[1],TOUR[2],TOUR[3]}
+local SLIDE_T=.35
 local GLYPHS="0123456789ABCDEF#$%&*+=<>?/|"
 -- centre and size of the cog as it talks: on Screens it stays in its slot and its words run in one line along the foot of the menu,
 -- then it hovers just above the pin, its one line to the right of it over the Back row
 local TALK,SLOT,PIN={660,305,206},{44,808,23},{44,-26,48}
 local FOOT={16,842,1290,44}
-local I={PAGES=PAGES,SCREENS_SAY=SCREENS_SAY,REPLY=REPLY,PIN_SAY=PIN_SAY,TALK=TALK,SLOT=SLOT,PIN=PIN,FOOT=FOOT};I.__index=I
+local I={PAGES=PAGES,SCREENS_SAY=SCREENS_SAY,REPLY=REPLY,PIN_SAY=PIN_SAY,TOUR=TOUR,CATCHUP_SAY=CATCHUP_SAY,CATCHUP_REPLY=CATCHUP_REPLY,CATCHUP_TOUR=CATCHUP_TOUR,SLIDE_T=SLIDE_T,TALK=TALK,SLOT=SLOT,PIN=PIN,FOOT=FOOT};I.__index=I
 -- the logo's own baked samples as rects, a run repeated down the rows kept as one
 local RECTS={}
 do local open={}
@@ -29,12 +47,17 @@ I.RECTS=RECTS
 local function set(c,v)c[1],c[2],c[3],c[4]=v[1],v[2],v[3],v[4]end
 local MIX={255,0,0,0}
 local function mix(a,b,k)for i=2,4 do MIX[i]=a[i]+(b[i]-a[i])*k end;return MIX end
--- cubic-bezier(.5,0,.2,1), as the mockup flies it
-local function ease(p)
- if p<=0 then return 0 elseif p>=1 then return 1 end
- local lo,hi=0,1;for _=1,16 do local u=(lo+hi)/2;if 1.5*(1-u)^2*u+.6*(1-u)*u*u+u^3<p then lo=u else hi=u end end
- local u=(lo+hi)/2;return 3*(1-u)*u*u+u^3
+local function bezier(x1,y1,x2,y2)
+ local function b(a,c,u)return 3*(1-u)^2*u*a+3*(1-u)*u*u*c+u^3 end
+ return function(p)
+  if p<=0 then return 0 elseif p>=1 then return 1 end
+  local lo,hi=0,1;for _=1,16 do local u=(lo+hi)/2;if b(x1,x2,u)<p then lo=u else hi=u end end
+  return b(y1,y2,(lo+hi)/2)
+ end
 end
+-- the cog flies on cubic-bezier(.5,0,.2,1) and the bar's highlight slides on (.65,0,.35,1), as the mockup does
+local ease=bezier(.5,0,.2,1)
+I.slide_ease=bezier(.65,0,.35,1)
 local function cog_widget()
  local passes={}
  for i in ipairs(RECTS)do passes[i]={pass_type="rotated_rect",style_id="c"..i,style={color={255,255,255,255},offset={0,0,1},size={0,0},angle=0,pivot={0,0}}}end
@@ -94,10 +117,18 @@ end
 I.build,I.step,I.GLYPHS=build,step,GLYPHS
 local function after(self,s,fn)self.q[#self.q+1]={self.now+s,fn}end
 function I.new()return setmetatable({phase="talk",mode="talk",angle=0,spin=0,want=0,lit=0,alpha=0,alpha_to=0,q={}},I)end
+-- the cog already in its slot, its one step Help
+function I.saving_off(skipped)return setmetatable({saveoff=true,say_first=skipped and SKIPPED_SAY or SAVEOFF_SAY,steps=skipped and SKIPPED_TOUR or SAVEOFF_TOUR,phase="screens",mode="speaker",at=SLOT,away=true,lit_slot=true,pinned_told=true,ti=0,
+ angle=0,spin=-420,want=0,lit=0,alpha=0,alpha_to=0,q={}},I)end
+-- the Catch-up starts the same way, on the page the panel opened on, and ends as the tutorial does
+function I.new_catchup()local self=I.saving_off();self.saveoff=nil;self.catchup,self.first,self.say_first,self.steps=true,true,CATCHUP_SAY,CATCHUP_TOUR;return self end
 function I:tick(view,t)
  self.view=view
  if not self.t0 then self.t0,self.last,self.now=t,t,t
-  after(self,.06,function()self.alpha_to=1 end);after(self,.56,function()self.want=-420;self.lit=1 end);after(self,1.46,function()self:page(1)end)
+  if self.say_first then after(self,.3,function()self.want=-420;self.lit=1 end)
+   -- the Catch-up counts as seen once it starts speaking, however it ends
+   after(self,.8,function()self.want=-70;if self.catchup then mod:set("intro_tour_seen",true)end;self:speak(self.say_first,"foot",function()if self.mode=="speaker"then self.want=-25 end end)end)
+  else after(self,.06,function()self.alpha_to=1 end);after(self,.56,function()self.want=-420;self.lit=1 end);after(self,1.46,function()self:page(1)end)end
  end
  local dt=math.max(0,math.min(.05,t-self.last));self.last,self.now=t,t
  -- a negative spin turns it backwards
@@ -109,6 +140,7 @@ function I:tick(view,t)
  local d=self.talk;if d and not d.done and t>=d.next then step(self,d,t)end
  d=self.say;if d and not d.done and t>=d.next then step(self,d,t)end
  local f=self.fly;if f and t>=f.t0+f.dur then self.fly=nil;f.done()end
+ local sl=self.slide;if sl and t>=sl.t0+SLIDE_T then self.slide=nil;self.dirty=true end
  local dirty=self.dirty;self.dirty=nil;return dirty
 end
 function I:page(i)
@@ -134,10 +166,10 @@ function I:skip()
  self.q={};self.fly=nil;self.mode=nil;self.talk=nil;self.say=nil;self.alpha,self.alpha_to=0,0;self.lit_slot=true
  self:screens();after(self,.4,function()if self.phase=="screens"then self:explain()end end)
 end
--- reaching Screens is what counts as seen, so a crash after it never replays the intro
+-- reaching Screens is what counts as seen, so a crash after it never replays the intro; it counts the Catch-up seen too
 function I:screens()
  local v=self.view;self.phase="screens";self.first=true;self.want=0;self.talk=nil;self.dirty=true
- v:_open_settings();v.part="screens";mod:set("intro_seen",true)
+ v:_open_settings();v.part="screens";mod:set("intro_seen",true);mod:set("intro_tour_seen",true)
 end
 function I:explain()
  self.away=true;self.dirty=true
@@ -151,32 +183,69 @@ function I:pin()
   self.hold_drawer=true;self.dirty=true;self.angle=0;self.spin=-420;self.want=-70;self.lit=1
   self:speak(PIN_SAY,"pin",function()if self.mode=="speaker"then self.want=-25 end end)end)
 end
+-- Data and Help: the cog talks from its own slot, the part it shows open and lit in the bar and the names held open
+function I:tour(i)
+ local steps=self.steps or TOUR;local s=steps[i];self.ti=i;self.hold_drawer=true
+ -- Match History's Mode step is passed over when the page has no match to list, and so no dropdown
+ if s.page=="history"and not self.view:_history_listed()then if steps[i+1]then return self:tour(i+1)end;return self:finish()end
+ local function land()
+  self.mode="speaker";self.at=SLOT;if self.phase~="screens"then return self:home(true)end
+  local v=self.view
+  -- a step on a page: Settings closes onto it and the control it names glows
+  if s.page then
+   if v.page=="settings"then v.settings_from=nil end
+   v.page=s.page;v.dd=nil;self.lit_part=nil;self.hi=nil;self.glow={page=s.page,id=s.glow};self.away=true
+   self.dirty=true;self.angle=0;self.spin=-420;self.want=-70;self.lit=1
+   return self:speak(s.say,"foot",function()if self.mode=="speaker"then self.want=-25 end end)
+  end
+  self.glow=nil;v:_open_settings()
+  if self.lit_part and self.lit_part~=s.part then self.slide={from=self.lit_part,to=s.part,t0=self.now}end
+  self.lit_part=s.part;self.hi=s.hi;self.hi_shown=nil;v.part=s.part;self.away=true
+  self.dirty=true;self.angle=0;self.spin=-420;self.want=-70;self.lit=1
+  self:speak(s.say,"foot",function()if self.mode=="speaker"then self.want=-25 end end)
+ end
+ local from=self.at or SLOT
+ if self.mode=="speaker"and from==SLOT then return land()end
+ self.want=-420;self.hi=nil;self.dirty=true;self:flight(from,SLOT,.55,land)
+end
+-- after the last step Settings goes back to Screens, the highlight sliding up to it, before the cog flies home
+function I:finish()
+ -- the Catch-up ends by closing Settings onto Overview, with its goodbye
+ if self.catchup then self.slide=nil;self.hi=nil;self.glow=nil;self.view.settings_from="overview";return self:done()end
+ -- saving off stays on Help, where the rows it named keep glowing until they are used
+ if self.saveoff then self.hi=nil;self.phase="over";return self:home(true)end
+ if self.lit_part then self.slide={from=self.lit_part,to="screens",t0=self.now}end
+ self.hi=nil;self.view.part="screens";self:home(true)
+end
 function I:speak(lines,where,fn)
- local v=self.view;local size,lh=where and 17 or 22,where and 23 or 29;local w=0
+ local v=self.view;local size,lh=17,23;local w=0
  if where=="foot"then lines={table.concat(lines," ")}end
  for _,l in ipairs(lines)do w=math.max(w,v:_w(l,size,F.medium))end
  local bw,bh=math.ceil(w)+36,46+#lines*lh+(#lines-1)*6
  local x,y
  if where=="foot"then x,y,bw,bh=FOOT[1],FOOT[2],FOOT[3],FOOT[4]
  elseif where=="pin"then x,y=PIN[1]+PIN[3]/2+12,math.floor(PIN[2]-bh/2)
- else x,y=16,842 end -- the last word sits under the bar, below the cog's slot
+ else x,y,bw,bh=16,842,FOOT[3],FOOT[4]end -- the last word sits under the bar, below the cog's slot, on one row as long as the foot's
  -- along the foot the I/O tag sits at the line's start rather than above it
- local tx,ty,wy=x+18,y+32,y+12;if where=="foot"then tx,ty,wy=x+60,y+(bh-lh)/2,y+(bh-14)/2 end
+ local tx,ty,wy=x+18,y+32,y+12;if where~="pin"then tx,ty,wy=x+60,y+(bh-lh)/2,y+(bh-14)/2 end
  local d=build(v,"io_intro_say",lines,{x=tx,y=ty,lh=lh,gap=6,size=size,align="left",wx=x+18,wy=wy,ww=60,wh=14,wsize=14,box={x,y,bw,bh}})
  d.glow=where~=nil;d.where=where;d.after=fn;d.rect={x,y,bw,bh};self.say=d;step(self,d,self.now)
 end
 -- once its bubble goes the cog flies back into its slot, which pops as it lands
+-- the cog going home ends its time in Settings, and Close Settings lights again
 function I:home(fly)
- self.hold_drawer=nil
+ self.tour_done=true;self.hold_drawer=nil;self.lit_part=nil;self.hi=nil;self.glow=nil;self.dirty=true
  if self.mode~="speaker"then if not self.fly then self.away=false;self.dirty=true end;return end
  self.want=0
  if not fly then self.mode=nil;self.away=false;self.dirty=true;return end
  self:flight(self.at or SLOT,SLOT,.55,function()self.mode="pop";self.pop=self.now
   after(self,.6,function()if self.mode=="pop"then self.mode=nil end;self.away=false;self.dirty=true end)end)
 end
+-- Skip or leaving Settings ends the saving-off message where it is; the rows it named keep glowing until used
+function I:stop()self.q={};self.say=nil;self.slide=nil;self.phase="over";self:home(true)end
 -- the cog that closes Settings ends the intro, and it has its last word from its slot
 function I:done()
- self.first=false;self.phase="over";self:home(false);self.view:_leave_settings();self:speak(REPLY,false)
+ self.first=false;self.phase="over";self:home(false);self.view:_leave_settings();self:speak(self.catchup and CATCHUP_REPLY or REPLY,false)
 end
 -- before Screens every click belongs to the intro; after it, a click on a button only does what it is on, and a click on empty space sends the bubble away
 function I:click(view,x,y)
@@ -186,14 +255,17 @@ function I:click(view,x,y)
  local d=self.say;if not d or not x then return end;local r=d.rect
  if x>=r[1]and x<r[1]+r[3]and y>=r[2]and y<r[2]+r[4]then return end
  if self.phase=="screens"then local hit=view:_top(x,y);if hit and hit.fn then return end end
- -- the Screens box gives way to the pin step, and the pin box sends the cog home
- self.say=nil;if d.where=="foot"and not self.pinned_told then self:pin()else self:home(true)end
+ -- the Screens box gives way to the pin step, the pin box to Data and Help, and the last of those to Screens and home
+ self.say=nil
+ if d.where=="foot"and not self.pinned_told then self:pin()
+ elseif self.phase=="screens"and (d.where=="pin"or d.where=="foot"and self.ti)then local n=d.where=="pin"and 1 or self.ti+1;if (self.steps or TOUR)[n]then self:tour(n)else self:finish()end
+ else self:home(true)end
 end
 function I:shell()return self.phase=="talk"or self.phase=="flying"end
 function I:draw(view,renderer)
  local t,m=self.now or 0,self.mode;local x,y,s,c,k,a,g=0,0,0,C.gold_hi,1,self.angle,nil
  if m=="talk"then x,y,s=TALK[1],TALK[2],TALK[3];c=mix(C.label,C.gold_hi,math.min(1,self.lit));k=self.alpha;g="talk"
- elseif m=="speaker"then local at=self.at or SLOT;x,y,s=at[1],at[2],at[3];c=mix(C.label,C.gold_hi,math.min(1,self.lit));g="pin"
+ elseif m=="speaker"then local at=self.at or SLOT;x,y,s=at[1],at[2],at[3];c=mix(C.label,C.gold_hi,math.min(1,math.max(.6,self.lit)));g="pin"
  elseif m=="fly"and self.fly then local f=self.fly;local p=ease((t-f.t0)/f.dur)
   x,y,s=f.from[1]+(f.to[1]-f.from[1])*p,f.from[2]+(f.to[2]-f.from[2])*p,f.from[3]+(f.to[3]-f.from[3])*p
  elseif m=="pop"then local p=math.min(1,(t-(self.pop or t))/.6);local e,r

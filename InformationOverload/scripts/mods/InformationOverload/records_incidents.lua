@@ -170,6 +170,12 @@ function Records:complete_incidents(m)
 end
 
 -- at, the mission's gameplay clock in milliseconds: kept for the down, and for the death
+-- a Daemonhost that downed, killed outright or Warp Grabbed someone takes the down or death alone: no other cause
+function Records:lethality_sole(victim,source)
+ local m=self.mission;local index=m and m.lethality_active and m.lethality_active[victim];local e=index and m.lethality_events[index]
+ if not e or type(source)~="table"then return end
+ e.sources={deep_copy(source)};self.dirty=true
+end
 function Records:lethality_state(victim,class,personal,state,sources,replace,at)
  local m=self.mission;if not m then return end;m.lethality_events=m.lethality_events or {};m.lethality_active=m.lethality_active or {}
  local index=m.lethality_active[victim];local e=index and m.lethality_events[index]

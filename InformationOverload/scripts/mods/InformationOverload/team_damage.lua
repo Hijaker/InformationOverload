@@ -55,7 +55,8 @@ local function tally(s,id,at,field,n)
  p[field][i+1]=(p[field][i+1]or 0)+n
 end
 function T.new(saved)return {data=saved and copy(saved)or {version=1,members={},boss_recorded=true,shield_partition=true,hit_counts=true,kinds=true,basis="scoreboard_health_cache",minutes={version=1,members={}}},health=setmetatable({},{__mode="k"}),shield_health=setmetatable({},{__mode="k"}),observed_health=setmetatable({},{__mode="k"}),replicated_health=setmetatable({},{__mode="k"})}end
-function T.seed(s,unit,hp,maximum)if unit and s.health[unit]==nil and valid(maximum)and maximum>0 then s.health[unit]=maximum end end
+-- a seed comes from a unit's health init, so anything cached under its handle was a destroyed enemy whose slot the engine reused
+function T.seed(s,unit,hp,maximum)if unit and valid(maximum)and maximum>0 then s.health[unit]=maximum;s.shield_health[unit]=nil;s.observed_health[unit]=nil;s.replicated_health[unit]=nil end end
 -- A native heal observes the new balance before the next attack report.
 function T.health_restored(s,unit,hp)
  if unit and s.health[unit]~=nil and valid(hp)then

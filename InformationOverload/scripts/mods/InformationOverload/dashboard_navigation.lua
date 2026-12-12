@@ -1,11 +1,12 @@
 local MissionRecords=get_mod("information_overload"):io_dofile("InformationOverload/scripts/mods/InformationOverload/records")
 local Imported=get_mod("information_overload"):io_dofile("InformationOverload/scripts/mods/InformationOverload/imported_records")
+local Private=get_mod("information_overload"):io_dofile("InformationOverload/scripts/mods/InformationOverload/private_games")
 local N={}
 function N.show_leave_abuse()
  local mod=type(get_mod)=="function"and get_mod("information_overload")
  return not mod or not mod.get or mod:get("show_leave_abuse")~=false
 end
-function N.modes()return {"havoc","non-havoc"}end
+function N.modes()return {"havoc","non-havoc","expedition","mortis","private"}end
 N.classes={"veteran","zealot","psyker","ogryn","adamant","broker","cryptic"}
 N.armours={"unarmored","armored","berserker","super_armor","resistant","disgustingly_resilient","unknown"}
 function N.patches(tracker)
@@ -25,7 +26,7 @@ function N.summary(tracker,filters,armour)
     local result={best={},sources={},record_runs={}}
     for _,row in pairs(tracker.data.rows or {}) do
         local c=row.context;local matches=true
-        for k,v in pairs(filters or {}) do if v and c[k]~=v then matches=false end end
+        for k,v in pairs(filters or {}) do if v and (k=="mode"and Private.mode(c)or c[k])~=v then matches=false end end
         if matches and ((filters.category or filters.weapon) and not row.aggregate or not filters.category and not filters.weapon and row.aggregate) then
             local bucket=armour and row.armour_best and row.armour_best[armour]
             local values=armour and (bucket and bucket.best or {}) or row.best
@@ -62,12 +63,12 @@ function N.class_missions(tracker,patch,mode,class)
  local groups=tracker.data.class_overview;local saved=groups and groups[patch]and groups[patch][mode]and groups[patch][mode][class];if saved then
   -- the saved overview keeps reported damage, so the best comes from the matches alone
   local copy={};for key,value in pairs(saved)do copy[key]=value end;copy.damage=0
-  for _,run in ipairs(tracker.data.run_history or {})do local c=run.context or {};if c.patch==patch and c.mode==mode and c.class==class and not run.stats_excluded and not run.data_only and ranked(run)then copy.damage=math.max(copy.damage,useful(run)or 0)end end
+  for _,run in ipairs(tracker.data.run_history or {})do local c=run.context or {};if c.patch==patch and Private.mode(c)==mode and c.class==class and not run.stats_excluded and not run.data_only and ranked(run)then copy.damage=math.max(copy.damage,useful(run)or 0)end end
   return copy
  end
  local result={games=0,wins=0,kills=0,damage=0,clutch_wins=0,clutch_episodes=0,categories={}}
  for _,run in ipairs(tracker.data.run_history or {})do local c=run.context
-  if (not patch or c.patch==patch)and c.mode==mode and c.class==class and not c.training_history_test and c.difficulty~="psykhanium"and not run.stats_excluded and c.difficulty~="TEST ONLY"and not run.data_only and type(run.victory)=="boolean"then
+  if (not patch or c.patch==patch)and Private.mode(c)==mode and c.class==class and not c.training_history_test and c.difficulty~="psykhanium"and not run.stats_excluded and c.difficulty~="TEST ONLY"and not run.data_only and type(run.victory)=="boolean"then
    result.games=result.games+1;if run.victory then result.wins=result.wins+1 end
    if run.victory and run.clutches and run.clutches.seen then result.clutch_wins=result.clutch_wins+1 end
    if ranked(run)then
@@ -93,7 +94,7 @@ end
 function N.mission_sources(tracker,patch,mode,stats,class)
  local sources={};local wins,best=0,0
  for _,run in ipairs(tracker.data.run_history or {})do local c=run.context
-  if c and not run.stats_excluded and not run.data_only and not c.training_history_test and c.difficulty~="psykhanium"and c.difficulty~="TEST ONLY"and (not patch or c.patch==patch)and c.mode==mode and (not class or c.class==class)and type(run.victory)=="boolean"then
+  if c and not run.stats_excluded and not run.data_only and not c.training_history_test and c.difficulty~="psykhanium"and c.difficulty~="TEST ONLY"and (not patch or c.patch==patch)and Private.mode(c)==mode and (not class or c.class==class)and type(run.victory)=="boolean"then
    if run.victory then wins=wins+1 else wins=0 end
    if wins>best then best=wins;sources.win=run.id end
    if ranked(run)and run.kills==stats.kills and stats.kills>0 then sources.kills=run.id end
@@ -112,7 +113,7 @@ function N.incident_outcome_summary(tracker,patch,mode,outcome)
   if type(value)=="number"and value>(result.best[id]or 0)then result.best[id]=value;result.sources[id]=source or {class=run.context.class};result.record_runs[id]=run.id end
  end
  for _,run in ipairs(tracker.data.run_history or {})do local c=run.context
-  if not run.stats_excluded and c and (not patch or c.patch==patch)and (not mode or c.mode==mode)and not c.training_history_test and c.difficulty~="psykhanium"and type(run.victory)=="boolean"and not run.data_only and ranked(run)and (not outcome or run.victory==(outcome=="win"))then
+  if not run.stats_excluded and c and (not patch or c.patch==patch)and (not mode or Private.mode(c)==mode)and not c.training_history_test and c.difficulty~="psykhanium"and type(run.victory)=="boolean"and not run.data_only and ranked(run)and (not outcome or run.victory==(outcome=="win"))then
    local stats=tracker.incident_counts and tracker.incident_counts(run)or run.incidents or {}
    for _,field in ipairs({"downs","pounces","nets","mutant_charges","deaths","pickups","friendly_fire","lethal_kicks","murders","suicides"})do
     local own=field=="mutant_charges"and "mutant_charges_mission"or "personal_"..field.."_mission"

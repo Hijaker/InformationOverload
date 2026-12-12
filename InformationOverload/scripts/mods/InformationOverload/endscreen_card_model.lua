@@ -72,15 +72,20 @@ function X.model(tracker,f,run,D,rows,team,party,seconds,backend,counts)
  local mins=team and Team.minutes(team,src.timing_origin)
  local idx={}
  M.squad={}
+ -- a match you quit with nothing done, your own roster row left and never back, no clear time, no kills and no damage, has no End Screen, as the game shows none
+ local mine;for id,ro in pairs(roster)do if type(ro)=="table"and (ro.personal==true or tostring(id)==tostring(c.character))then mine=ro end end
+ local busy=(tonumber(src.kills)or 0)>0 or (D.kills and D.kills.total or 0)>0 or (D.armour and D.armour.total or 0)>0
+ for _,r in ipairs(rows or {})do if r.you and ((r.damage or 0)>0 or (r.kills or 0)>0)then busy=true end end
+ M.left_alone=mine~=nil and mine.left==true and not D.won and seconds==nil and not busy
+ -- a teammate who left having done nothing, such as the slot a bot took over, gets no plate; your own stays, as a match you quit keeps you as left
+ local kept={};for _,r in ipairs(rows or {})do if r.you or not (r.left and (r.damage or 0)<=0 and (r.kills or 0)<=0)then kept[#kept+1]=r end end;rows=kept
  -- with no squad rows to hand, your own plate from the debrief's figures; damage or kills the match never saved stay unknown, the dash
  local unsaved
- if not rows or #rows==0 then local k,by=D.kills or {},{};for _,row in ipairs(k.rows or {})do by[row[1]]=row[2]end
+ if #rows==0 then local k,by=D.kills or {},{};for _,row in ipairs(k.rows or {})do by[row[1]]=row[2]end
   unsaved={dmg=not (D.armour or team),kills=type(src.kills)~="number"and type(src.kill_categories)~="table"}
   rows={{id=tostring(c.character),you=true,name=clean(c.character_name)or "Your Operative",class=D.class,damage=D.armour and D.armour.total or 0,kills=k.total or 0,
    lesser=by.Horde or 0,elites=by.Elites or 0,specials=by.Specials or 0,monst=by.Bosses or 0,downs=D.you and D.you[1]or 0,deaths=D.you and D.you[2]or 0,share=1}}
  end
- -- an operative who left having done nothing, such as the slot a bot took over, gets no plate
- local kept={};for _,r in ipairs(rows or {})do if not (r.left and (r.damage or 0)<=0 and (r.kills or 0)<=0)then kept[#kept+1]=r end end;rows=kept
  for i,r in ipairs(rows)do if i>4 then break end
   local lo=L[r.id]or (r.you and (L[tostring(c.character)]or L[c.character_name]))or {}
   local inc=r.you and counts.personal or counts.members and counts.members[r.id]and counts.members[r.id].counts or {}

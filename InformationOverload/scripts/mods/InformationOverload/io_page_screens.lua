@@ -13,7 +13,7 @@ local LIST={
  {id="havoc",name="Havoc Board",place="Mourningstar",icon="havoc_board",desc="A complete redesign for the Havoc menu. See other IO users missions and vote for each one you want to play."},
  {id="scoreboard",name="Scoreboard",place="Mission",icon="scoreboard",desc="An in mission scoreboard, simple but effective. Comes in a few customisable styles."},
  {id="tracker",name="Tracker",place="Mission",icon="speed",desc="Tracks basic mission stats much like a scoreboard but with focus on the level rather than the players themselves."},
- {id="endscreen",name="End Screen",place="Mission",icon="endscreen",desc="A mission breakdown, viewable while hovering cursor over its panel, at the end of mission debriefing."}}
+ {id="endscreen",name="End Screen",place="Mission",icon="endscreen",desc="A mission breakdown, viewable at the end of mission debriefing."}}
 local PLACES={"Main Menu","Mourningstar","Mission"}
 -- the top row's four cards share the page's width 12 apart, the bottom row's three the same width, each picture as wide as its card at the
 -- pictures' own shape; the strip sits on the panel's foot

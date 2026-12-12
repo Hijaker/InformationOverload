@@ -86,7 +86,9 @@ local function down_card(view,cv,ch,y)
 end
 local function bests_card(view,cv,ch,y)
  local x,w=L,D.width;local yy=y+45;local tw=(w-50)/4
- for _,mode in ipairs({"havoc","non-havoc"})do local row=ch.bests[mode];local mn=mode=="havoc"and "Havoc"or "Non-Havoc"
+ for _,mode in ipairs({"havoc","non-havoc","expedition","mortis","private"})do local row=ch.bests[mode];local mn=P.mode_names[mode]
+  -- Expeditions, Mortis Trials and Private show only once there is one on file
+  if row or mode=="havoc"or mode=="non-havoc"then
   local hw=view:_w(mn,16);cv:text(mn,x+36,yy,hw+6,26,16,C.gold);cv:text(P.plural(row and row.n or 0,"Mission"),x+46+hw,yy+1,200,26,14,C.muted)
   yy=yy+30
   if not row then cv:text("No "..mn.." missions on file.",x+36,yy,600,22,14,C.muted,"left",F.medium);yy=yy+30
@@ -113,6 +115,7 @@ local function bests_card(view,cv,ch,y)
     if t.run then view:_jump(cv,tx+tw-30,ty+47,P.open_run(view,t.run))end
    end
    yy=yy+rows_n*77+16
+  end
   end
  end
  return yy-y
@@ -164,10 +167,23 @@ return function(view,cv,popup)
  local ch=byid[view.io_dossier]or byid[data.newest]or data.chars[1];view.io_dossier=ch.id
  local reset=function(id)return function()if view.io_dossier~=id then view.io_dossier=id;if view.scroll then view.scroll.dossier=0 end end end end
  view.io_crumbs={{"Dossier",data.newest and ch.id~=data.newest and reset(data.newest)or nil},{ch.name}}
- local n=#data.chars;local gap=7;local tw=(D.width-gap*(n-1))/n
- for i,c in ipairs(data.chars)do local tx=D.left+(i-1)*(tw+gap);local sel=c.id==ch.id
+ -- tabs keep to 150 wide; past that the most recently played show, the one picked always among them, and the last tab is +N More listing the rest
+ local gap=7;local most=math.floor((D.width+gap)/(150+gap));local tabs,rest=data.chars
+ if #tabs>most then
+  local recent={};for _,c in ipairs(data.chars)do if c~=ch then recent[#recent+1]=c end end
+  table.sort(recent,function(a,b)return (a.newest_ts or "")>(b.newest_ts or "")end)
+  local on={[ch]=true};for i=1,most-2 do on[recent[i]]=true end
+  tabs,rest={},{};for _,c in ipairs(data.chars)do if on[c]then tabs[#tabs+1]=c else rest[#rest+1]=c end end
+ end
+ local n=#tabs+(rest and 1 or 0);local tw=(D.width-gap*(n-1))/n
+ for i,c in ipairs(tabs)do local tx=D.left+(i-1)*(tw+gap);local sel=c.id==ch.id
   view:_ctl(cv,"base",tx,D.top,tw,44,reset(c.id),{sel=sel})
   cv:text(fit(view,c.name,16,tw-20),tx+12,D.top+2,tw-20,22,16,sel and C.gold_hi or C.value);cv:text(fit(view,P.class_names[c.cls]or tostring(c.cls),14,tw-20),tx+12,D.top+20,tw-20,20,14,C.muted)
+ end
+ if rest then local tx=D.left+#tabs*(tw+gap);local open=view.dd=="dossier_chars"
+  view:_ctl(cv,"base",tx,D.top,tw,44,function()view.dd=not open and "dossier_chars"or nil end,{open=open});cv:text("+"..#rest.." More",tx,D.top,tw,44,16,C.value,"center")
+  if open then local opts={};for i,c in ipairs(rest)do opts[i]={value=c.id,label=c.name,n=P.class_names[c.cls]or tostring(c.cls)}end
+   view:_options(popup,tx,D.top+48,260,opts,function(id)reset(id)()end)end
  end
  view:_sheet(cv,D.top+54)
  local noop=function()end

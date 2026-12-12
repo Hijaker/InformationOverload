@@ -1,5 +1,7 @@
 -- Existing progress/streak/overview reducers composed into Records.
 return function(Records,copy)
+local Private=(function()local P="InformationOverload/scripts/mods/InformationOverload/private_games";local mod=get_mod and get_mod("information_overload");if mod and mod.io_dofile then return mod:io_dofile(P)end;return dofile(P..".lua")end)()
+local mode_of=Private.mode
 local mode_fields={undowned={event="knocked_down",label="Games without a down"},death_free={event="died",label="Games without a death"},unpounced={event="dog_pounced",label="Games without a pounce"},unnetted={event="trapper_netted",label="Games without a net"},uncharged={event="mutant_charged",label="Games without a Mutant catch"}}
 Records.mode_streak_fields=mode_fields
 function Records:mode_streak(patch,mode)
@@ -17,16 +19,16 @@ function Records:initialize_class_win_streaks()
  if self.data.class_win_streaks_initialized then return end
  for _,run in ipairs(self.data.run_history or {}) do local c=run.context
   if c and not run.data_only and not c.training_history_test and c.difficulty~="psykhanium" and c.difficulty~="TEST ONLY" and type(run.victory)=="boolean" then
-   local row=self:class_win_streak(c.patch,c.mode,c.class);row.current=run.victory and row.current+1 or 0;row.best=math.max(row.best,row.current)
+   local row=self:class_win_streak(c.patch,mode_of(c),c.class);row.current=run.victory and row.current+1 or 0;row.best=math.max(row.best,row.current)
   end
  end
  -- Retain older recorded bests even when the saved history is shorter.
- for _,row in pairs(self.data.rows or {}) do local c=row.context;if row.aggregate and c.difficulty~="psykhanium" and c.difficulty~="TEST ONLY" then local result=self:class_win_streak(c.patch,c.mode,c.class);result.best=math.max(result.best,row.best.win_streak or 0) end end
+ for _,row in pairs(self.data.rows or {}) do local c=row.context;if row.aggregate and c.difficulty~="psykhanium" and c.difficulty~="TEST ONLY" then local result=self:class_win_streak(c.patch,mode_of(c),c.class);result.best=math.max(result.best,row.best.win_streak or 0) end end
  self.data.class_win_streaks_initialized=true;self.dirty=true
 end
 function Records:complete_class_win_streak(m,victory)
  local c=m.context;if c.difficulty=="psykhanium" or c.training_history_test then return end
- local row=self:class_win_streak(c.patch,c.mode,c.class);row.current=victory and row.current+1 or 0;row.best=math.max(row.best,row.current);self.dirty=true
+ local row=self:class_win_streak(c.patch,mode_of(c),c.class);row.current=victory and row.current+1 or 0;row.best=math.max(row.best,row.current);self.dirty=true
 end
 function Records:class_mode_streak(patch,mode,class)
  self.data.class_mode_streaks=self.data.class_mode_streaks or {};local groups=self.data.class_mode_streaks;groups[patch]=groups[patch] or {};groups[patch][mode]=groups[patch][mode] or {};local classes=groups[patch][mode];classes[class]=classes[class] or {best={},current={}};return classes[class]
@@ -40,11 +42,11 @@ function Records:initialize_class_mode_streaks()
    self:complete_mode_streak({context=c,failed=run.failed or {},team_psykers=run.team_psykers,field_improvisation=run.field_improvisation,exploded=exploded,legacy_controls=not c.combat_tracking_v56},run.victory,true)
   end
  end
- for _,row in pairs(self.data.rows or {}) do if row.aggregate then local c=row.context;local record=self:class_mode_streak(c.patch,c.mode,c.class);record.best.win=math.max(record.best.win or 0,row.best.win_streak or 0);record.best.loss=math.max(record.best.loss or 0,row.best.loss_streak or 0);for id,d in pairs(Records.mode_streak_fields) do local field=({undowned="undowned_wins",death_free="death_free_games",unpounced="unpounced_wins",unnetted="unnetted_wins",uncharged="uncharged_wins"})[id];record.best[id]=math.max(record.best[id] or 0,row.best[field] or 0) end;record.best.personal_peril_safe=math.max(record.best.personal_peril_safe or 0,row.best.psyker_safe_missions or 0) end end
+ for _,row in pairs(self.data.rows or {}) do if row.aggregate then local c=row.context;local record=self:class_mode_streak(c.patch,mode_of(c),c.class);record.best.win=math.max(record.best.win or 0,row.best.win_streak or 0);record.best.loss=math.max(record.best.loss or 0,row.best.loss_streak or 0);for id,d in pairs(Records.mode_streak_fields) do local field=({undowned="undowned_wins",death_free="death_free_games",unpounced="unpounced_wins",unnetted="unnetted_wins",uncharged="uncharged_wins"})[id];record.best[id]=math.max(record.best[id] or 0,row.best[field] or 0) end;record.best.personal_peril_safe=math.max(record.best.personal_peril_safe or 0,row.best.psyker_safe_missions or 0) end end
  self.data.class_mode_streaks_initialized=true;self.dirty=true
 end
 function Records:complete_mode_streak(m,victory,class_scope)
-    local record=class_scope and self:class_mode_streak(m.context.patch,m.context.mode,m.context.class) or self:mode_streak(m.context.patch,m.context.mode)
+    local mode=mode_of(m.context);local record=class_scope and self:class_mode_streak(m.context.patch,mode,m.context.class) or self:mode_streak(m.context.patch,mode)
     local current,best=record.current,record.best
     current.win= victory and (current.win or 0)+1 or 0;current.loss=not victory and (current.loss or 0)+1 or 0
     best.win=math.max(best.win or 0,current.win);best.loss=math.max(best.loss or 0,current.loss)
@@ -110,7 +112,7 @@ function Records:class_event(id,damage,killed,clock,target,tags)
 end
 function Records:complete_class_events(m)
  self.data.class_events=self.data.class_events or {};local groups=self.data.class_events
- local patch=m.context.patch;groups[patch]=groups[patch] or {};local modes=groups[patch];modes[m.context.mode]=modes[m.context.mode] or {};local classes=modes[m.context.mode];classes[m.context.class]=classes[m.context.class] or {};local records=classes[m.context.class]
+ local patch,mode=m.context.patch,mode_of(m.context);groups[patch]=groups[patch] or {};local modes=groups[patch];modes[mode]=modes[mode] or {};local classes=modes[mode];classes[m.context.class]=classes[m.context.class] or {};local records=classes[m.context.class]
  for id,e in pairs(m.class_events or {}) do
   local r=records[id] or {total_kills=0,damage_game=0,kills_game=0,damage_burst=0,kills_burst=0};records[id]=r
   r.difficulties=r.difficulties or {};local d=tostring(m.context.difficulty);local scoped=r.difficulties[d] or {total_kills=0,damage_game=0,kills_game=0,damage_burst=0,kills_burst=0};r.difficulties[d]=scoped
@@ -128,7 +130,7 @@ function Records:maelstrom_streak(patch,class)
  if not class then return group.overall end;group.classes[class]=group.classes[class] or {current={},best={}};return group.classes[class]
 end
 function Records:complete_maelstrom(m,victory)
- if m.context.mode~="non-havoc" or not m.context.maelstrom then return end
+ if mode_of(m.context)~="non-havoc" or not m.context.maelstrom then return end
  for _,row in ipairs({self:maelstrom_streak(m.context.patch),self:maelstrom_streak(m.context.patch,m.context.class)})do row.current.win=victory and (row.current.win or 0)+1 or 0;row.current.loss=not victory and (row.current.loss or 0)+1 or 0;row.best.win=math.max(row.best.win or 0,row.current.win);row.best.loss=math.max(row.best.loss or 0,row.current.loss)end;self.dirty=true
 end
 function Records:initialize_maelstrom_streaks()
@@ -145,7 +147,7 @@ function Records:running_tallies(patch,mode)
 end
 function Records:complete_tallies(m,victory)
     if Records.departure_finalize then Records.departure_finalize(m,m.ended_clock)end
-    local tally=self:running_tallies(m.context.patch,m.context.mode)
+    local tally=self:running_tallies(m.context.patch,mode_of(m.context))
     for _,count in pairs(m.team_psykers and m.team_psykers.members or {}) do
         tally.psyker_total=tally.psyker_total+1
         if count>0 then tally.psyker_detonating=tally.psyker_detonating+1 end
@@ -185,7 +187,7 @@ function Records:class_overview(patch,mode,class)
 end
 function Records:record_class_overview(run)
  local c=run.context;if not c or c.training_history_test or c.difficulty=="psykhanium"or c.difficulty=="TEST ONLY"or run.data_only or type(run.victory)~="boolean"then return end
- local s=self:class_overview(c.patch,c.mode,c.class);s.games=s.games+1;if run.victory then s.wins=s.wins+1 end
+ local s=self:class_overview(c.patch,mode_of(c),c.class);s.games=s.games+1;if run.victory then s.wins=s.wins+1 end
  -- an imported match counts in games and wins, and sets a best only while Imported Matches Count For Records is on
  local ranked=not run.imported or Records.ranked~=nil and Records.ranked(run)
  if ranked and not run.victory then s.failed_clutches_game=math.max(s.failed_clutches_game or 0,run.clutches and run.clutches.attempts or 0)end
@@ -204,7 +206,7 @@ function Records:initialize_class_overview()
 end
 function Records:record_ally_overview(run)
  local c=run.context;if not c or c.training_history_test or c.difficulty=="psykhanium"or c.difficulty=="TEST ONLY"or run.data_only or type(run.victory)~="boolean"then return end
- local tally=self:running_tallies(c.patch,c.mode);tally.allies=tally.allies or {}
+ local tally=self:running_tallies(c.patch,mode_of(c));tally.allies=tally.allies or {}
  local function person_key(p)return p.account_id and "account:"..tostring(p.account_id)or p.steam_id and tostring(p.steam_id)end
  local people=run.operative_clutches
  if not people then people={};for _,person in pairs(c.operative_roster or {})do local id=person_key(person);if id and not person.personal then people[id]=person end end end

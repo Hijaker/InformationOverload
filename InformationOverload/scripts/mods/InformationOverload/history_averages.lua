@@ -1,4 +1,5 @@
 local mod=get_mod("information_overload")
+local Private;local function counting(c)if Private==nil then Private=mod and mod.io_dofile and mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/private_games")or false end;if Private then return Private.mode(c)end;return c.mode end
 local A={CACHE_VERSION="history-projections-3"}
 local function bucket()return {games=0,wins=0,damage=0,damage_games=0,team_damage=0,defense={downs=0,deaths=0,pickups=0},defense_games=0}end
 local function add(a,b)for _,k in ipairs({"downs","deaths","pickups"})do a[k]=a[k]+(b and b[k]or 0)end end
@@ -8,11 +9,11 @@ end
 function A.build(history,mode,T,R,cached,lazy)
  local out={games=0,damage=0,damage_games=0,defense={downs=0,deaths=0,pickups=0},defense_games=0,friendly={damage=0,murders=0,suicides=0,games=0},leaves={attempts=0,games=0},kills={horde=0,trash_melee=0,trash_ranged=0,elite_melee=0,elite_ranged=0,special=0,elite=0,boss=0},kill_games=0,role_games=0,armour={},classes={},personal={}}
  if cached then
-  for _,run in ipairs(history or {})do if not mode or (run.context or {}).mode==mode then local row=cached[tostring(run.id)];if row or not lazy then merge_numbers(out,row or A.build({run},mode,T,R))end end end
+  for _,run in ipairs(history or {})do if not mode or counting(run.context or {})==mode then local row=cached[tostring(run.id)];if row or not lazy then merge_numbers(out,row or A.build({run},mode,T,R))end end end
   return out
  end
  for _,run in ipairs(history or {})do local c=run.context or {}
-  if (not mode or c.mode==mode)and type(run.victory)=="boolean"and not run.data_only and not run.discarded and not run.hidden_contributions  and not c.training_history_test and c.difficulty~="psykhanium"then
+  if (not mode or counting(c)==mode)and type(run.victory)=="boolean"and not run.data_only and not run.discarded and not run.hidden_contributions  and not c.training_history_test and c.difficulty~="psykhanium"then
    out.games=out.games+1
    local capture=c.detail_capture or {};local team=run.incidents and run.incidents.team
    if capture.friendly_fire or team and team.friendly_fire~=nil then
@@ -104,7 +105,7 @@ function A.extreme_row(run,T,R,summary)
 end
 function A.extremes(history,mode,rows,selection)
  local out={};local field=selection=="lowest"and "low"or "high"
- for _,run in ipairs(history or {})do if A.extreme_eligible(run)and (not mode or (run.context or {}).mode==mode)then
+ for _,run in ipairs(history or {})do if A.extreme_eligible(run)and (not mode or counting(run.context or {})==mode)then
   local values=rows and rows[tostring(run.id)]or {}
   for key,pair in pairs(values)do
    local n=pair[field];local id=run.id
@@ -132,7 +133,7 @@ function A.prepare_step(job,more)
    -- A fresh row decodes a whole match file; step the collector after each, or a full rebuild piles up hundreds of MB of dead matches before Lua starts its next cycle.
    if not row or not values then
     -- a match whose file cannot be read counts nothing and is tried again next time, so one bad file never stops the rest
-    local ok;ok,row,values=pcall(function()local r=row or A.build({run},(run.context or {}).mode,job.T,job.R);return r,A.extreme_row(run,job.T,job.R,r)end)
+    local ok;ok,row,values=pcall(function()local r=row or A.build({run},nil,job.T,job.R);return r,A.extreme_row(run,job.T,job.R,r)end)
     if not ok then if not job.told then job.told=true;mod:error("I/O Averages, match %s: %s",id,tostring(row))end;row,values,key={},{},nil end;collectgarbage("step",4096);built=true
    end
    out.rows[id]=row;out.extremes[id]=values;out.tokens[id]=key

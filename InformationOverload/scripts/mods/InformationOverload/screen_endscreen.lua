@@ -4,21 +4,23 @@ return function(mod,api,collectors)
  local Times=mod:io_dofile(base.."mission_times")
  local Defs=mod:io_dofile(base.."io_view_definitions")
  local M={id="endscreen",name="End Screen",place="Mission",icon="endscreen",rows={
-  {key="endscreen_time_records",label="Mission Time And Records",help="Your clear time and any records you set, under the squad.",kind="toggle",default=true},
+  {key="endscreen_time_records",label="Mission Time And Records",help="Your clear time and any records you set, bottom left, under the squad.",kind="toggle",default=true},
   {key="endscreen_debrief",label="Mission Debrief",help="Hover the time and records, or press Y (Triangle) on a controller, for the mission's records, kills, damage and how it compares with your others.",kind="toggle",default=true},
+  {key="endscreen_debrief_auto",label="Open Debrief Automatically",help="Opens the debrief by itself when the end screen comes up.",kind="toggle",default=false},
   {key="endscreen_mission_clock",label="Minute By Minute",picture="clock",help="A bar for each minute of the mission across the debrief, with each death marked at the time it happened. Off, downs and deaths show on two lanes in the debrief instead.",kind="toggle",default=true},
+  {key="hide_game_scoreboard",label="Remove Game's Scoreboard",help="Remove the game's own end of mission scoreboard and prompt.",kind="toggle",default=true},
  }}
  local defaults={};for _,r in ipairs(M.rows)do defaults[r.key]=r.default end
  local function on()return mod:is_enabled()and mod:get("screen_endscreen")~=false end
- -- Prolong End Screen keeps its own keys and is drawn under the rows on the tab by Settings, as Hide Mission Rating is
+ -- Prolong End Screen keeps its own keys and is drawn under the rows on the tab by Settings, as Remove Game's Mission Rating is
  local Hold=mod:io_dofile(base.."end_screen_hold")(mod,on)
  M.KEEP,M.keep_minutes=Hold.KEEP,Hold.minutes
  local function row(key)local v=mod:get(key);if v==nil then return defaults[key]end;return v==true end
- -- Hide Mission Rating keeps its own key and is drawn under the rows on the tab by Settings, so it is not one of them
- -- Hide Mission Rating is on unless switched off; its key is new, so an older saved "off" does not hold it back
+ -- Remove Game's Mission Rating keeps its own key and is drawn under the rows on the tab by Settings, so it is not one of them
+ -- Remove Game's Mission Rating is on unless switched off; its key is new, so an older saved "off" does not hold it back
  local function hide_rating()return on()and mod:get("hide_mission_rating")~=false end
- -- Remove Game's Scoreboard is a Scoreboard row, on unless switched off, and holds only while I/O's Scoreboard is on
- local function hide_board()return mod:is_enabled()and mod:get("screen_scoreboard")~=false and mod:get("hide_game_scoreboard")~=false end
+ -- Remove Game's Scoreboard is one setting shown in both Scoreboard and End Screen, on unless switched off, and holds while either of them is on
+ local function hide_board()return mod:is_enabled()and (mod:get("screen_scoreboard")~=false or mod:get("screen_endscreen")~=false)and mod:get("hide_game_scoreboard")~=false end
  local Debrief
  local function debrief()Debrief=Debrief or mod:io_dofile(base.."endscreen_debrief");return Debrief end
  local function basis()local o=mod.io_display_options and mod.io_display_options()or {};return o.boss_map_timing and "boss"or "victory"end
@@ -58,8 +60,11 @@ return function(mod,api,collectors)
  function M.origin(sw)return (sw-1920)/2 end
  local PREVIEW,CLOSE=.15,.12
  -- hover opens it after a moment, a click keeps it until a click, Back or Esc; Full History asks for the mission's own page
+ -- opened by itself, a click anywhere but the card puts it away, and a mouse left on the bar opens it again only once it has left
  function M.step(st,where,click,back,t)
   local bar=where=="bar";local over=where~=nil
+  if st.auto and st.mode~="pinned"then st.auto=nil end
+  if st.auto and click and where~="panel"and where~="link"then st.mode,st.at,st.left,st.auto,st.rest="closed",nil,nil,nil,bar or nil;return end
   if back and st.mode~="closed"then st.mode,st.at,st.left="closed",nil,nil;return end
   if click then
    if bar then st.mode=st.mode=="pinned"and "preview"or "pinned";st.at,st.left=nil,nil;return end
@@ -67,7 +72,7 @@ return function(mod,api,collectors)
    if st.mode=="pinned"and where=="back"then st.mode="closed";return end
    if st.mode=="preview"and over then st.mode="pinned";return end
   end
-  if st.mode=="closed"then if bar then st.at=st.at or t;if t-st.at>=PREVIEW then st.mode,st.left="preview",nil end else st.at=nil end
+  if st.mode=="closed"then st.rest=bar and st.rest or nil;if bar and not st.rest then st.at=st.at or t;if t-st.at>=PREVIEW then st.mode,st.left="preview",nil end else st.at=nil end
   elseif st.mode=="preview"then if over then st.left=nil else st.left=st.left or t;if t-st.left>=CLOSE then st.mode,st.at,st.left="closed",nil,nil end end end
  end
  local st={mode="closed"}
@@ -242,9 +247,12 @@ return function(mod,api,collectors)
    end
   end
   -- the held or tapped-on scoreboard is drawn in this pass far under the card, so while it shows the card, its dim and the tip step aside and keep their state
-  local held=sb.state~=nil and sb.S.held(sb.state,os.clock(),sb.finished and sb.finished())and not (sb.hold_layout and sb.hold_layout(true)=="off")
+  -- a faulted board draws nothing, so it no longer holds the card aside
+  local held=sb.end_board_shown~=nil and sb.end_board_shown()
   if held then where=nil end
   local press=input_get(input,"left_pressed")==true
+  -- Open Debrief Automatically opens it locked once an end screen, when it can first be drawn as a hover would, with no scoreboard over it
+  if not held and not st.auto_done and row("endscreen_debrief_auto")then st.auto_done=true;st.mode,st.at,st.left,st.auto="pinned",nil,nil,true end
   if pad and not held then pad_keys(input,lay,s.card)end
   -- a click on a plate shows that operative's card, and locks it
   if not held and press and plate and st.mode~="closed"then st.sel=plate end
@@ -252,12 +260,13 @@ return function(mod,api,collectors)
   if not held and press and swap and st.mode~="closed"then mod:set("endscreen_squad_average",mod:get("endscreen_squad_average")~=true)end
   local hv=st.mode~="closed"and not held and hover or nil
   if (hv and (not st.hover or st.hover.kind~=hv.kind or st.hover.i~=hv.i))or (not hv and st.hover)then st.hover=hv end
-  local act=not held and M.step(st,where,press,input_get(input,"back")==true,t)
+  local act=not held and M.step(st,where,press and not pad,input_get(input,"back")==true,t)
   if act=="link"then open_history(s.model.run_id)end
-  if st.mode~="closed"and not seen then mod:set(M.TIP_KEY,true);seen=true end
-  if not seen and not held and not pad then tip(view,renderer,sh,t,a,k)end
+  -- opened by itself it teaches no hover, so the tip waits for one
+  if st.mode~="closed"and not st.auto and not seen then mod:set(M.TIP_KEY,true);seen=true end
+  if not seen and not held and not pad and st.mode=="closed"then tip(view,renderer,sh,t,a,k)end
   local pinned=st.mode=="pinned"
-  local say=pad and glyph("hotkey_menu_special_2")..(pinned and " Close Debrief"or " Open Debrief")or pinned and "Click To Unlock"or where=="bar"and "Click To Lock"or "Hover For Debrief"
+  local say=pad and glyph("hotkey_menu_special_2")..(pinned and " Close Debrief"or " Open Debrief")or st.auto and "Click To Close"or pinned and "Click To Unlock"or where=="bar"and "Click To Lock"or "Hover For Debrief"
   put(renderer,say,15,hx,hy,pinned and HINT_PIN or where=="bar"and HINT_ON or HINT,a,k,"proxima_nova_medium")
   if st.mode~="closed"and not held then
    lay=layout(view,f,sb,s,sh);fr=frame(view,sh,where=="back",s.model.run_id,where=="link",pad and pad_bar(lay))
@@ -343,7 +352,7 @@ return function(mod,api,collectors)
  end
  local stuck
  local function place(view)if stuck then return end;local ok,err=pcall(arrange,view);if not ok then stuck=true;mod:error("I/O end screen vote: %s",tostring(err))end end
- -- the thumbs follow Hide Mission Rating either way on the screen already up, and come back with the mod turned off; the game never sets their visibility itself
+ -- the thumbs follow Remove Game's Mission Rating either way on the screen already up, and come back with the mod turned off; the game never sets their visibility itself
  local function rating(self)local w=self._widgets_by_name and self._widgets_by_name.rate_match;if not w then return end
   if hide_rating()then if not self.io_rating_hidden then w.visible=false;self.io_rating_hidden=true end
   elseif self.io_rating_hidden then w.visible=true;self.io_rating_hidden=nil end

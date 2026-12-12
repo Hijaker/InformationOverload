@@ -37,8 +37,8 @@ local SORT_X=FILTER_X-10-200
 local CLASS_X=D.right-280
 local function pct0(n,d)if not d or d<=0 then return DASH end;return (string.format("%.1f",100*n/d):gsub("%.0$","")).."%"end
 local function card_h(n)return 52+n*26 end
--- the scope Match History lists: on Private its own Difficulty, the Patch shared
-local function scope_of(view)local s=view.scope or {};if s.private then return {mode="private",diff=s.pdiff or "all",patch=s.patch}end;return s end
+-- the scope Match History lists: on its own Private entry its own Difficulty, the Patch shared
+local function scope_of(view)local s=view.scope or {};if s.private or s.mode=="private"then return {mode="private",diff=s.pdiff or "all",patch=s.patch}end;return s end
 local function state(view)
  local st=view.io_hist;if not st then st={sort="new",measure="average",f=Data.blank_filters(),page=1,fp={}};view.io_hist=st end
  st.measure=st.measure or "average"
@@ -148,7 +148,7 @@ local function filter_button(view,cv,popup,st,rows,mode,matched)
  if open then filters(view,popup,st,Data.options(rows,mode,view.scope.patch and Patch.display(view.scope.patch)or DASH,st.f,true),matched,mode)end
 end
 -- with nothing in the mode at all, or no filter set, it says so plainly; Clear Filters only where clearing them would show something
-local NONE={havoc="No Havoc Matches",["non-havoc"]="No Non-Havoc Matches",private="No Private Matches"}
+local NONE={havoc="No Havoc Matches",["non-havoc"]="No Non-Havoc Matches",expedition="No Expedition Matches",mortis="No Mortis Trial Matches",private="No Private Matches"}
 local function no_match(view,cv,st,rows,mode)
  if #rows==0 or Data.filter_count(st.f,mode)==0 then view:_card(cv,D.left,D.sheet,D.width,70,NONE[mode]or "No Matches");return end
  view:_card(cv,D.left,D.sheet,D.width,110,"No Runs Match These Filters")
@@ -270,7 +270,8 @@ local function averaged(view,list,mode)
  local have,left,wait=setmetatable({},{__index=cache}),1,0
  for i,run in ipairs(list)do local id=ids[i]
   if not (cache and cache[id])and not run.hidden_contributions then local row=built[run]
-   if not row and left>0 then left=left-1;row=Averages.build({run},mode,Team,Records);built[run]=row end
+   -- a match whose file cannot be read counts nothing, as in the overview cache, so one bad file never blanks the page
+   if not row and left>0 then left=left-1;local ok,r=pcall(Averages.build,{run},mode,Team,Records);row=ok and r or {};built[run]=row end
    if row then have[id]=row else wait=wait+1 end
   end
  end
@@ -304,11 +305,11 @@ local function averages(view,cv,popup,st,rows,mode)
  local kept=Data.apply(rows,st.f,mode,"new");local nf=Data.filter_count(st.f,mode)
  filter_button(view,cv,popup,st,rows,mode,#kept)
  if #kept==0 and nf>0 then return no_match(view,cv,st,rows,mode)end
- -- on Private only the counted games, of both modes, a game kept as data only and a SoloPlay match being in no figure
+ -- on Private only the counted games, of every mode, a SoloPlay match being in no figure
  local private=mode=="private";local am=not private and mode or nil
  local list={};for _,r in ipairs(kept)do if (not private or not r.run.data_only and not r.solo)and (selection=="average"or Averages.extreme_eligible(r.run))then list[#list+1]=r.run end end
  local counted=0;if private then for _,r in ipairs(kept)do if not r.run.data_only and not r.solo then counted=counted+1 end end end
- if private and counted==0 then view:_card(cv,D.left,D.sheet,D.width,92,"No Counted Matches","Private games count with Count Private Games on, in Settings › Counting.");return end
+ if private and counted==0 then view:_card(cv,D.left,D.sheet,D.width,92,"No Counted Matches","SoloPlay matches never count.");return end
  local a,wait,extremes=nil,0,nil
  if selection=="average"then a,wait=averaged(view,list,am)
  else
@@ -329,7 +330,7 @@ local function averages(view,cv,popup,st,rows,mode)
  if not cls then you={damage=0,damage_games=0,defense={downs=0,deaths=0,pickups=0},defense_games=0}
   for _,p in pairs(a.personal)do you.damage=you.damage+(p.damage or 0);you.damage_games=you.damage_games+(p.damage_games or 0);you.defense_games=you.defense_games+(p.defense_games or 0);for k in pairs(you.defense)do you.defense[k]=you.defense[k]+((p.defense or {})[k]or 0)end end
  end
- local cn=cls and Overview.class_names[cls]or nil;local mn=private and "Private"or Overview.mode_names[mode]or "";local as=cn and " As "..cn or ""
+ local cn=cls and Overview.class_names[cls]or nil;local mn=private and "Private"or mode=="expedition"and "Expedition"or mode=="mortis"and "Mortis Trial"or Overview.mode_names[mode]or "";local as=cn and " As "..cn or ""
  view:_sheet(cv,D.sheet)
  local counted=private and "counted "or ""
  local over=nf>0 and "the "..counted..mn.." runs that match your filters"or "every "..counted..mn.." run in this patch"
@@ -380,7 +381,7 @@ local function averages(view,cv,popup,st,rows,mode)
 end
 return function(view,cv,popup)
  local tracker=view:_tracker();local m=view.model
- -- with no counted match, private games kept as data only still list on Private
+ -- with no counted match, SoloPlay matches still list on Private
  local held=m and m.empty and m.private and m.private.count>0
  if not tracker or not m or m.empty and not held or not view.scope then view:_card(cv,D.left,D.row2,D.width,92,"No Missions Recorded Yet");return end
  if held then view.scope.private=true;view.scope.held=true elseif view.scope.held then view.scope.private=nil;view.scope.held=nil end

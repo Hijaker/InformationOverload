@@ -2,6 +2,7 @@
 -- preserving the triggering melee critical flag. Ordinary weapon kills retain
 -- their weapon damage profile; they must never be counted as executions.
 local H={}
+local Private;local function counting(c)if Private==nil then local mod=type(get_mod)=="function"and get_mod("information_overload");Private=mod and mod.io_dofile and mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/private_games")or false end;if Private then return Private.mode(c)end;return c.mode end
 function H.selected(profile)
  local value=profile and profile.talents and profile.talents.broker_passive_melee_crit_instakill
  if type(value)=="table"then value=value.tier end
@@ -38,7 +39,7 @@ function H.summary(tracker,patch,mode)
  local out={games=0,total=0,highest=0}
  for _,run in ipairs(tracker.data.run_history or {})do
   local c=run.context or {};local row=run.hyper_critical and run.hyper_critical[tostring(c.character)]
-  if c.class=="broker"and (not patch or c.patch==patch)and (not mode or c.mode==mode)and not run.stats_excluded and not run.data_only and not run.hidden_contributions and not c.training_history_test and c.difficulty~="psykhanium"and type(run.victory)=="boolean"and row and row.selected then
+  if c.class=="broker"and (not patch or c.patch==patch)and (not mode or counting(c)==mode)and not run.stats_excluded and not run.data_only and not run.hidden_contributions and not c.training_history_test and c.difficulty~="psykhanium"and type(run.victory)=="boolean"and row and row.selected then
    out.games=out.games+1;out.total=out.total+(row.kills or 0);out.highest=math.max(out.highest,row.kills or 0)
   end
  end

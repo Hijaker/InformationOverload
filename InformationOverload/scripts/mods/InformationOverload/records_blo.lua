@@ -90,7 +90,8 @@ function Records:blo(c, success)
         self.blo_weapon_trackers=self.blo_weapon_trackers or {}
         local id=patch..":"..c.weapon
         local child=self.blo_weapon_trackers[id]
-        if not child then child=Records.new(stored[c.weapon]);child.blo_weapon_only=true;self.blo_weapon_trackers[id]=child end
+        -- a child built over data since swapped out would write the old figures back
+        if not child or child.parent_data~=self.data or stored[c.weapon]~=child.data then child=Records.new(stored[c.weapon]);child.blo_weapon_only=true;child.parent_data=self.data;self.blo_weapon_trackers[id]=child end
         child:blo(c,success);stored[c.weapon]=child.data;self.dirty=true
     end
     if self.selected_blo_context and (not c.blo_talent_selected or key(c,false)~=key(self.selected_blo_context,false)) then self:finish_selected_blo(true) end

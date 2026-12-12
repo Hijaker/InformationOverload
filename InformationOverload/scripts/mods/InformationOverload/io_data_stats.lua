@@ -3,12 +3,13 @@ local mod=get_mod("information_overload")
 local base="InformationOverload/scripts/mods/InformationOverload/"
 local D=mod:io_dofile(base.."io_view_definitions")
 local Overview=mod:io_dofile(base.."io_overview")
+local Private=mod:io_dofile(base.."private_games")
 local Records=mod:io_dofile(base.."records")
 local Warm=mod:io_dofile(base.."warm_parts")
 local Times=mod:io_dofile(base.."mission_times")
 local H=mod:io_dofile(base.."history_presentation")
 local C,rgba,DASH=D.c,D.rgba,Overview.dash
-local K={dash=DASH,class_names=Overview.class_names}
+local K={dash=DASH,class_names=Overview.class_names,mode_names=Overview.mode_names,mode_of=Private.mode}
 K.c={bar=rgba(112,128,101),bar_h=rgba(142,160,128),win=rgba(221,183,99),loss=rgba(205,120,96),mate1=rgba(84,96,78),mate2=rgba(62,72,58),
  k1=rgba(118,140,112),k2=rgba(100,126,148),k3=rgba(160,138,94),k4=rgba(136,120,156),k5=rgba(164,108,96),untyped=rgba(92,92,90),down=rgba(224,164,143),death=rgba(196,88,63),
  grid=rgba(169,191,153,.11),band=rgba(169,191,153,.035),ref=rgba(216,229,207,.5),track=rgba(169,191,153,.1),blue=rgba(74,136,207),amber=rgba(185,138,46),
@@ -43,7 +44,7 @@ function K.days(first,last)local out={};if not first then return out end;for z=c
 function K.scoped(view)
  local tracker=view:_tracker();local s=view.scope;if not tracker or not s then return {}end
  local out={};for _,run in ipairs(Overview.runs(tracker))do local c=run.context
-  if c.mode==s.mode and (s.diff=="all"or Overview.diff_label(c)==s.diff)and (s.all_patches or not s.patch or c.patch==s.patch)then out[#out+1]=run end end
+  if Private.mode(c)==s.mode and (s.diff=="all"or (Private.mode(c)=="private"and Overview.private_label(c)or Overview.diff_label(c))==s.diff)and (s.all_patches or not s.patch or c.patch==s.patch)then out[#out+1]=run end end
  return out
 end
 function K.chron(view)local list=K.scoped(view);local out={};for i=#list,1,-1 do out[#out+1]=list[i]end;return out end

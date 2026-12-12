@@ -1,12 +1,13 @@
 -- Presentation model shared by the dashboard and isolated tests.
 local Model = {}
+local Private=(function()local P="InformationOverload/scripts/mods/InformationOverload/private_games";local mod=get_mod and get_mod("information_overload");if mod and mod.io_dofile then return mod:io_dofile(P)end;return dofile(P..".lua")end)()
 local function value(row, field)
     if field == "category" and row.aggregate then return "all weapons" end
     if field == "explosive" then return row.context.explosive and "explosive" or "non-explosive" end
     return tostring(row.context[field])
 end
 local function matches(row, mode, filters)
-    if mode and row.context.mode ~= mode then return false end
+    if mode and Private.mode(row.context) ~= mode then return false end
     for field, selected in pairs(filters) do if value(row, field) ~= selected then return false end end
     return true
 end

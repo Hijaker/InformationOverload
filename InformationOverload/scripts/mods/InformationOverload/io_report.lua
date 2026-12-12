@@ -1,6 +1,6 @@
 -- Settings › Help: a report of the last five matches, the game logs of the sessions they were played in and the player's note, players' names
 -- and ids taken out, made into a zip over frames and sent only once its popup is confirmed.
-local R={DISCORD="https://discord.com/channels/1048312349867646996/1568630492348031118",HOST="io.cogitator.tools",PORT=443,SECURE=true,PATH="/report",CAP=9*1048576,LOG_CAP=2*1048576,LOGS=5,MATCHES=5,SLICE=65536,BUDGET=.004}
+local R={DISCORD="https://discord.com/channels/1048312349867646996/1568630492348031118",HOST="io.cogitator.tools",PORT=443,SECURE=true,PATH="/report",CAP=9*1048576,LOG_CAP=2*1048576,CATALOG_CAP=4*1048576,LOGS=5,MATCHES=5,SLICE=65536,BUDGET=.004}
 local floor=math.floor
 -- the game takes io and os.remove out of Lua's own libraries; the mod loader keeps the real ones in Mods.lua
 local function open(path,mode)local l=rawget(_G,"Mods")and Mods.lua;local f=l and l.io and l.io.open or rawget(_G,"io")and io.open;if f then return f(path,mode)end end
@@ -282,6 +282,11 @@ function R.new(d)
   local function scrubbed(bytes,json)local out,i,cut={},1,json and ',"'or "\n"
    while i<=#bytes do local j=bytes:find(cut,i+R.SLICE,true)or #bytes;out[#out+1]=scrub.text(bytes:sub(i,j),json);i=j+1;pause()end;return table.concat(out)end
   for _,m in ipairs(found)do entries[#entries+1]={name="matches/match-"..tostring(m.desc.id)..".json",data=scrubbed(m.bytes,true),match=m};m.bytes=nil;pause(true)end
+  local broken=d.broken and d.broken();local catalog
+  if broken then local raw=ad.read and ad.read("index.json")
+   if raw and #raw<=R.CATALOG_CAP then entries[#entries+1]={name="save/index.json",data=scrubbed(raw,true)};catalog="save/index.json"
+   elseif raw then catalog="left out, "..#raw.." bytes"else catalog="not found"end;pause(true)
+  end
   local trimmed={}
   for _,name in ipairs(logs)do local bytes,size=ad.read_log(name,R.LOG_CAP)
    if bytes then local cut;bytes,cut=R.trim(bytes,size);if cut then trimmed[#trimmed+1]=R.log_entry(name)end
@@ -293,6 +298,8 @@ function R.new(d)
    "Matches: "..(#kept>0 and #kept or "none found")}
   for _,e in ipairs(kept)do info[#info+1]=e.name..": match "..tostring(e.match.desc.id)..", patch "..tostring(e.match.desc.patch)..", started "..tostring(e.match.at or "?")end
   info[#info+1]="Game logs: "..n..", from the sessions those matches were played in and the newest sessions."
+  if broken then info[#info+1]="Saving is off: "..broken;info[#info+1]="Save catalog: "..catalog end
+  local left=d.left_out and d.left_out();if left and #left>0 then info[#info+1]="Left out on load, missing or unreadable ("..#left.."):";for _,f in ipairs(left)do info[#info+1]=tostring(f)end end
   info[#info+1]=note and "Note: note.txt"or "Note: none written."
   for _,f in ipairs(trimmed)do info[#info+1]="Kept the last 2 MB of "..f.."."end
   for _,f in ipairs(dropped)do info[#info+1]="Left out to fit 9 MB: "..f.."."end

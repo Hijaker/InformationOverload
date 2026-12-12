@@ -5,6 +5,7 @@ local mod=get_mod("information_overload")
 local base="InformationOverload/scripts/mods/InformationOverload/"
 local D=mod:io_dofile(base.."io_view_definitions")
 local Overview=mod:io_dofile(base.."io_overview")
+local Private=mod:io_dofile(base.."private_games")
 local Data=mod:io_dofile(base.."io_data_missions")
 local People=mod:io_dofile(base.."mission_presentation")
 local Team=mod:io_dofile(base.."team_damage")
@@ -19,6 +20,7 @@ local KillStreaks=mod:io_dofile(base.."kill_streaks")
 local Graph=mod:io_dofile(base.."io_mission_graph")
 local Proximity=mod:io_dofile(base.."squad_proximity")
 local Build=mod:io_dofile(base.."io_build_page")
+local Trials=mod:io_dofile(base.."mortis_trials")
 local HitStreak,HealthStreak=KillStreaks.hit,KillStreaks.health
 -- who can be tracked on the Friends page: anyone known by id who isn't already a Steam friend
 local function trackable(tracker,c,actor)
@@ -28,7 +30,7 @@ local function trackable(tracker,c,actor)
 end
 local C,DASH,fmt=D.c,Overview.dash,Data.fmt
 local ARMOUR={unarmored="Unarmoured",disgustingly_resilient="Infested",berserker="Maniac",resistant="Unyielding",armored="Flak",super_armor="Carapace",unknown="Unknown"}
-local TABS={{"overview","Overview"},{"endscreen","End Screen"},{"build","Build"},{"damage","Damage"},{"ff","Friendly Fire"},{"deaths","Deaths"},{"atk","Attacks"}}
+local TABS={{"endscreen","Debrief"},{"build","Build"},{"overview","Overview"},{"damage","Damage"},{"ff","Friendly Fire"},{"deaths","Deaths"},{"atk","Attacks"}}
 local CATS={{"total","All Damage","Total Damage"},{"melee","Melee","Melee Damage"},{"ranged","Ranged","Ranged Damage"},{"companion","Companion","Companion Damage"},{"dot","Damage Over Time","Damage Over Time"},{"dot_bleed","Bleed","Bleed"},{"dot_burn","Burn","Burn"},{"dot_soulblaze","Soulblaze","Soulblaze"},{"dot_toxin","Toxin","Toxin"}}
 local DOTS={{"dot_bleed","Bleed"},{"dot_burn","Burn"},{"dot_soulblaze","Soulblaze"},{"dot_toxin","Toxin"},{"dot_other","Other DoT"}}
 local function pct(n,d)if not d or d<=0 then return DASH end;return string.format("%.1f%%",100*n/d)end
@@ -69,11 +71,12 @@ local function damage_types(data,player,over)
 end
 local function shape(tracker,run)
  local c=run.context;local m={map=tracker:run_mission_name(c),faction=c.mode=="havoc"and Faction.label(c.havoc_faction)or nil}
- m.scope={{"Mode:",Overview.mode_names[c.mode]or DASH},{"Difficulty:",Overview.diff_label(c)},{"Patch:",c.patch and Patch.display(c.patch)or DASH}}
+ m.scope={{"Mode:",Overview.mode_names[Private.mode(c)]or DASH},{"Difficulty:",(Private.mode(c)=="private"and Overview.private_label(c)or Overview.diff_label(c))},{"Patch:",c.patch and Patch.display(c.patch)or DASH}}
  local info={{"Date",run.started_at and H.timestamp(run.started_at)or DASH},{"Match","#"..tostring(run.id and Overview.number(tracker,run.id)or DASH)},{"Result",(run.victory and "Victory"or "Defeat")..(run.full==false and ", Partial Mission"or "")..(type(run.imported)=="table"and ", Imported"or "")},
   {"Difficulty",Overview.diff_label(c)},{"Your Class",Overview.class_names[c.class]or DASH}}
  local mods={};for id,name in pairs(c.modifiers or {})do name=modifier(id,name);if type(name)=="string"and name~=""and not name:find("Fading",1,true)then mods[#mods+1]=name end end;table.sort(mods)
  if #mods>0 then info[#info+1]={"Modifiers",table.concat(mods,", ")}end
+ if c.mode=="mortis"then for _,r in ipairs(Trials.info(run.trial,run.victory))do info[#info+1]=r end;m.boons=Trials.boons(run.trial)end
  local marks,opts=run.completion_markers or {},mod.io_display_options and mod.io_display_options()or {}
  local completion=Times.completion(run)
  if Times.estimate(run)then
@@ -158,7 +161,7 @@ local function damage_shape(tracker,run,operative,category)
   for _,row in ipairs(damage_types(data,player,opts.includes_overkill))do d.types[#d.types+1]={l=row[1],v=row[2]}end
  end
  d.total={{l="Damage",v=fmt(b.reported)},{l="Useful Damage",v=fmt(b.useful)},{l="Overkill",v=fmt(b.overkill)},{l="Overkill %",v=pct(b.overkill,b.reported)}}
- if (b.capped or 0)>0 then d.total[#d.total+1]={l="Prevented by Hit Cap",v=fmt(b.capped)}end
+ if (b.capped or 0)>0 then d.total[#d.total+1]={l="Prevented By Hit Cap",v=fmt(b.capped)}end
  if b.unknown>0 then d.total[#d.total+1]={l="Uncertainty",v=100*b.unknown/b.reported<0.1 and "<0.1%"or pct(b.unknown,b.reported)}end
  local recorded,keys={},{}
  for id,mem in pairs(data.members or {})do if id~="unknown_operative"and (not player or id==player)then for _,g in pairs(mem.groups or {})do for key,bk in pairs(g)do if key~="void_shield"and (bk.reported or 0)>0 then recorded[key]=true end end end end end
@@ -281,6 +284,7 @@ local function overview(view,cv,tracker,m,run)
  local y=top
  local info=wrapped(view,m.info);local h=card_h(#info);view:_card(cv,L,y,W,h,m.map,m.faction);view:_rows(cv,L,y+45,W,info)
  if view._tip then for i,r in ipairs(info)do if r.tip then view:_tip("base",L+25,y+45+(i-1)*26,W-50,26,r.tip)end end end;y=y+h+10
+ if m.boons and #m.boons>0 then local boons=wrapped(view,m.boons);h=card_h(#boons);view:_card(cv,L,y,W,h,"Boons","By Wave");view:_rows(cv,L,y+45,W,boons);y=y+h+10 end
  if m.armour and #m.armour>0 then
   h=card_h(#m.armour)+24;view:_card(cv,L,y,W,h,"Armour Breakdown");cv:text("Useful damage only, without overkill.",L+36,y+42,W-60,20,14,C.muted,"left",D.font.medium)
   local top=m.armour[1][2]
@@ -430,6 +434,9 @@ local function endscreen(view,cv,run,tracker,st)
  local ok,err=pcall(function()
   Saved=Saved or mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/endscreen_saved")
   local M=Saved.model(tracker,run)
+  if M.left_alone then return "left"end
+  -- a card with no plate has no operative to draw, so the match has no End Screen
+  if not M.squad[1]then return "none"end
   local k=D.width/1800;local ox,oy=D.left-60*k,D.sheet-24*k
   local lay,ground=Saved.layout(M,st.es,function(t,size,font)return view:_w(t,size*k,font)/k end)
   local list={};for _,o in ipairs(ground)do list[#list+1]=o end;for _,o in ipairs(lay.ops)do list[#list+1]=o end
@@ -444,7 +451,9 @@ local function endscreen(view,cv,run,tracker,st)
   for _,h in ipairs(lay.hot)do if h.id=="plate"then local i=h.i;view:_hit("base",ox+h.x*k,oy+h.y*k,h.w*k,h.h*k,function()st.es=i end)
    elseif h.id=="avgswitch"then view:_hit("base",ox+h.x*k,oy+h.y*k,h.w*k,h.h*k,function()mod:set("endscreen_squad_average",mod:get("endscreen_squad_average")~=true)end)end end
  end)
- if not ok then view:_card(cv,D.left,D.sheet,D.width,92,"No End Screen For This Match");local said="endscreen|"..tostring(err);if view.io_said~=said then view.io_said=said;mod:error("I/O mission End Screen: %s",tostring(err))end end
+ if ok and err=="left"then view:_card(cv,D.left,D.sheet,D.width,92,"No End Screen For Matches You Left")
+ elseif not ok or err=="none"then view:_card(cv,D.left,D.sheet,D.width,92,"No End Screen For This Match")end
+ if not ok then local said="endscreen|"..tostring(err);if view.io_said~=said then view.io_said=said;mod:error("I/O mission End Screen: %s",tostring(err))end end
 end
 return function(view,cv,popup)
  local tracker=view:_tracker();local model=view.model
@@ -474,9 +483,10 @@ return function(view,cv,popup)
   view:_ctl(cv,"base",D.right-150,D.top,150,34,not held and function()
    local event=Managers.event;if not event then return end
    local selected=key
-   event:trigger("event_show_ui_popup",{title_text_unlocalized="Delete Match",description_text_unlocalized=(solo and "Delete this SoloPlay match?"or "Delete this match and rebuild records and streaks from the remaining Match History?").."\n\nThis cannot be undone.",options={
+   event:trigger("event_show_ui_popup",{title_text_unlocalized="Delete Match",description_text_unlocalized=solo and "Delete this SoloPlay match?\n\nThis cannot be undone."or "Delete this match and rebuild records and streaks from the remaining Match History?\n\nA backup is made first, which Restore Latest Backup uses to bring it back.",options={
     {text="Delete Match",no_localization=true,close_on_pressed=true,callback=function()
-     local ok,reason=mod.io_delete_match(selected)
+     -- as Match History deletes it, with a backup first; no backup holds a SoloPlay match
+     local ok,reason;if not solo and mod.io_delete_matches then ok,reason=mod.io_delete_matches({selected})else ok,reason=mod.io_delete_match(selected)end
      -- back to Match History without leaving the deleted mission behind it for Back
      if ok then
       -- nothing behind or ahead may lead back to the deleted mission

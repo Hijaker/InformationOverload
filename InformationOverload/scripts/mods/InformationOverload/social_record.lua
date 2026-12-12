@@ -216,7 +216,7 @@ function R.mate_page(m,acct,best,k)
  w.card(1480,744,332,140,"Last Played Together")
  if m.last_line then local l=m.last_line;w.t(l[1]or "",1498,790,296,25,21,C.white);w.t(l[2]or "",1498,821,296,20,17,C.soft);w.t(dots({l[3],l[4],l[5]},C.soft),1498,844,296,20,17,C.soft)end
  w.card(786,896,1026,64);w.t("You Two",804,896,200,64,18,C.label)
- if m.picks then w.t("They picked you up "..(m.they==1 and "once"or m.they.." times")..". You picked them up "..(m.you==1 and "once"or tostring(m.you))..".",896,896,900,64,21,C.white)end
+ if m.picks then w.t("They picked you up "..(m.they==1 and "once"or m.they.." times")..". You picked them up "..(m.you==1 and "once"or m.you.." times")..".",896,896,900,64,21,C.white)end
  return w.L
 end
 return R

@@ -3,6 +3,7 @@ local mod=get_mod("information_overload")
 local base="InformationOverload/scripts/mods/InformationOverload/"
 local D=mod:io_dofile(base.."io_view_definitions")
 local Overview=mod:io_dofile(base.."io_overview")
+local Private=mod:io_dofile(base.."private_games")
 local Records=mod:io_dofile(base.."records")
 local Imported=mod:io_dofile(base.."imported_records")
 local Times=mod:io_dofile(base.."mission_times")
@@ -10,7 +11,7 @@ local Nav=mod:io_dofile(base.."dashboard_navigation")
 local Sum=mod:io_dofile(base.."psyk_summary")
 local Identity=mod:io_dofile(base.."player_identity")
 local C,DASH=D.c,Overview.dash
-local P={dash=DASH,commas=Overview.commas,compact=Overview.compact,class_names=Overview.class_names}
+local P={dash=DASH,commas=Overview.commas,compact=Overview.compact,class_names=Overview.class_names,mode_names=Overview.mode_names,mode_of=Private.mode}
 P.ARMOUR={{"unarmored","Unarmoured"},{"armored","Flak"},{"berserker","Maniac"},{"super_armor","Carapace"},{"resistant","Unyielding"},{"disgustingly_resilient","Infested"}}
 P.ARMOUR_NAME={};for _,a in ipairs(P.ARMOUR)do P.ARMOUR_NAME[a[1]]=a[2]end
 local function plural(n,one,many)return tostring(n).." "..(n==1 and one or many or one.."s")end
@@ -79,8 +80,10 @@ end
 function P.open_run(view,id)return function()view.io_params=view.io_params or {};view.io_params.run=id;view.io_tab="overview";if view.scroll then view.scroll.run=0 end;view:_go("run")end end
 
 local function damage(run)return (Records.run_mission_damage(run))end
-local function mode_label(c)local l=Overview.diff_label(c);return (l:gsub(" Maelstrom$",""))end
+local function mode_label(c)local l=Overview.diff_label(c):gsub(" Maelstrom$","");return c.mode=="expedition"and "Expedition "..l or c.mode=="mortis"and "Mortis Trial "..l or l end
 local function diff_rank(label)local n=label:match("^Havoc (%d+)$");if n then return -tonumber(n)end
+ local exp=label:match("^Expedition (.+)$");if exp then return 100+diff_rank(exp)end
+ local trial=label:match("^Mortis Trial (.+)$");if trial then return 200+diff_rank(trial)end
  local r=({Sedition=1,Uprising=2,Malice=3,Heresy=4,Damnation=5,Auric=6})[label]or 9;return 100-r end
 local STATS={{"mkills","Most Kills In A Mission"},{"mdmg","Most Damage In A Mission"},{"mboss","Most Bosses In A Mission"},{"single","Biggest Single-Target Hit"},
  {"dodges","Melee Dodges In A Row"},{"head","Headshots In A Row"},{"kir","Kills In A Row"}}
@@ -151,7 +154,7 @@ P.mode_label=mode_label
 function P.dossier(tracker)
  local all=Overview.runs(tracker);local chrono={};for i=#all,1,-1 do chrono[#chrono+1]=all[i]end
  local account={}
- for _,mode in ipairs({"havoc","non-havoc"})do local ms={};for _,run in ipairs(chrono)do if run.context.mode==mode then ms[#ms+1]=run end end
+ for _,mode in ipairs(Nav.modes())do local ms={};for _,run in ipairs(chrono)do if Private.mode(run.context)==mode then ms[#ms+1]=run end end
   local a={};for _,s in ipairs(STATS)do a[s[1]]=holder(ms,s[1])end;account[mode]=a
  end
  local chars,list={},{}
@@ -171,7 +174,7 @@ function P.dossier(tracker)
    if lo and (lo.keystone or lo.blitz)then ch.keystone=lo.keystone;ch.blitz=lo.blitz;break end end
   ch.tot=fig.tot;ch.enemies,ch.leth_runs,ch.leth_two=lethality(tracker,ms)
   ch.bests={}
-  for _,mode in ipairs({"havoc","non-havoc"})do local mm={};for _,run in ipairs(ms)do if run.context.mode==mode then mm[#mm+1]=run end end
+  for _,mode in ipairs(Nav.modes())do local mm={};for _,run in ipairs(ms)do if Private.mode(run.context)==mode then mm[#mm+1]=run end end
    if #mm>0 then local row={n=#mm}
     for _,s in ipairs(STATS)do local k=s[1];local h=holder(mm,k);local n=0;for _,run in ipairs(mm)do if type(stat(run,k))=="number"then n=n+1 end end
      if h then local a=account[mode][k];row[k]={v=h[1],run=h[2],n=n,of=#mm,rec=a and a[2]==h[2]and "holds"or a and a[1]==h[1]and "equals"or nil}else row[k]={n=0,of=#mm}end
@@ -182,9 +185,9 @@ function P.dossier(tracker)
   end
   ch.weapons,ch.wd_runs,ch.nolo=fig.weapons,fig.wd_runs,fig.nolo
   local clears={}
-  for _,mode in ipairs({"havoc","non-havoc"})do local timed=Times.build(ms,mode,basis);local G,gl={},{}
-   for _,run in ipairs(ms)do local c=run.context;if c.mode==mode then local key=tostring(c.difficulty).."|"..tostring(c.mission_name)
-    local g=G[key];if not g then g={map=tracker:run_mission_name(c),label=mode_label(c),diff=tostring(c.difficulty),mission=c.mission_name,runs={}};G[key]=g;gl[#gl+1]=g end;g.runs[#g.runs+1]=run end end
+  for _,mode in ipairs(Nav.modes())do local timed=Times.build(ms,mode,basis);local G,gl={},{}
+   for _,run in ipairs(ms)do local c=run.context;if Private.mode(c)==mode then local key=c.mode.."|"..tostring(c.difficulty).."|"..tostring(c.mission_name)
+    local g=G[key];if not g then g={map=tracker:run_mission_name(c),label=mode_label(c),diff=Times.dkey(c),mission=c.mission_name,runs={}};G[key]=g;gl[#gl+1]=g end;g.runs[#g.runs+1]=run end end
    for _,g in ipairs(gl)do local t=timed[g.diff]and timed[g.diff][g.mission];local row={map=g.map,label=g.label,n=#g.runs}
     if t then row.st="time";row.s=t.completion_time.seconds;row.run=t;row.mael=Overview.diff_label(t.context):find("Maelstrom",1,true)~=nil
     else local win;for _,run in ipairs(g.runs)do if run.victory then win=run end end

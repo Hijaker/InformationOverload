@@ -97,14 +97,16 @@ return function(mod,SB,S)
   if ctx=="hud"and not P.cursor then return nil end
   local p=I.cursor(input,k);if p then p.sw,p.sh=sw,sh end;return p
  end
- -- after the paged board is drawn, ctx "hud" or "end", its box in screen units
- function I.drawn(ctx,x,y,w,h,input,k)
+ -- after the paged board is drawn, ctx "hud" or "end", its box in screen units; plain for a layout with nothing to hover, whose right click stays the weapon's
+ function I.drawn(ctx,x,y,w,h,input,k,plain)
   local now=os.clock();st.drawn,st.ctx=now,ctx
-  if now>=st.off_at then st.off_at=now+.5;st.off.mouse_left,st.off.mouse_right=bound("left"),bound("right")end
+  if now>=st.off_at then st.off_at=now+.5;st.off.mouse_left,st.bound_right=bound("left"),bound("right")end
+  st.off.mouse_right=st.bound_right or plain==true
   if ctx=="hud"then
    local free=not busy()
    if st.fresh.mouse_left then st.fresh.mouse_left=nil;if free then S.flip(SB.state)end end
    if st.fresh.mouse_right then st.fresh.mouse_right=nil;if free then st.mode=not st.mode end end
+   if plain then st.mode=false end
    if st.ptaken and free and gamepad()and read(ingame(),SWAP)then S.flip(SB.state)end
    sync();return
   end

@@ -1,5 +1,6 @@
 -- Compact mission contributions + a frozen legacy baseline. No per-hit event log.
 local H={}
+local Private=(function()local P="InformationOverload/scripts/mods/InformationOverload/private_games";local mod=get_mod and get_mod("information_overload");if mod and mod.io_dofile then return mod:io_dofile(P)end;return dofile(P..".lua")end)()
 local function clone(v)if type(v)~="table"then return v end;local mt=getmetatable(v);if mt and mt.io_materialize then v=mt.io_materialize(v)end;local out={};for k,x in pairs(v)do out[k]=clone(x)end;return out end
 H.clone=clone
 local function replay_mission(run,R)
@@ -65,7 +66,7 @@ function H.entries(c,field,look)
  end
  return out
 end
-local function context(c)local out={};for _,k in ipairs({"mode","patch","difficulty","class","character","character_name","category","weapon","explosive","enemy","grenade","blo_variant","blo_talent_selected","blo_chance"})do out[k]=c[k]end;return out end
+local function context(c)local out={};for _,k in ipairs({"mode","private_game","solo","patch","difficulty","class","character","character_name","category","weapon","explosive","enemy","grenade","blo_variant","blo_talent_selected","blo_chance"})do out[k]=c[k]end;return out end
 local function deltas(before,after,path,out)
  for k,v in pairs(after or {})do local nextpath=clone(path);nextpath[#nextpath+1]=k
   if k~="schema"and k~="run_sequence"and k~="best"and k~="best_weapons"and k~="context"and k~="run_history"then
@@ -128,12 +129,11 @@ local function unmade(t,p)
 end
 local function add(t,path,n)local target=t;for i=1,#path-1 do local k=path[i];target[k]=target[k]or {};target=target[k]end;local k=path[#path];target[k]=(target[k]or 0)+n end
 local function boss_tallies(r,run)
- local c=run.context;r.data.boss_tallies=r.data.boss_tallies or {};local g=r.data.boss_tallies;g[c.patch]=g[c.patch]or {};g[c.patch][c.mode]=g[c.patch][c.mode]or {};local class=r:class_bosses(c.patch,c.mode,c.class)
- for id,e in pairs(run.boss_kills or {})do for _,group in ipairs({g[c.patch][c.mode],class})do local target=group[id]or {label=e.label};group[id]=target;for _,k in ipairs({"count","personal","weakened","personal_weakened"})do target[k]=(target[k]or 0)+(e[k]or 0)end end end
+ local c=run.context;local mode=Private.mode(c);r.data.boss_tallies=r.data.boss_tallies or {};local g=r.data.boss_tallies;g[c.patch]=g[c.patch]or {};g[c.patch][mode]=g[c.patch][mode]or {};local class=r:class_bosses(c.patch,mode,c.class)
+ for id,e in pairs(run.boss_kills or {})do for _,group in ipairs({g[c.patch][mode],class})do local target=group[id]or {label=e.label};group[id]=target;for _,k in ipairs({"count","personal","weakened","personal_weakened"})do target[k]=(target[k]or 0)+(e[k]or 0)end end end
 end
 function H.rebuild(R,baseline,data,policy,read_only,pause)
- -- saved private games follow Count Private Games first
- if R.follow_private then R.follow_private(data)end
+ if R.migrate_private then R.migrate_private(data)end
  local runs=data.run_history or {};local base=clone(baseline);base.run_history={};base.run_sequence=data.run_sequence
  local damage_reset=data.history_damage_reset_after;local damage_metrics={damage=true,single_hit=true,melee_cleave=true,explosive_hit=true,explosive_single_hit=true}
  -- a baseline taken after the damage reset carries it, and already holds only the bests set since
@@ -146,8 +146,8 @@ function H.rebuild(R,baseline,data,policy,read_only,pause)
  for patch,modes in pairs(baseline.mode_streaks or {})do for mode,record in pairs(modes)do if record.best and record.best.kill_run then base.mode_streaks[patch]=base.mode_streaks[patch]or {};base.mode_streaks[patch][mode]=base.mode_streaks[patch][mode]or {current={},best={}};local target=base.mode_streaks[patch][mode];target.current.kill_run=record.current and record.current.kill_run or 0;target.best.kill_run=record.best.kill_run end end end
  for patch,modes in pairs(baseline.class_mode_streaks or {})do for mode,classes in pairs(modes)do for class,record in pairs(classes)do if record.best and record.best.kill_run then base.class_mode_streaks[patch]=base.class_mode_streaks[patch]or {};base.class_mode_streaks[patch][mode]=base.class_mode_streaks[patch][mode]or {};base.class_mode_streaks[patch][mode][class]=base.class_mode_streaks[patch][mode][class]or {current={},best={}};local target=base.class_mode_streaks[patch][mode][class];target.current.kill_run=record.current and record.current.kill_run or 0;target.best.kill_run=record.best.kill_run end end end end
  local known_bosses,known_class_bosses={},{}
- for _,run in ipairs(runs)do if (run.id or 0)<=(baseline.run_sequence or 0)then local c=run.context;known_bosses[c.patch]=known_bosses[c.patch]or {};known_bosses[c.patch][c.mode]=known_bosses[c.patch][c.mode]or {};known_class_bosses[c.patch]=known_class_bosses[c.patch]or {};known_class_bosses[c.patch][c.mode]=known_class_bosses[c.patch][c.mode]or {};known_class_bosses[c.patch][c.mode][c.class]=known_class_bosses[c.patch][c.mode][c.class]or {}
-  for id,e in pairs(run.boss_kills or {})do for _,group in ipairs({known_bosses[c.patch][c.mode],known_class_bosses[c.patch][c.mode][c.class]})do group[id]=group[id]or {};for _,field in ipairs({"count","personal","weakened","personal_weakened"})do group[id][field]=(group[id][field]or 0)+(e[field]or 0)end end end
+ for _,run in ipairs(runs)do if (run.id or 0)<=(baseline.run_sequence or 0)then local c=run.context;local mode=Private.mode(c);known_bosses[c.patch]=known_bosses[c.patch]or {};known_bosses[c.patch][mode]=known_bosses[c.patch][mode]or {};known_class_bosses[c.patch]=known_class_bosses[c.patch]or {};known_class_bosses[c.patch][mode]=known_class_bosses[c.patch][mode]or {};known_class_bosses[c.patch][mode][c.class]=known_class_bosses[c.patch][mode][c.class]or {}
+  for id,e in pairs(run.boss_kills or {})do for _,group in ipairs({known_bosses[c.patch][mode],known_class_bosses[c.patch][mode][c.class]})do group[id]=group[id]or {};for _,field in ipairs({"count","personal","weakened","personal_weakened"})do group[id][field]=(group[id][field]or 0)+(e[field]or 0)end end end
  end end
  local function legacy_bosses(old,known)
   local out={};for k,v in pairs(old or {})do if type(v)=="table"and v.count~=nil then local row={label=v.label};local any=false;for _,field in ipairs({"count","personal","weakened","personal_weakened"})do row[field]=math.max(0,(v[field]or 0)-(known and known[k]and known[k][field]or 0));any=any or row[field]>0 end;if any then out[k]=row end elseif type(v)=="table"then local child=legacy_bosses(v,known and known[k]);if next(child)then out[k]=child end end end;return out
@@ -176,13 +176,17 @@ function H.rebuild(R,baseline,data,policy,read_only,pause)
    local m=replay_mission(run,R);m.failed=m.failed or {};m.legacy_controls=not c.combat_tracking_v56;local own=run.incidents and run.incidents.personal or {};for field,event in pairs({downs="knocked_down",deaths="died",pounces="dog_pounced",nets="trapper_netted",mutant_charges="mutant_charged"})do if (own[field]or 0)>0 then m.failed[event]=true end end;m.full=true;m.id=nil;m.data_before=nil;m.recalculating=true;m.record_updates={};m.enemy_updates={};m.history_recorded=nil;m.interrupted=false;m.record_credits=credits[run.id]
    r.mission=m;if imported and not (R.ranked and R.ranked(run))then r.best,r.incident_record=no_best,no_best end
    local contribution=run.contributions
+   -- each entry counts in the mode its match counts in now
+   local function as_run(e)local t={};for k,v in pairs(e)do t[k]=v end;t.private_game,t.solo=c.private_game,c.solo;return t end
    if contribution and run.id>(baseline.run_sequence or 0)then
-    for _,entry in ipairs(contribution.blo_contexts or {})do local bc=entry.context;r:rows_for(bc);r:initialize_blo_prefix(r:blo_buckets(bc));r.data.blo_weapons=r.data.blo_weapons or {};local patch=tostring(bc.patch);r.data.blo_weapons[patch]=r.data.blo_weapons[patch]or {};local child=R.new(r.data.blo_weapons[patch][bc.weapon]);child.blo_weapon_only=true;child:rows_for(bc);child:initialize_blo_prefix(child:blo_buckets(bc));r.data.blo_weapons[patch][bc.weapon]=child.data end
-    for _,entry in ipairs(contribution.increments or {})do if entry.context then r:rows_for(entry.context)end;if not unmade(r.data,entry.path)then add(r.data,entry.path,entry.amount)end end
-    for _,entry in ipairs(contribution.blo_contexts or {})do local bc=entry.context;local bucket=r:blo_buckets(bc);bucket.best=math.max(bucket.best or 0,entry.best);local child=R.new(r.data.blo_weapons[tostring(bc.patch)][bc.weapon]);child.blo_weapon_only=true;if bc.blo_variant~="melee"then child:best(bc,"blo",entry.best)end;local cb=child:blo_buckets(bc);cb.best=math.max(cb.best or 0,entry.best);r.data.blo_weapons[tostring(bc.patch)][bc.weapon]=child.data end
-    for _,entry in ipairs(H.entries(contribution,"best"))do if not (damage_reset and run.id<=damage_reset and damage_metrics[entry.name])then r:best(entry.context,entry.name,entry.value)end end
-    for _,entry in ipairs(H.entries(contribution,"armour"))do if not (damage_reset and run.id<=damage_reset)then for _,row in ipairs(r:rows_for(entry.context))do row.armour_best=row.armour_best or {};local bucket=row.armour_best[entry.armour]or {best={},sources={}};row.armour_best[entry.armour]=bucket;if entry.value>(bucket.best[entry.name]or 0)then bucket.best[entry.name]=entry.value;bucket.sources[entry.name]=clone(entry.context)end end end end
-    for i,segment in ipairs(contribution.kill_segments or {})do if i>1 then r:reset_kill_run(c)end;local kr=r:kill_run(c);for k,n in pairs(segment)do kr.current[k]=(kr.current[k]or 0)+n;kr.best[k]=math.max(kr.best[k]or 0,kr.current[k])end;for _,record in ipairs({r:mode_streak(c.patch,c.mode),r:class_mode_streak(c.patch,c.mode,c.class)})do record.current.kill_run=(record.current.kill_run or 0)+(segment.total or 0);record.best.kill_run=math.max(record.best.kill_run or 0,record.current.kill_run)end end
+    for _,entry in ipairs(contribution.blo_contexts or {})do local bc=as_run(entry.context);r:rows_for(bc);r:initialize_blo_prefix(r:blo_buckets(bc));r.data.blo_weapons=r.data.blo_weapons or {};local patch=tostring(bc.patch);r.data.blo_weapons[patch]=r.data.blo_weapons[patch]or {};local child=R.new(r.data.blo_weapons[patch][bc.weapon]);child.blo_weapon_only=true;child:rows_for(bc);child:initialize_blo_prefix(child:blo_buckets(bc));r.data.blo_weapons[patch][bc.weapon]=child.data end
+    for _,entry in ipairs(contribution.increments or {})do local p=entry.path
+     if entry.context and p[1]=="rows"and #p==3 then local rows=r:rows_for(as_run(entry.context));local row=entry.aggregate and rows[1]or rows[2];row[p[3]]=(row[p[3]]or 0)+entry.amount
+     else if entry.context then r:rows_for(as_run(entry.context))end;if not unmade(r.data,p)then add(r.data,p,entry.amount)end end end
+    for _,entry in ipairs(contribution.blo_contexts or {})do local bc=as_run(entry.context);local bucket=r:blo_buckets(bc);bucket.best=math.max(bucket.best or 0,entry.best);local child=R.new(r.data.blo_weapons[tostring(bc.patch)][bc.weapon]);child.blo_weapon_only=true;if bc.blo_variant~="melee"then child:best(bc,"blo",entry.best)end;local cb=child:blo_buckets(bc);cb.best=math.max(cb.best or 0,entry.best);r.data.blo_weapons[tostring(bc.patch)][bc.weapon]=child.data end
+    for _,entry in ipairs(H.entries(contribution,"best"))do if not (damage_reset and run.id<=damage_reset and damage_metrics[entry.name])then r:best(as_run(entry.context),entry.name,entry.value)end end
+    for _,entry in ipairs(H.entries(contribution,"armour"))do if not (damage_reset and run.id<=damage_reset)then local ec=as_run(entry.context);for _,row in ipairs(r:rows_for(ec))do row.armour_best=row.armour_best or {};local bucket=row.armour_best[entry.armour]or {best={},sources={}};row.armour_best[entry.armour]=bucket;if entry.value>(bucket.best[entry.name]or 0)then bucket.best[entry.name]=entry.value;bucket.sources[entry.name]=clone(ec)end end end end
+    for i,segment in ipairs(contribution.kill_segments or {})do if i>1 then r:reset_kill_run(c)end;local kr=r:kill_run(c);for k,n in pairs(segment)do kr.current[k]=(kr.current[k]or 0)+n;kr.best[k]=math.max(kr.best[k]or 0,kr.current[k])end;for _,record in ipairs({r:mode_streak(c.patch,Private.mode(c)),r:class_mode_streak(c.patch,Private.mode(c),c.class)})do record.current.kill_run=(record.current.kill_run or 0)+(segment.total or 0);record.best.kill_run=math.max(record.best.kill_run or 0,record.current.kill_run)end end
    elseif type(run.records)=="table"and (run.id or 0)>(baseline.run_sequence or 0)then
     -- a match saved before contributions keeps one figure per best in records, with no weapon or enemy, so they go to a row without either, after the row the match made when played;
     -- they are put in once every match is, so a newer match that reached the same figure keeps it with its weapon
@@ -212,8 +216,8 @@ function H.rebuild(R,baseline,data,policy,read_only,pause)
  -- left off rather than false
  for run,excluded in pairs(flags)do run.stats_excluded=excluded or nil end
  apply_carries(math.huge)
- for _,k in ipairs({"history_damage_reset_after","history_patch_carries","friend_tracking","friend_tracking_revision","history_policy_revision","self_leave_pending","character_names"})do r.data[k]=clone(data[k])end
- r.data.run_history=runs;r.data.run_sequence=data.run_sequence;r.data.history_rebuild_version=1;r.data.control_tracking_v55=true;r.data.counted_entries=3;return r.data
+ for _,k in ipairs({"private_mode_v1","history_damage_reset_after","history_patch_carries","friend_tracking","friend_tracking_revision","history_policy_revision","self_leave_pending","character_names"})do r.data[k]=clone(data[k])end
+ r.data.private_counted_built=Private.on();r.data.run_history=runs;r.data.run_sequence=data.run_sequence;r.data.history_rebuild_version=1;r.data.control_tracking_v55=true;r.data.counted_entries=3;return r.data
 end
 -- Records counted by a build that finds no entries under the newer names have lost every best those entries held, and a count drops
 -- every field it does not carry, this mark among them. True when a history holds such entries without the mark, and it wants counting

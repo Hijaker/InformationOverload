@@ -14,7 +14,7 @@ local X,W=D.left,D.width
 local function weapon(id)local ok,name=pcall(mod.io_weapon_name or tostring,id);return ok and type(name)=="string"and name~="Unknown weapon"and name or nil end
 local function rows_of(tracker,s,class)
  local out={};for _,row in pairs(tracker.data.rows or {})do local c=row.context
-  if c.mode==s.mode and (not s.patch or c.patch==s.patch)and (not class or c.class==class)then out[#out+1]=row end end
+  if K.mode_of(c)==s.mode and (not s.patch or c.patch==s.patch)and (not class or c.class==class)then out[#out+1]=row end end
  return out
 end
 local function best(tracker,rows,key,armour,pick)

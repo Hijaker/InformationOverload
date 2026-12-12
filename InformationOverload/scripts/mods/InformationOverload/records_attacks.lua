@@ -1,5 +1,6 @@
 -- Existing attack reducers, preserving the facade queue and dispatch.
 return function(Records,copy,key)
+local Private=(function()local P="InformationOverload/scripts/mods/InformationOverload/private_games";local mod=get_mod and get_mod("information_overload");if mod and mod.io_dofile then return mod:io_dofile(P)end;return dofile(P..".lua")end)()
 function Records:dodge(c)
     if not self:accept(c) then return end
     self.current.dodges = self.current.dodges + 1
@@ -216,8 +217,8 @@ function Records:kill_credit(c,category,ranged)
         if kind then self.mission.kill_categories=self.mission.kill_categories or {};self.mission.kill_categories[kind]=(self.mission.kill_categories[kind]or 0)+1 end
     end
     local run=self:kill_run(c)
-    local scoped=self:class_mode_streak(c.patch,c.mode,c.class);scoped.current.kill_run=(scoped.current.kill_run or 0)+1;scoped.best.kill_run=math.max(scoped.best.kill_run or 0,scoped.current.kill_run)
-    local mode_record=self:mode_streak(c.patch,c.mode)
+    local mode=Private.mode(c);local scoped=self:class_mode_streak(c.patch,mode,c.class);scoped.current.kill_run=(scoped.current.kill_run or 0)+1;scoped.best.kill_run=math.max(scoped.best.kill_run or 0,scoped.current.kill_run)
+    local mode_record=self:mode_streak(c.patch,mode)
     mode_record.current.kill_run=(mode_record.current.kill_run or 0)+1;mode_record.best.kill_run=math.max(mode_record.best.kill_run or 0,mode_record.current.kill_run)
     run.current.total=run.current.total+1
     if category=="special" or category=="elite" or category=="regular" then run.current[category]=run.current[category]+1 end
@@ -230,8 +231,9 @@ function Records:reset_kill_run(c)
     if self.mission then self.mission.replay_kill_segments=self.mission.replay_kill_segments or {{}};table.insert(self.mission.replay_kill_segments,{})end
     if not c or c.difficulty=="psykhanium" then return end
     local run=self:kill_run(c)
-    self:class_mode_streak(c.patch,c.mode,c.class).current.kill_run=0
-    self:mode_streak(c.patch,c.mode).current.kill_run=0
+    local mode=Private.mode(c)
+    self:class_mode_streak(c.patch,mode,c.class).current.kill_run=0
+    self:mode_streak(c.patch,mode).current.kill_run=0
     for stat in pairs(run.current) do run.current[stat]=0 end
     self.dirty=true
 end
