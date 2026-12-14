@@ -89,12 +89,12 @@ function R.people(run,out)
  table.sort(list,function(a,b)if (a.p.personal==true)~=(b.p.personal==true)then return a.p.personal==true end;return a.k<b.k end)
  local n,byacc=out.count or 0,out.byacc or {};out.byacc=byacc
  local function known(p,key)
-  for _,v in ipairs({p.account_id,key})do if uuid(v)and out.accounts[v:lower()]then return out.accounts[v:lower()]end end
+  local ids={p.account_id,key};for i=1,2 do local v=ids[i];if uuid(v)and out.accounts[v:lower()]then return out.accounts[v:lower()]end end
   local s=p.steam_id;if s~=nil then return out.steams[tostring(s):lower()]end
  end
  local function add(label,p,key)
   for _,f in ipairs({"name","steam_name","friend_name"})do local v=p[f];if type(v)=="string"and v~=""then out.names[v]=out.names[v]or label end end
-  for _,v in ipairs({p.account_id,key})do if uuid(v)then out.accounts[v:lower()]=out.accounts[v:lower()]or label;byacc[v:lower()]=label end end
+  local ids={p.account_id,key};for i=1,2 do local v=ids[i];if uuid(v)then out.accounts[v:lower()]=out.accounts[v:lower()]or label;byacc[v:lower()]=label end end
   local s=p.steam_id;if s~=nil then s=tostring(s):lower();if s~=""then out.steams[s]=out.steams[s]or label end end
  end
  for _,e in ipairs(list)do local label;if e.p.personal==true then label="You"else label=known(e.p,e.k);if not label then n=n+1;label="Player"..n end end;add(label,e.p,e.k)end
@@ -262,19 +262,21 @@ function R.new(d)
  local function pause(force)if force or now()-t0>R.BUDGET then coroutine.yield()end end
  local function said(text)st.said=text;if d.notify then d.notify(text)end end
  local function a()return d.adapter()end
- -- the newest matches I/O saved, by their numbers in the catalog, read as they were saved; one that will not read is passed over
+ -- the newest matches I/O saved, by their numbers in the catalog, read as they were saved; one that will not read or decode is passed over,
+ -- as the names in it could not be taken out, and an older one is taken in its place
  local function last_matches()
+  local ad=a();local people,starts=nil,{}
   local list={};for _,desc in ipairs(d.catalog and d.catalog()or {})do if type(desc)=="table"and type(desc.file)=="string"and not desc.file:lower():match("^import/")then list[#list+1]=desc end end
   table.sort(list,function(x,y)return (tonumber(x.id)or 0)>(tonumber(y.id)or 0)end)
-  local out={};for i=1,math.min(R.MATCHES+3,#list)do if #out>=R.MATCHES then break end;local bytes=a().read(list[i].file);if bytes then out[#out+1]={bytes=bytes,desc=list[i]}end end
-  return out
+  local out={};for i=1,math.min(R.MATCHES+3,#list)do if #out>=R.MATCHES then break end;local bytes=ad.read(list[i].file)
+   if bytes then local ok,v=pcall(ad.json.decode,bytes)
+    if ok and type(v)=="table"and type(v.context)=="table"then people=R.people(v,people);starts[#starts+1]=v.started_at;out[#out+1]={bytes=bytes,desc=list[i],at=v.started_at}end;pause(true)end end
+  return out,people,starts
  end
  local function make(note)
   local ad=a();local user
   local app=lua and lua.os and lua.os.getenv and lua.os.getenv("APPDATA");if type(app)=="string"then user=app:match("[Uu][Ss][Ee][Rr][Ss][/\\]([^/\\]+)")end
-  local found=last_matches();local people,starts=nil,{};pause(true)
-  -- a match that will not decode is left out, as the names in it could not be taken out
-  local good={};for _,m in ipairs(found)do local ok,v=pcall(ad.json.decode,m.bytes);if ok and type(v)=="table"and type(v.context)=="table"then people=R.people(v,people);m.at=v.started_at;starts[#starts+1]=v.started_at;good[#good+1]=m end;pause(true)end;found=good
+  local found,people,starts=last_matches();pause(true)
   local logs,why=R.session_logs(ad.list_logs and ad.list_logs()or {},starts);pause(true)
   local scrub=R.scrubber(people,user);local entries={}
   -- a part at a time, cut where no id or name can run across: at a line's end in a log, and before a quote that follows a comma in the match,
@@ -333,8 +335,9 @@ function R.new(d)
     local function read(path)local f=open(path,"rb");if not f then return nil end;local s=f:read("*a");f:close();return s end
     if exit==0 then code=R.status_of(read(head));body=read(out)end
     remove(head);remove(out)
-    -- curl that could not get through, its own TLS refused or the line cut, leaves the send to WinHTTP
-    if not code then p=nil end
+    -- curl that sent nothing, the host not found or not reached or its own TLS refused, leaves the send to WinHTTP;
+    -- any other failure may have come after the server had the report, so it is not sent again
+    if exit==6 or exit==7 or exit==35 or exit==60 then p=nil end
    end
   end
   if not p then

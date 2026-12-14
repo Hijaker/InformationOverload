@@ -7,6 +7,7 @@ local Grouping=mod:io_dofile(base.."enemy_grouping")
 local Catalog=mod:io_dofile(base.."enemy_catalog")
 local Times=mod:io_dofile(base.."mission_times")
 local Patch=mod:io_dofile(base.."game_patch")
+local Names=mod:io_dofile(base.."import_names")
 local O={}
 O.NAMES={power_di="Power DI",scores="Scores",dopamine="DOPAMINE"}
 -- richest first: a mission more than one mod saved comes in from the first of them; Scoreboard's last, as it never comes in itself
@@ -22,14 +23,9 @@ local PLAYERS=16
 -- a save made within this many seconds before a mission held began is the same mission
 O.SLACK=180
 
-local function load(path)local ok,v=pcall(require,path);if ok and type(v)=="table"then return v end end
-local function localized(key)
- if type(key)~="string"or type(Localize)~="function"then return end
- local ok,label=pcall(Localize,key)
- if ok and type(label)=="string"and label~=""and label~=key and not label:find("<unlocalized",1,true)then return label end
-end
+local load,localized=Names.load,Names.localized
 local function split(l)local t={};for v in (l..";"):gmatch("([^;]*);")do t[#t+1]=v end;return t end
-local CLASSES={veteran=true,zealot=true,psyker=true,ogryn=true,adamant=true,broker=true,cryptic=true}
+local CLASSES={veteran=true,zealot=true,psyker=true,ogryn=true,adamant=true,broker=true,cryptic=true,dauntless=true}
 local FINISHED={won=true,lost=true}
 
 function O.kind(path)
@@ -75,11 +71,10 @@ function O.own(list,account)
  return hit
 end
 -- a mission I/O records: no hub, training, Psykhanium, Expedition or survival mode
-local MODES={coop_complete_objective=true,coop=true,havoc=true}
 function O.mission(map)
  if type(map)~="string"or map:find("prologue",1,true)or map:find("psykhanium",1,true)or map:find("training",1,true)or map:find("shooting_range",1,true)or map:find("hub",1,true)or map:find("^exp_")then return false end
  local T=load("scripts/settings/mission/mission_templates");if not T or next(T)==nil then return true end
- local t=T[map];return type(t)=="table"and not t.is_hub and (t.game_mode_name==nil or MODES[t.game_mode_name]==true)
+ local t=T[map];return type(t)=="table"and not t.is_hub and (t.game_mode_name==nil or Names.MODES[t.game_mode_name]==true)
 end
 -- one mission two mods saved: the same map and result, ended within two minutes of each other
 function O.same(a,b)return a.map==b.map and a.won==b.won and math.abs(a.stop-b.stop)<=120 end
@@ -104,8 +99,8 @@ function O.time(s)
 end
 -- the patch a match from then was played on: that of the player's own latest match from before it, none of theirs imported; one from before
 -- their first, or with none to go by, goes under the unknown patch
-function O.patches(history)
- local out={};for _,run in ipairs(history or {})do local c=type(run.context)=="table"and run.context;local t=O.time(run.started_at)
+function O.patches(history,pause)
+ local out={};for i,run in ipairs(history or {})do if pause and i%200==0 then pause()end;local c=type(run.context)=="table"and run.context;local t=O.time(run.started_at)
   if t and c and run.imported==nil and type(c.patch)=="string"and c.patch~=Patch.UNKNOWN then out[#out+1]={t,c.patch}end end
  table.sort(out,function(a,b)return a[1]<b[1]end);return out
 end
@@ -119,23 +114,8 @@ function O.complete(run)
  return type(c)=="table"and CLASSES[c.class]==true and type(run.victory)=="boolean"and type(run.kills)=="number"and type(d)=="table"and type(d.total)=="number"
 end
 
-local DANGER={[1]="sedition",[2]="uprising",[3]="malice",[4]="heresy",[5]="damnation"}
-local function danger(challenge,resistance)
- local Danger=load("scripts/utilities/danger")
- if Danger and type(Danger.danger_by_difficulty)=="function"and resistance then
-  local ok,d=pcall(Danger.danger_by_difficulty,challenge,resistance)
-  if ok and type(d)=="table"and type(d.name)=="string"and d.name~="undefined"then return d.name end
- end
- if challenge==5 and resistance==5 then return "auric"end
- return DANGER[challenge]
-end
-local function modifiers(id)
- local out,maelstrom={},false;if type(id)~="string"or id==""or id=="default"or id=="nil"then return out,false end
- local t=(load("scripts/settings/circumstance/circumstance_templates")or {})[id];local ui=type(t)=="table"and t.ui or {}
- if type(ui.icon)=="string"and ui.icon:find("maelstrom",1,true)then maelstrom=true end
- local label=localized(type(t)=="table"and t.display_name or ui.display_name);if label then out[id]=label end
- return out,maelstrom
-end
+-- a save's circumstance, with its mutators, as a match played names them
+local function modifiers(id)return Names.modifiers((type(id)~="string"or id==""or id=="default"or id=="nil")and {}or {id})end
 local B64={};do local s="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";for i=1,64 do B64[s:byte(i)]=i-1 end end
 local function unbase64(s)
  local out,n,bits={},0,0
@@ -174,8 +154,10 @@ local function base_context(e,o)
   teammates={},operative_roster={},operative_identities={}}
 end
 local function new_run(e,c)
- local run={started_at=os.date("%Y-%m-%d %H:%M:%S",e.start),victory=e.won,imported={from=e.kind,source=e.kind,session=e.id,stop=e.stop,class_from=e.class_from},
-  exploded=false,failed={},players_left=0,context=c,incidents={personal={},team={},members={}}}
+ local run={started_at=os.date("%Y-%m-%d %H:%M:%S",e.start),victory=e.won,imported={from=e.kind,session=e.id,stop=e.stop},
+  exploded=false,failed={},players_left=0,context=c,incidents={personal={},team={},members={}},
+  -- a whole match as Counting and the clear rules take it, as a Power DI import from the start is
+  full=true,run_kind="full"}
  -- the length the mod saved, marked as an estimate as no clock of I/O's timed it
  if e.won and e.seconds>0 then run.completion_time={seconds=e.seconds,source=Times.ESTIMATE}end
  return run
@@ -184,18 +166,27 @@ local function bucket(reported,useful,overkill)
  return {reported=reported,useful=useful or 0,overkill=overkill or 0,unknown=math.max(0,reported-(useful or 0)-(overkill or 0))}
 end
 
+-- a DOPAMINE match's horde kills: what its total leaves once the other kinds are taken, never below 0; with any of the four missing it is not known
+function O.horde(kills,k)
+ local e,s,b=k.elite,k.special,k.boss
+ if type(kills)~="number"or type(e)~="number"or type(s)~="number"or type(b)~="number"then return nil end
+ return math.max(0,kills-e-s-b)
+end
 local function dopamine(e,o)
  local kv=e.kv;local function n(k)local v=tonumber(kv[k]);return v and v==v and v>=0 and v<math.huge and v or nil end
  local c=base_context(e,o);local class=CLASSES[kv.archetype]and kv.archetype or "unknown-class"
  c.class,c.character_name=class,kv.player_name
+ -- the player's rows are under their account, so the match names them by it too
+ if o.own then c.character=o.own end
  if kv.is_havoc=="1"and n("havoc_rank")and n("havoc_rank")>0 then c.mode="havoc";c.difficulty=tostring(math.floor(n("havoc_rank")))
- else c.difficulty=kv.is_auric=="1"and n("difficulty")==5 and "auric"or DANGER[n("difficulty")]or tostring(kv.difficulty or "unknown-difficulty")end
+ else c.difficulty=kv.is_auric=="1"and n("difficulty")==5 and "auric"or Names.danger_name(n("difficulty"))or tostring(kv.difficulty or "unknown-difficulty")end
  c.circumstance=kv.circumstance_name~="default"and kv.circumstance_name or nil
  c.modifiers=modifiers(kv.circumstance_name);if kv.is_maelstrom=="1"then c.maelstrom=true end
  local run=new_run(e,c)
  run.kills=n("kills")
  local k={};for f,key in pairs({elite="elite_kills",special="special_kills",boss="boss_kills"})do k[f]=n(key)end
- if next(k)then run.kill_categories=k end
+ -- DOPAMINE keeps no horde count, so it is worked out, with no melee and ranged split
+ if next(k)then if run.kills then k.horde=O.horde(run.kills,k)end;run.kill_categories=k end
  if n("damage")then run.damage={dot_version=1,total={all={total=n("damage")}}}end
  local downs=n("downs");if downs then run.incidents.personal.downs=downs;run.incidents.team.downs=downs;if downs>0 then run.failed.knocked_down=true end end
  -- the player's own row, under their account where the other mods' saves name it
@@ -205,11 +196,11 @@ local function dopamine(e,o)
   if kv.player_name then c.teammates[kv.player_name]=class end
   if n("damage")then
    local p={class=class,personal=true,groups={other={unknown=bucket(n("damage"))}}}
-   if n("boss_damage")then p.boss=bucket(n("boss_damage"))end
-   if n("headshots")then p.hits={weakspot=n("headshots"),critical=0}end
+   if n("boss_damage")then p.boss=bucket(n("boss_damage"),n("boss_damage"),0)end
+   if n("headshots")then p.hits={weakspot=n("headshots")}end
    local kinds={};for kind,key in pairs({horde="regular_damage",elite="elite_damage",special="special_damage",boss="boss_damage"})do if n(key)then kinds[kind]=bucket(n(key))end end
    if next(kinds)then p.kinds=kinds end
-   run.team_damage={version=1,members={[id]=p},basis="other_mods",boss_recorded=n("boss_damage")and true or nil}
+   run.team_damage={version=1,members={[id]=p},basis="other_mods"}
   end
  end
  return run
@@ -229,25 +220,32 @@ local function squad(run,text,o,pause,mates)
  local breeds={};for id,r in pairs(rows)do if GROUP[r.plugin]and (id:find("^chaos_")or id:find("^cultist_")or id:find("^renegade_"))then breeds[#breeds+1]=r end end
  table.sort(breeds,function(a,b)return a.id<b.id end)
  local catalog=Catalog.catalog and (function()local ok,v=pcall(Catalog.catalog);return ok and type(v)=="table"and v or {}end)()or {}
- local team_damage=run.team_damage or {version=1,members={},basis="other_mods"};team_damage.shield_partition=true
- local party,counts=run.party_records or {version=2,fixed_roles=true,members={}},run.enemy_kill_counts or {members={}}
+ local team_damage=run.team_damage or {version=1,members={},basis="other_mods"}
+ -- boss damage is known only where the save has its row, and on a DOPAMINE match only where DOPAMINE kept the player's too
+ local mine=mates and team_damage.members[o.own]
+ team_damage.shield_partition=(rows.boss_damage_dealt~=nil and not (mates and not (mine and mine.boss)))or nil
+ local party,counts=run.party_records or {version=2,members={}},run.enemy_kill_counts or {members={}}
+ -- melee and ranged kills are known only from the rows named after each enemy, and only where the game says how each fights
+ local roles=#breeds>0
  local stats=run.incidents
  for _,p in ipairs(players)do local a=p.account;local personal=a==o.own
   if not (mates and personal)then
    local prof=p.i and profiles[p.i]and profile(profiles[p.i])or {}
    local id=prof.character or a;local class=prof.class
-   -- a class the save's own profile gives is not one taken from a DOPAMINE copy
-   if personal then c.class=class or o.class or "unknown-class";c.character=prof.character or "unknown-character";c.character_name=p.name;if class then run.imported.class_from=nil end;class=c.class end
+   -- a class the save's own profile leaves out is taken from a DOPAMINE copy of the mission
+   if personal then c.class=class or o.class or "unknown-class";c.character=id;c.character_name=p.name;if not class and o.class then run.imported.class_from="dopamine"end;class=c.class end
    c.operative_roster[id]={name=p.name,class=class,level=prof.level,account_id=a,personal=personal,present=true}
    c.operative_identities[id]={name=p.name,class=class,human=true,personal=personal}
    if p.name and p.name~=""then c.teammates[p.name]=class or true end
-   -- kills by enemy, from the rows named after each enemy
-   local kills={total=0,boss=0,elite=0,special=0,horde_melee=0,horde_ranged=0};local by={};local typed=0
+   -- kills by enemy, from the rows named after each enemy; with none, no kind is known, not even a zero
+   local kills=#breeds>0 and {total=0,boss=0,elite=0,special=0,horde_melee=0,horde_ranged=0}or {total=0};local by={};local typed=0
    for _,r in ipairs(breeds)do local n=r.values[a]or 0
     if n>0 then local entry=catalog[r.id];local group=entry and entry.group;group=group=="horde"and "normal"or group or GROUP[r.plugin]
      local ranged=entry and entry.horde_type=="ranged"or false
      local kind=group=="normal"and (Grouping.trash_ranged(r.id,ranged)and "horde_ranged"or "horde_melee")or group
      kills[kind]=(kills[kind]or 0)+n;typed=typed+n
+     local role=group=="normal"and "trash_fixed_"or group=="elite"and "elite_"
+     if role and entry and entry.horde_type then role=role..entry.horde_type;kills[role]=(kills[role]or 0)+n elseif role then roles=false end
      local sub=Grouping.classify(r.id,group,ranged);local key=r.id..":"..tostring(sub or group)
      by[key]={enemy=r.id,label=Catalog.name(r.id),group=group,subgroup=sub,count=n}
     end
@@ -258,16 +256,15 @@ local function squad(run,text,o,pause,mates)
    party.members[id]={class=class,personal=personal,kills=kills,best={}}
    if next(by)then counts.members[id]={personal=personal,class=class,enemy_kills=by}end
    if personal then run.kills=total
-    local k={};for _,f in ipairs({"horde_melee","horde_ranged","elite","special","boss"})do if kills[f]>0 then k[f]=kills[f]end end
-    if #breeds>0 then run.kill_categories=k end
+    if #breeds>0 then local k={};for _,f in ipairs({"horde_melee","horde_ranged","elite","special","boss"})do if kills[f]>0 then k[f]=kills[f]end end;run.kill_categories=k end
    end
    -- damage: the total, what landed on health and what went past it
    local useful,over=get(a,"actual_damage_dealt"),get(a,"overkill_damage_dealt")
    local dealt=rows.damage_dealt and rows.damage_dealt.seen and rows.damage_dealt.values[a]or useful and over and useful+over
    if dealt then local tp={class=class,personal=personal,groups={other={unknown=bucket(dealt,useful,over)}}}
-    local boss=get(a,"boss_damage_dealt");if boss then tp.boss=bucket(boss,boss,0);team_damage.boss_recorded=true end
+    local boss=get(a,"boss_damage_dealt");if boss then tp.boss=bucket(boss,boss,0)end
     local ws,cr=get(a,"weakspot_damaging_hits","weakspot_hits"),get(a,"critical_damaging_hits","critical_hits")
-    if ws or cr then tp.hits={weakspot=ws or 0,critical=cr or 0};team_damage.hit_counts=true end
+    if ws or cr then tp.hits={weakspot=ws,critical=cr};team_damage.hit_counts=true end
     team_damage.members[id]=tp
     if personal then run.damage={dot_version=1,total={all={total=dealt,useful=useful,overkill=over}}}end
    end
@@ -281,6 +278,8 @@ local function squad(run,text,o,pause,mates)
   end
  end
  if next(team_damage.members)then run.team_damage=team_damage end
+ -- a squad added to a DOPAMINE match leaves it unset, as DOPAMINE does not split the player's own kills
+ party.fixed_roles=roles and not mates or nil
  run.party_records=party;if next(counts.members)then run.enemy_kill_counts=counts end
  return true
 end
@@ -288,7 +287,7 @@ local function board(e,text,o,pause)
  local m=split(text:match("^[^\r\n]*")or "")
  local challenge,resistance,havoc=tonumber(m[3]),tonumber(m[7]),tonumber(m[8])
  local c=base_context(e,o)
- if havoc and havoc>0 then c.mode="havoc";c.difficulty=tostring(math.floor(havoc))else c.difficulty=danger(challenge,resistance)or tostring(m[3]or "unknown-difficulty")end
+ if havoc and havoc>0 then c.mode="havoc";c.difficulty=tostring(math.floor(havoc))else c.difficulty=Names.danger_name(challenge,resistance)or tostring(m[3]or "unknown-difficulty")end
  c.circumstance=m[4]~="default"and m[4]~=""and m[4]~="nil"and m[4]or nil
  local mods,maelstrom=modifiers(m[4]);c.modifiers=mods;c.maelstrom=maelstrom or nil
  local run=new_run(e,c)
@@ -305,7 +304,8 @@ function O.convert(e,text,o,pause)
  if e.kind=="dopamine"then local run=dopamine(e,o)
   -- the player's own kills stand in the party's records beside the teammates', as DOPAMINE gives them
   if run and o.own and type(o.squad)=="string"then local k=run.kill_categories or {}
-   run.party_records={version=2,fixed_roles=true,members={[o.own]={class=run.context.class,personal=true,kills={total=run.kills or 0,boss=k.boss or 0,elite=k.elite or 0,special=k.special or 0,horde_melee=0,horde_ranged=0},best={}}}}
+   -- DOPAMINE gives no horde split, so the player's horde count is read from the match's kill_categories, not saved here as zero
+   run.party_records={version=2,members={[o.own]={class=run.context.class,personal=true,kills={total=run.kills or 0,boss=k.boss or 0,elite=k.elite or 0,special=k.special or 0},best={}}}}
    if squad(run,o.squad,o,pause,true)then run.imported.squad_from="scoreboard"else run.party_records=nil end
   end
   return run

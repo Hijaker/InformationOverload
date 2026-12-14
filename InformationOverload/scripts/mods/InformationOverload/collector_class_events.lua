@@ -2,8 +2,9 @@
 return function(mod,api,C,D)
     local local_unit,extension,field,identity,breed=D.local_unit,D.extension,D.field,D.identity,D.breed
     local crystalline,live_context,invoke,is_enemy=D.crystalline,D.context,D.invoke,D.is_enemy
-    local WeaponTemplate,HyperCritical,Haymaker=D.WeaponTemplate,D.HyperCritical,D.Haymaker
-    local hyper_report,haymaker_report,pbb_unit
+    local WeaponTemplate,HyperCritical=D.WeaponTemplate,D.HyperCritical
+    local hyper_report,pbb_unit
+    local function pack(...) return {n=select("#",...),...} end
     local hyper_mission;local hyper_seen=setmetatable({},{__mode="k"})
     local function hyper_register(unit,profile)
         local m=api.tracker().mission;if not m then return end
@@ -11,26 +12,15 @@ return function(mod,api,C,D)
         local info=identity(unit);if not info or info.class~="broker"then return end
         return HyperCritical.register(m,info.id,profile,info.personal)
     end
-    hyper_report=function(profile,target,attacker,result,attack_type,critical,measurement)
+    hyper_report=function(profile,target,attacker,result,attack_type,critical)
         local m=api.tracker().mission;if not m then return end
         if hyper_mission~=m then hyper_mission=m;hyper_seen=setmetatable({},{__mode="k"})end
         if not HyperCritical.signature(profile,result,attack_type,critical)or not target or hyper_seen[target]then return end
         local info=identity(attacker);if not info or info.class~="broker"then return end
         local p=type(info.player.profile)=="function"and info.player:profile()
         local row=hyper_register(attacker,p);if not row or not row.selected then return end
-        local b=breed(target);if not b or b.is_boss or b.tags and (b.tags.monster or b.tags.captain)then return end
-        hyper_seen[target]=true;row.kills=row.kills+1;HyperCritical.contribution(row,measurement)
-    end
-    local haymaker_mission;local haymaker_seen=setmetatable({},{__mode="k"})
-    haymaker_report=function(profile,target,attacker,result,kind,measurement)
-        local m=api.tracker().mission;if not m then return end
-        if haymaker_mission~=m then haymaker_mission=m;haymaker_seen=setmetatable({},{__mode="k"})end
-        if not target or haymaker_seen[target]or not Haymaker.signature(profile,result,kind)then return end
-        local info=identity(attacker);if not info then return end
-        if not Haymaker.equipped(extension(attacker,"buff_system"))then return end
-        local b=breed(target);local tags=b and b.tags or {}
-        if not b or b.is_boss or tags.monster or tags.captain or tags.ogryn or tags.cultist_captain then return end
-        haymaker_seen[target]=true;Haymaker.record(m,info.id,info.personal,measurement)
+        if not HyperCritical.counts(breed(target))then return end
+        hyper_seen[target]=true;row.kills=row.kills+1
     end
     local function report_class_events(profile,target,attacker,damage,result)
         if attacker==local_unit() and profile and profile.name=="plasma_overheat" and crystalline(attacker) and is_enemy(target) then
@@ -65,9 +55,9 @@ return function(mod,api,C,D)
             local name = buff._template_name or (buff._template and buff._template.name)
             if name == "ogryn_ranged_stance" and context and context.unit == local_unit() then pbb_unit = context.unit end
         end)
-        local result = {func(buff, ...)}
+        local result = pack(func(buff, ...))
         pbb_unit = previous
-        return unpack(result)
+        return unpack(result,1,result.n)
     end
     local function install_ammo_hooks()
     mod:hook("Buff", "destroy", pbb_destroy)
@@ -76,7 +66,7 @@ return function(mod,api,C,D)
     local Ammo = require("scripts/utilities/ammo")
     mod:hook(Ammo, "add_to_all_slots_flat", function(func, unit, amount, ...)
         local before;if unit == pbb_unit then invoke(function()before = ammo_snapshot(unit)end)end
-        local result = {func(unit, amount, ...)}
+        local result = pack(func(unit, amount, ...))
         if before then invoke(function()
             for _, sample in pairs(before) do
                 local c = live_context(nil, "ranged", sample.template)
@@ -88,10 +78,11 @@ return function(mod,api,C,D)
                 end
             end
         end) end
-        return unpack(result)
+        return unpack(result,1,result.n)
     end)
     end
     return {hyper_register=hyper_register,hyper_report=hyper_report,
-        haymaker_report=haymaker_report,report=report_class_events,
-        install_ammo_hooks=install_ammo_hooks}
+        report=report_class_events,
+        install_ammo_hooks=install_ammo_hooks,
+        forget=function(unit)if unit then hyper_seen[unit]=nil end end}
 end

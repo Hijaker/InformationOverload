@@ -1,5 +1,5 @@
--- SoloPlay's matches, kept in a history of their own that nothing counts. Match History lists them under Private alone, each by a key
--- of its own, as SoloPlay's numbers are not the main history's
+-- SoloPlay's matches. New ones are saved in the main history and count as private games; those from before that sit in a history of
+-- their own until the SoloPlay move takes them across, and Match History lists those under Private by a key of their own
 local S={}
 function S.key(id)return "solo:"..tostring(id)end
 function S.id(key)local n=type(key)=="string"and key:match("^solo:(%d+)$");return n and tonumber(n)or nil end
@@ -22,30 +22,37 @@ function S.alone(run)
  for name in pairs(type(c.teammates)=="table"and c.teammates or {})do if name~=c.character_name and not tostring(name):find("[BOT]",1,true)then return false end end
  return true
 end
-local function whole(v)if type(v)~="table"then return v end;local mt=getmetatable(v);if mt and mt.io_materialize then v=mt.io_materialize(v)end;local t={};for k,x in pairs(v)do t[k]=whole(x)end;return t end
 local function same(a,b)local x,y=a.context or {},b.context or {};return tostring(a.started_at)==tostring(b.started_at)and x.mission_name==y.mission_name and x.character==y.character end
 -- a run begun as SoloPlay handed the next mission on, inside a SoloPlay match on the same map by the same character that began before it
--- with no other begun between and at most an hour and a half before, is that match seen twice, and only leaves the main history
+-- with no other match begun between and had not ended when it began, is that match seen twice, and only leaves the main history.
+-- with no end time kept, at most an hour and a half after it began
 local function secs(t)local y,m,d,h,mi,s=tostring(t):match("^(%d+)-(%d+)-(%d+) (%d+):(%d+):(%d+)");if not y then return 0 end;y,m=tonumber(y),tonumber(m);if m<3 then y,m=y-1,m+12 end
  return ((365*y+math.floor(y/4)-math.floor(y/100)+math.floor(y/400)+math.floor((153*(m-3)+2)/5)+tonumber(d))*24+tonumber(h))*3600+tonumber(mi)*60+tonumber(s)end
-local function inside(list,run)local c=run.context or {};local at=tostring(run.started_at or "");if at==""then return false end;local best
- for _,s in ipairs(list)do local t=tostring(s.started_at or "");if t~=""and t<=at and (not best or t>tostring(best.started_at))then best=s end end
- local x=best and best.context or {};return best~=nil and x.mission_name==c.mission_name and x.character==c.character and secs(at)-secs(best.started_at)<=5400 end
--- SoloPlay matches an older build saved in the main history as public Havoc move to SoloPlay's history, as data only, as a SoloPlay match
--- left part way is saved; one already there, from a backup restored, only leaves the main history. How many left it
+local function inside(pool,hosts,skip,run)local c=run.context or {};local at=tostring(run.started_at or "");if at==""then return false end;local best
+ for _,s in ipairs(pool)do local t=tostring(s.started_at or "");if s~=run and not skip[s]and t~=""and t<=at and (not best or t>tostring(best.started_at))then best=s end end
+ if not (best and hosts[best])then return false end
+ local x=best.context or {};if x.mission_name~=c.mission_name or x.character~=c.character then return false end
+ local ct=type(best.completion_time)=="table"and tonumber(best.completion_time.seconds)
+ return secs(at)-secs(best.started_at)<=(ct or 5400)
+end
+-- SoloPlay matches an older build saved in the main history as public Havoc become SoloPlay matches where they are, counted as private
+-- games, one with no result an early-leave loss; one already among SoloPlay's, in either history, only leaves the main history. How many changed
 function S.repair(main,solo)
- local hist=type(main)=="table"and main.run_history;if type(hist)~="table"or type(solo)~="table"then return 0 end
+ local hist=type(main)=="table"and main.run_history;if type(hist)~="table"then return 0 end
  local picked={};for i,run in ipairs(hist)do if S.alone(run)then picked[#picked+1]=i end end
  if not picked[1]then return 0 end
- solo.run_history=solo.run_history or {}
+ local known,hosts,pool={},{},{}
+ for _,s in ipairs(type(solo)=="table"and solo.run_history or {})do known[#known+1]=s;hosts[s]=true;pool[#pool+1]=s end
+ for _,run in ipairs(hist)do pool[#pool+1]=run;if type(run.context)=="table"and run.context.solo then known[#known+1]=run;hosts[run]=true end end
+ local gone,skip={},{}
  for _,i in ipairs(picked)do local run=hist[i];local there=false
-  for _,s in ipairs(solo.run_history)do if same(s,run)then there=true;break end end
-  if not there and inside(solo.run_history,run)then there=true end
-  if not there then local copy=whole(run);copy.context.solo=true;copy.data_only=true;copy.stats_excluded=nil;copy.private_counted=nil
-   if copy.victory~=true then copy.interrupted=true end
-   solo.run_sequence=(solo.run_sequence or 0)+1;copy.id=solo.run_sequence;solo.run_history[#solo.run_history+1]=copy end
+  for _,s in ipairs(known)do if same(s,run)then there=true;break end end
+  if not there and inside(pool,hosts,skip,run)then there=true end
+  if there then gone[#gone+1]=i;skip[run]=true
+  else run.context.solo=true;run.stats_excluded=nil;run.private_counted=nil;run.data_only=nil
+   if run.victory==nil then run.victory=false;run.interrupted=true;run.run_kind="early_leave"end end
  end
- for k=#picked,1,-1 do table.remove(hist,picked[k])end
+ for k=#gone,1,-1 do table.remove(hist,gone[k])end
  return #picked
 end
 return S

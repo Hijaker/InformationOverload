@@ -1,9 +1,9 @@
 -- Damage adapters share one collector's live state and original dependency order.
-local DOT_CATEGORY={bleeding="Bleed",burning="Burn",phosphor_burning="Burn",warpfire="Soulblaze",toxin_variant_1="Toxin",toxin_variant_2="Toxin",toxin_variant_3="Toxin"}
+local DOT_CATEGORY={bleeding="Bleed",burning="Burn",phosphor_burning="Burn",warpfire="Soulblaze",toxin_variant_1="Toxin",toxin_variant_2="Toxin",toxin_variant_3="Toxin",dauntless_holy_damage="Sanctification"}
 return function(mod,api,C,Timeline,mission_time)
     local Blitz=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/blitz_sources")
     local WeaponExplosions=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/weapon_explosions")
-    local DPS,TestDamage
+    local DPS
     local Compact,Party,PartyWeapon,local_unit,breed,Armor,member,Grouping,last_enemy_attack
     local BossIdentity,extension,EnemyCatalog,Context,Measurements,Loadouts,WeaponTemplate,invoke,is_enemy,enemy_display
     local party_kill,collect_team_damage
@@ -16,19 +16,20 @@ return function(mod,api,C,Timeline,mission_time)
         return m.combat_timeline,t
     end
     mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/kill_streaks").install(
-        mod,api,C,Timeline,timeline,function()return local_unit()end,function(unit)return member(unit)end)
+        mod,api,C,Timeline,timeline,function()return local_unit()end)
     local dps_mission,dps_state
     local function ensure_dps()
         local m=api.tracker().mission;if not m then return end
         if dps_mission~=m then dps_mission=m;dps_state=m.psyk_dps or DPS.new();if m.context.difficulty=="psykhanium"then m.psyk_dps=dps_state end end
         return m
     end
-    local function dps_report(profile,target,attacker,damage,result,kind,measurement)
+    local function dps_report(profile,target,attacker,damage,result,kind)
         local m=ensure_dps();if not m or attacker~=local_unit()or m.context.difficulty~="psykhanium"then return end
         local b=target and breed(target);local armour=target and Armor.armor_type(target,b,nil,kind)or "unknown"
-        if armour~="void_shield"then DPS.hit(dps_state,C.clock,damage,measurement and measurement.useful,TestDamage.category({profile=profile and profile.name,category=kind}))end
+        if armour~="void_shield"then DPS.hit(dps_state,C.clock,damage)end
     end
-    function C:dps_snapshot()return dps_state end
+    -- a Psykhanium session just reset reads its own empty counter, not the last session's, before its first hit
+    function C:dps_snapshot()local m=api.tracker().mission;if m and m.context and m.context.difficulty=="psykhanium"then ensure_dps()end;return dps_state end
     local party_mission,party_state;local weapon_info=setmetatable({},{__mode="k"})
     local function party(m)
      if party_mission~=m then party_mission=m;party_state=Party.new(m.party_records,m.enemy_kill_counts);weapon_info=setmetatable({},{__mode="k"})end
@@ -37,17 +38,15 @@ return function(mod,api,C,Timeline,mission_time)
     end
     local function party_weapon(m,unit,id)
      local info=unit and weapon_info[unit];if info then return info end
-     local spawner=Managers.state and Managers.state.player_unit_spawn;local player=unit and spawner and spawner.owner and spawner:owner(unit)
-     if not player then for _,p in pairs(Managers.player and Managers.player.players and Managers.player:players()or {})do if p.player_unit==unit then player=p;break end end end
+     local player=Context.player_of(unit)
      local profile=player and player.profile and player:profile();if not profile then return {}end
      local loadout=profile.loadout or {};local snapshot=(m.context.operative_loadouts or {})[id]or Loadouts.weapon_names(profile)
      info={melee=snapshot.melee,ranged=snapshot.ranged,melee_template=WeaponTemplate.weapon_template_from_item(loadout.slot_primary),ranged_template=WeaponTemplate.weapon_template_from_item(loadout.slot_secondary)}
      if unit then weapon_info[unit]=info end;return info
     end
-    local NO_TAGS={}
     local function enemy_kind(b)
-     if not b then return nil end;local tags=b.tags or NO_TAGS
-     return (b.is_boss or tags.monster or tags.captain)and "boss"or tags.special and "special"or tags.elite and "elite"or "horde"
+     if not b then return nil end;local group=EnemyCatalog.group(b)
+     return group=="normal"and "horde"or group
     end
     local damage_mission,damage_state
     -- the 0:00 the squad's minutes count from: the mission's own, or for a rejoin, which saw no start, that of the part it rejoins and is merged
@@ -72,11 +71,11 @@ return function(mod,api,C,Timeline,mission_time)
      -- a client's kill report can leave the enemy out; the kill still counts, unsorted
      if not target then local id,class,personal=member(attacker);if id and Party.kill(party(m),{actor=id,class=class,personal=personal,target={}})then api.tracker().dirty=true;if attacker~=local_unit()then Compact.kill(compact(m),id,now_ms())end end;return end
      local enemy,b=is_enemy(target);if not enemy then return end;local id,class,personal=member(attacker);if not id then return end
-     local kind=enemy_kind(b);if kind=="horde"then kind=Grouping.trash_ranged(b.name,b.ranged,last_enemy_attack[target])and "horde_ranged"or "horde_melee"end
-     local group=kind=="horde_ranged"or kind=="horde_melee";group=group and "normal"or kind
+     local group=enemy_kind(b);if group=="horde"then group="normal"end
      local kill_id,kill_label=b.name,EnemyCatalog.name(b.name)
      if group=="boss"then local resolved,label=BossIdentity.identify(target,b,extension);kill_id=resolved or kill_id;kill_label=label or kill_label end
-     if Party.kill(party(m),{actor=id,class=class,personal=personal,target=target,kind=kind,fixed_kind=group=="normal"and (b.ranged and "trash_fixed_ranged"or "trash_fixed_melee")or group=="elite"and (b.ranged and "elite_ranged"or "elite_melee")or nil,enemy=kill_id,label=kill_label,group=group,subgroup=Grouping.classify(kill_id,group,b.ranged,last_enemy_attack[target])})then api.tracker().dirty=true;if attacker~=local_unit()then Compact.kill(compact(m),id,now_ms())end end
+     local kind,fixed_kind,subgroup=Grouping.kill_kinds(kill_id,group,b.ranged,last_enemy_attack[target])
+     if Party.kill(party(m),{actor=id,class=class,personal=personal,target=target,kind=kind,fixed_kind=fixed_kind,enemy=kill_id,label=kill_label,group=group,subgroup=subgroup})then api.tracker().dirty=true;if attacker~=local_unit()then Compact.kill(compact(m),id,now_ms())end end
     end
     local function party_hit(m,id,class,personal,target,attacker,profile,damage,attack_type,category,armour,enemy_name,result)
      if result=="died"then party_kill(target,attacker)end
@@ -168,9 +167,10 @@ return function(mod,api,C,Timeline,mission_time)
         if m and party_mission==m and party_state then m.party_records,m.enemy_kill_counts=Party.export(party_state);party_state=nil;party_mission=nil;weapon_info=setmetatable({},{__mode="k"})end
         if m and m==damage_mission and damage_state then m.team_damage=Compact.results(damage_state);damage_state=nil;damage_mission=nil end
     end
-    local function update_dps()if ensure_dps()then DPS.update(dps_state,C.clock)end end
-    local function install_health_hooks(watch_prophet)
+    local function install_health_hooks(watch_prophet,forget)
+    local function reused(unit)if not unit then return end;forget(unit);if party_state then party_state.killed[unit]=nil end end
     mod:hook_safe("HuskHealthExtension","init",function(health,ctx,unit)
+        invoke(reused,unit)
         watch_prophet(health,ctx,unit)
         invoke(function()
             local hp=health.current_health and health:current_health();local maximum=health.max_health and health:max_health()
@@ -178,6 +178,7 @@ return function(mod,api,C,Timeline,mission_time)
         end)
     end)
     mod:hook_safe("HealthExtension","init",function(health,ctx,unit,data)
+        invoke(reused,unit)
         watch_prophet(health,ctx,unit)
         invoke(function()local hp=data and data.health;if unit and type(hp)=="number"and hp>0 then spawn_health[unit]={hp=hp,maximum=hp,mission=Managers.state and Managers.state.mission}end end)
     end)
@@ -200,8 +201,8 @@ return function(mod,api,C,Timeline,mission_time)
         if not m and (party_mission or damage_mission)then finish_compact(party_mission or damage_mission)end
         if m and party_mission~=m then party(m)end
     end
-    local function bind_dps(counter,damage)
-        DPS,TestDamage=counter,damage
+    local function bind_dps(counter)
+        DPS=counter
     end
     local function bind_squad(D)
         Compact,Party,PartyWeapon=D.Compact,D.Party,D.PartyWeapon
@@ -212,7 +213,7 @@ return function(mod,api,C,Timeline,mission_time)
     end
     return {timeline=timeline,dps_report=dps_report,party_kill=party_kill,kill_minute=kill_minute,
         collect_team_damage=collect_team_damage,weapon_report=weapon_report,finish_compact=finish_compact,
-        update_dps=update_dps,install_health_hooks=install_health_hooks,
+        install_health_hooks=install_health_hooks,
         checkpoint_party=checkpoint_party,checkpoint_damage=checkpoint_damage,
         refresh_squad=refresh_squad,bind_dps=bind_dps,bind_squad=bind_squad}
 end

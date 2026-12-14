@@ -46,6 +46,17 @@ function T.merge(into,from)
   if (seen[k]or 0)>0 then seen[k]=seen[k]-1 else into.boons[#into.boons+1]={wave=b.wave,name=b.name}end end
  return into
 end
+-- once: a Trial an older build saved under Non-Havoc, on the Trials' map at a danger difficulty, becomes a Trial; training never has one. How many moved
+local DANGER={sedition=true,uprising=true,malice=true,heresy=true,damnation=true,auric=true}
+function T.repair(data)
+ if type(data)~="table"or data.mortis_mode_v1 then return 0 end
+ local moved=0
+ for _,run in ipairs(type(data.run_history)=="table"and data.run_history or {})do local c=type(run)=="table"and run.context
+  if type(c)=="table"and c.mode=="non-havoc"and c.mission_name=="psykhanium"and DANGER[c.difficulty]then c.mode="mortis";moved=moved+1 end
+ end
+ data.mortis_mode_v1=true
+ return moved
+end
 function T.install(mod,api,invoke)
  local live={}
  local function surviving()
@@ -77,6 +88,13 @@ function T.install(mod,api,invoke)
  end
  function T.family(id)local name=surviving()and lookup("hordes_build_families",id);local t=name and trial();if t then t.family=name end end
  function T.island(id)local name=surviving()and lookup("hordes_island_names",id);local t=name and trial();if t then t.island=name end end
+-- a host gets none of those RPCs for its own player: the boon, the family and the island come from the server's own calls
+ local function hosting(m,player)local players=Managers.player
+  return type(m._is_hosting_client)=="function"and m:_is_hosting_client()and players and player~=nil and player==players:local_player_safe(1)end
+ function T.hosted_boon(m,player,id)if not hosting(m,player)then return end
+  local g=m._game_mode;T.boon(id,g and type(g.get_last_wave_completed)=="function"and g:get_last_wave_completed()or 0)end
+ function T.hosted_family(m,player,family)local ids=NetworkLookup and NetworkLookup.hordes_build_families;if ids and hosting(m,player)then T.family(ids[family])end end
+ function T.hosted_island(g)local ids=NetworkLookup and NetworkLookup.hordes_island_names;if ids and g._is_server and type(g._island_selected)=="string"then T.island(ids[g._island_selected])end end
  function T.update()
   local m=api.tracker().mission;if not m or type(m.context)~="table"or m.context.mode~="mortis"or not surviving()then return end
   local t=trial();if t then progress(t)end
@@ -92,10 +110,13 @@ function T.install(mod,api,invoke)
   if type(M)~="table"or M.io_trials==T then return end;M.io_trials=T
   if type(M.rpc_client_mission_buffs_buff_received)=="function"then mod:hook_safe(M,"rpc_client_mission_buffs_buff_received",function(_,_,id,wave)invoke(T.boon,id,wave)end)end
   if type(M.rpc_client_mission_buffs_family_received)=="function"then mod:hook_safe(M,"rpc_client_mission_buffs_family_received",function(_,_,id)invoke(T.family,id)end)end
+  if type(M.notify_buff_given_to_player)=="function"then mod:hook_safe(M,"notify_buff_given_to_player",function(m,player,id)invoke(T.hosted_boon,m,player,id)end)end
+  if type(M._notify_buff_family_given_to_player)=="function"then mod:hook_safe(M,"_notify_buff_family_given_to_player",function(m,player,family)invoke(T.hosted_family,m,player,family)end)end
  end)
  mod:hook_require("scripts/managers/game_mode/game_modes/game_mode_survival",function(G)
   if type(G)~="table"or G.io_trials==T then return end;G.io_trials=T
   if type(G.rpc_client_hordes_set_selected_island)=="function"then mod:hook_safe(G,"rpc_client_hordes_set_selected_island",function(_,_,id)invoke(T.island,id)end)end
+  if type(G.select_random_island)=="function"then mod:hook_safe(G,"select_random_island",function(g)invoke(T.hosted_island,g)end)end
  end)
 end
 return T

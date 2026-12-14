@@ -17,9 +17,9 @@ local function note(cv,x,y,text)cv:text(text,x,y,1100,24,14,C.muted,"left",D.fon
 return function(view,cv,popup)
  local tracker=view:_tracker();local m=view.model
  if not tracker or not m or m.empty then view:_card(cv,D.left,D.row2,D.width,92,"No Missions Recorded Yet");return end
- view:_scope(cv,popup,m,nil,true)
+ view:_scope(cv,popup,m,true,true)
  local s=view.scope;local mode=s.mode;local mn=P.mode_names[mode]or ""
- local t=P.team(tracker,s.patch,mode)
+ local t=P.team(tracker,s.patch,mode,s.all_patches)
  view.io_team_tab=view.io_team_tab or "bosses";local tab=view.io_team_tab
  local name="Bosses";for _,e in ipairs(TABS)do if e[1]==tab then name=e[2]end end
  view.io_crumbs={{"Team",tab~="bosses"and function()view.io_team_tab="bosses"end or nil},{name}}
@@ -42,6 +42,7 @@ return function(view,cv,popup)
     local cy=col[c];view:_card(cv,x2[c],cy,D.col,h,p.name);cv.z=5;view:_rows(cv,x2[c],cy+45,D.col,p.rows);col[c]=cy+h+10
    end
    y=math.max(col[1],col[2])
+   if (t.more or 0)>0 then note(cv,102,y,t.more==1 and "1 other teammate has fewer clutch wins and is not listed."or t.more.." other teammates have fewer clutch wins and are not listed.");y=y+26 end
    if t.quiet>0 then note(cv,102,y,t.quiet==1 and "1 other teammate has no clutch wins and is not listed."or t.quiet.." other teammates have no clutch wins and are not listed.")end
   end
  else
@@ -50,7 +51,7 @@ return function(view,cv,popup)
   if open then
    for _,r in ipairs(t.fun)do add("row",r[1],r[2],r[3])end
    add("head","Leave Abuse")
-   if not t.named then local n=0;for _,e in ipairs(t.leave)do n=n+(tonumber(e[2]:match("^%d+"))or 0)end;add("row","Leaves To Escape",tostring(n));add("note","Names are hidden while Name Leave Abusers is off in Settings › Display.")
+   if not t.named then add("row","Leaves To Escape",tostring(t.leave_total));add("note","Names are hidden while Name Leave Abusers is off in Settings › Display.")
    elseif #t.leave==0 then add("note","No leave abuse recorded.")else for _,e in ipairs(t.leave)do add("row",e[1],e[2])end end
    add("head","Clutch By Bot")
    if #t.bots==0 then add("note","No clutches by bots recorded.")else for _,e in ipairs(t.bots)do add("row",e[1],e[2])end end

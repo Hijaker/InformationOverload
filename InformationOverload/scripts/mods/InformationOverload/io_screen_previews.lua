@@ -36,7 +36,7 @@ local function emblem(x,y,hw,hh,c)local n=16
 function DRAW.charselect()
  crect(105,322,625,613,CS_FRAME);crect(115,330,605,595,CS_LIST)
  ctext("Friends Online  0",146,367,4.6,CS_GREY,"start");ctext("Strike Team  1/4",686,367,4.6,CS_GREY,"end")
- for i,o in ipairs({{"Kassia","Salvage Lord","Psyker - 30"},{"Mord","Salvage Lord","Hive Scum - 30"},{"Venn","Salvage Lord","Veteran - 30"},{"Ksen","Salvage Lord","Zealot - 18"},{"Dross"}})do
+ for i,o in ipairs({{"Kassia","Salvage Lord","Psyker - 30"},{"Mord","Salvage Lord","Zealot - 30"},{"Venn","Salvage Lord","Veteran - 30"},{"Ksen","Salvage Lord","Psyker - 18"},{"Dross"}})do
   local y=392+(i-1)*114;local h=i==5 and 72 or 112
   if i==3 then crect(120,y,583,h,CS_ROW)end
   crect(143,y+8,37,h-16,CS_RANK);crect(185,y+6,87,h-12,CS_PORT);head(185,y+6,87,h-12)
@@ -69,7 +69,7 @@ function DRAW.charselect()
 end
 local function social_panel()
  rect(16,14,346,244,BG.social,SEL)
- text("Your Record On This Operative",26,30,9,LABEL);text("Lily",26,48,15,VALUE);text("Psyker · 212 Games On File, 30 Oct 2026",26,61,8,LABEL)
+ text("Your Record On This Operative",26,30,9,LABEL);text("Ksen",26,48,15,VALUE);text("Psyker · 212 Games On File, 30 Oct 2026",26,61,8,LABEL)
  for _,e in ipairs({{"Games","212",26},{"Wins","146",138},{"Win Rate","68.9%",250}})do rect(e[3]-4,68,106,38,TINT);text(e[1],e[3],80,8,LABEL);text(e[2],e[3],100,17,VALUE)end
  for _,x in ipairs({22,134,246})do rect(x,110,106,118,SHADE)end
  text("Win Rate By Difficulty",26,122,8,LABEL)
@@ -91,7 +91,7 @@ local function screen(k,x0,y0,y0p)
  local function sy(y)return y0p+(y-y0)*k end
  return function(x,y,w,h,c,edge)rect(sx(x),sy(y),w*k,h*k,c,edge)end,function(s,x,y,size,c,align)text(s,sx(x),sy(y),size,c,align)end,sx,sy
 end
--- Squad Social: the Strike Team with the second operative, Lily, hovered, and the record panel in the friends list's place
+-- Squad Social: the Strike Team with the second operative, Ksen, hovered, and the record panel in the friends list's place
 local SK=346/1668;local SY0P=14+(247-750*SK)/2
 local srect,stext,ssx,ssy=screen(SK,167,238,SY0P)
 local SQ_PANEL,SQ_INSET,SQ_METAL,SQ_FACE=rgba(38,52,38,.95),rgba(10,14,10,.85),rgba(110,112,104),rgba(138,138,128)
@@ -100,7 +100,7 @@ function DRAW.social()
  for i,y in ipairs({298,402})do local on=i==2
   srect(187,y,500,84,on and rgba(70,85,62,.6)or rgba(52,66,50,.6),on and GOLD or SQ_METAL);srect(192,y+6,66,72,rgba(58,58,52))
   cv:circle(ox+ssx(225)*SX,oy+(ssy(y+6)+72*SK*.36)*SY,66*SK*.2*math.min(SX,SY),SQ_FACE);srect(201,y+54,48,24,SQ_FACE)
-  local who=i==1 and {"HijaKer","Ogryn"}or {"Lily","Psyker"}
+  local who=i==1 and {"Dross","Ogryn"}or {"Ksen","Psyker"}
   stext(who[1],276,y+40,6,rgba(228,228,218),"start");stext(who[2],276,y+66,4.5,rgba(150,160,140),"start")
  end
  for _,y in ipairs({506,610})do srect(187,y,500,84,SQ_INSET,SQ_METAL)end
@@ -179,13 +179,13 @@ function DRAW.board()
  for i,d in ipairs({{"Reaper",3,260},{"Dreg Gunner",2,173},{"Scab Shooter",1,87},{"Poxburster",1,87}})do local y=868+(i-1)*28
   btext(d[1],1478,y,3.5,B_WHITE,"start");brect(1640,y-12,d[3],8,i<4 and B_BAR or nil,i==4 and B_BAR or nil);btext(tostring(d[2]),1935,y,3.5,B_WHITE,"end")end
  brect(1455,985,503,115,rgba(0,0,0),B_RULE);btext("Won Here With",1478,1016,3.5,B_GREY,"start")
- for i,w in ipairs({{"Lily","Zealot","3–0"},{"SandSnake","Veteran","2–1"}})do local y=1048+(i-1)*30
+ for i,w in ipairs({{"Mord","Zealot","3–0"},{"Venn","Veteran","2–1"}})do local y=1048+(i-1)*30
   btext(w[1],1478,y,3.5,B_WHITE,"start");btext(w[2],1640,y,3.5,B_GREY,"start");btext(w[3],1935,y,3.5,B_WHITE,"end")end
 end
 -- Squad Cards with Extra Stats, laid out as scoreboard_draw's own, their 950 by 486 shrunk into the picture, with example figures; each row's top
 -- figure gold, Downs and Deaths never
 local QK=346/950;local QY=42+(190-486*QK)/2;local QRULE=rgba(60,78,57,.6)
-local SQUAD={{"Kassia Venn","Veteran","61,204",.34,{"8,412","612","1,036","412","343","41","28","0","290","53","0","0"},true},
+local SQUAD={{"Venn","Veteran","61,204",.34,{"8,412","612","1,036","412","343","41","28","0","290","53","0","0"},true},
  {"Brother Mord","Zealot","54,880",.31,{"12,880","1,184","488","388","331","37","19","1","300","31","1","0"}},
  {"Ksen","Psyker","40,112",.22,{"4,120","803","597","290","243","25","22","0","150","93","0","0"}},
  {"Dross","Ogryn","22,301",.12,{"9,960","241","352","175","153","12","9","1","140","13","2","1"}}}

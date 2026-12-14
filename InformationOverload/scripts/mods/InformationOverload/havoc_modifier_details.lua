@@ -25,7 +25,7 @@ local cards = {
     },
     bolstering_minions_01 = {
         "When a marked enemy dies, enemies within 4 m can gain stacking damage resistance.",
-        "Damage reduction from first stack to maximum applied",
+        "Damage reduction from first stack to maximum applied:",
         "Common enemies 10% → 40%  ·  Specialists 6% → 24%",
         "Elites 5% → 20%  ·  Monstrosities 3% → 12%  ·  Captains 2% → 8%",
     },
@@ -42,8 +42,6 @@ local cards = {
         "The mission adds small waves of enemies and uses the Traitor Guard faction.",
     },
 }
-cards.mutator_moebian_21st = cards.mutator_havoc_armored_infected
-cards.havoc_mutator_encroaching_garden = cards.mutator_encroaching_garden
 
 local skin_chances = {
     "50% · Bulwarks, Reapers, Poxbursters, Dreg Gunners, Scab Gunners, Scab Plasma Gunners",
@@ -112,64 +110,64 @@ local function rank_groups(a, templates, schedule, highest)
         if v then add(percent(v), fmt) end
     end
     group("Players")
-    add(tier("reduce_health_and_wounds", health), "Max Health reduced by %d%%")
-    add(tier("reduce_toughness", toughness), "Base Toughness reduced by %d")
-    add(tier("reduce_toughness_regen", toughness_regen), "Toughness regenerates %d%% more slowly")
+    add(tier("reduce_health_and_wounds", health), "Max Health reduced by %d%%.")
+    add(tier("reduce_toughness", toughness), "Base Toughness reduced by %d.")
+    add(tier("reduce_toughness_regen", toughness_regen), "Toughness regenerates %d%% more slowly.")
     local ammo = value("ammo_pickup_modifier", "ammo_pickup_modifier")
-    if ammo then add(percent(1 - ammo), "Ammo pickups give %d%% less ammo") end
+    if ammo then add(percent(1 - ammo), "Ammo pickups give %d%% less ammo.") end
     local quell = tier("havoc_vent_speed_reduction", quell_time)
-    if quell then add(percent(1 - 1 / quell), "Peril quell speed reduced by %d%%") end
+    if quell then add(percent(1 - 1 / quell), "Peril quell speed reduced by %d%%.") end
 
     group("Hordes, roaming enemies, and objectives")
     local horde_hp = value("buff_horde", "modify_horde_health")
     local horde_mass = value("buff_horde", "modify_horde_hit_mass")
     if horde_hp and horde_mass then
-        add(percent(horde_hp), "Horde enemies have %d%% increased Health and %d%% increased hit mass", percent(horde_mass))
+        add(percent(horde_hp), "Horde enemies have %d%% increased Health and %d%% increased hit mass.", percent(horde_mass))
     end
-    pct("horde_spawn_rate_increase", "horde_spawn_rate_modifier", "Horde frequency increased by %d%%")
-    pct("terror_event_point_increase", "terror_event_point_modifier", "Objective encounters have %d%% increased enemy budget")
+    pct("horde_spawn_rate_increase", "horde_spawn_rate_modifier", "Horde frequency increased by %d%%.")
+    pct("terror_event_point_increase", "terror_event_point_modifier", "Objective encounters have %d%% increased enemy budget.")
     local elites = value("more_elites", "add_more_elites")
     local ogryns = value("more_ogryns", "add_more_ogryns")
     elites = elites or ogryns
     if elites == 1 then
-        rows[#rows + 1] = "Roaming Elites doubled per zone (examples: 6–8 → 12–16 or 20 → 40)"
+        rows[#rows + 1] = "Roaming Elites doubled per zone (examples: 6–8 → 12–16 or 20 → 40)."
     elseif elites then
-        add(percent(elites), "Roaming Elite limit increased by %d%% (example: 20 → %d)", math.ceil(20 * (1 + elites)))
+        add(percent(elites), "Roaming Elite limit increased by %d%% (example: 20 → %d).", math.ceil(20 * (1 + elites)))
     end
     if ogryns then
-        add(percent(ogryns), "Roaming Ogryn limit increased by %d%% (example: 5 → %d)", math.ceil(5 * (1 + ogryns)))
+        add(percent(ogryns), "Roaming Ogryn limit increased by %d%% (example: 5 → %d).", math.ceil(5 * (1 + ogryns)))
     end
 
     group("Enemy attacks")
-    add(tier("melee_minion_attack_speed", melee_speed), "Melee attack speed increased by %d%%")
-    pct("melee_minion_power_level_buff", "melee_minion_power_level_modifier", "Melee damage increased by %d%%")
+    add(tier("melee_minion_attack_speed", melee_speed), "Melee attack speed increased by %d%%.")
+    pct("melee_minion_power_level_buff", "melee_minion_power_level_modifier", "Melee damage increased by %d%%.")
     local cor = tier("melee_minion_permanent_damage", corruption)
-    add(cor, "Corruption from melee hits increased by %d%% (Poxwalkers: 25%% → %d%%)", 25 + (cor or 0))
+    add(cor, "Corruption from melee hits increased by %d%% (Poxwalkers: 25%% → %d%%).", 25 + (cor or 0))
     add(tier("ranged_minion_attack_speed", ranged_speed),
-        "Ranged enemies attack %d%% faster and fire %g× as many shots per burst", tier("ranged_minion_attack_speed", burst))
+        "Ranged enemies attack %d%% faster and fire %g× as many shots per burst.", tier("ranged_minion_attack_speed", burst))
 
     group("Elites, Specialists, and Monstrosities")
     local elite_hp = value("buff_elites", "modify_elite_health")
     local special_hp = value("buff_specials", "modify_special_health")
     if elite_hp and elite_hp == special_hp then
-        add(percent(elite_hp), "Elite and Specialist Health increased by %d%%")
+        add(percent(elite_hp), "Elite and Specialist Health increased by %d%%.")
     else
-        if elite_hp then add(percent(elite_hp), "Elite Health increased by %d%%") end
-        if special_hp then add(percent(special_hp), "Specialist Health increased by %d%%") end
+        if elite_hp then add(percent(elite_hp), "Elite Health increased by %d%%.") end
+        if special_hp then add(percent(special_hp), "Specialist Health increased by %d%%.") end
     end
-    pct("buff_monsters", "modify_monster_health", "Monstrosity Health increased by %d%%")
+    pct("buff_monsters", "modify_monster_health", "Monstrosity Health increased by %d%%.")
     local specials = value("more_alive_specials", "add_max_alive_specials")
     local effective_resistance = resistance and resistance + (highest and 1 or 0)
     local base_specials = effective_resistance and specialist_limit[math.min(effective_resistance, #specialist_limit)]
     if specials then
-        if base_specials then add(base_specials, "Specialists alive at once: %d → %d", base_specials + specials)
-        else add(specials, "Up to %d more Specialists alive at once") end
+        if base_specials then add(base_specials, "Specialists alive at once: %d → %d.", base_specials + specials)
+        else add(specials, "Up to %d more Specialists alive at once.") end
     end
     local monsters = value("buff_monsters", "add_num_monsters")
     local base_monsters = challenge and monster_limit[math.min(challenge, #monster_limit)]
     if monsters then
-        if base_monsters then add(base_monsters, "Maximum Monstrosity encounters: %d → %d", base_monsters + monsters)
-        else add(monsters, "Up to %d additional Monstrosity encounters") end
+        if base_monsters then add(base_monsters, "Maximum Monstrosity encounters: %d → %d.", base_monsters + monsters)
+        else add(monsters, "Up to %d additional Monstrosity encounters.") end
     end
     for _, section in ipairs(groups) do
         if #section[2] > 0 then return groups end
@@ -182,13 +180,16 @@ function M.groups(modifier, assignment, templates, schedule)
         return rank_groups(assignment, templates, schedule, id == "mutator_highest_difficulty")
             or {{nil, {modifier.desc or "", "Assignment-wide modifier values are unavailable."}}}
     end
-    if id == "mutator_havoc_tougher_skin" or id == "mutator_havoc_skin" then
+    if id == "mutator_havoc_tougher_skin" then
         local rank = assignment.rank
         local rows = {rank and string.format("Affected enemies take %d%% less ranged damage at Havoc %d.", 90 - rank, rank)
             or "Affected enemies take less ranged damage."}
         return {{nil, rows}, {"Spawn chances", skin_chances}}
     end
     if cards[id] then return {{nil, cards[id]}} end
+    -- a modifier with no card still shows the game's own description, or its title alone where it has none
+    if type(modifier.desc) == "string" and modifier.desc ~= "" then return {{nil, {modifier.desc}}} end
+    if type(modifier.title) == "string" and modifier.title ~= "" then return {{nil, {}}} end
 end
 
 return M

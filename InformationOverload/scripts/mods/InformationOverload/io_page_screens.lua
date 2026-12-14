@@ -9,8 +9,8 @@ local C,F=D.c,D.font
 local LIST={
  {id="charselect",name="Character Select",place="Main Menu",icon="charselect",desc="When at the character select screen, each operative gets a service record of recorded stats."},
  {id="social",name="Squad Social",place="Mourningstar",icon="social",desc="When using the social menu you can hover over squad members to see stats I/O might have for them."},
- {id="board",name="Mission Board",place="Mourningstar",icon="board",desc="When at mission board, hover over a mission to see a briefing for that level."},
- {id="havoc",name="Havoc Board",place="Mourningstar",icon="havoc_board",desc="A complete redesign for the Havoc menu. See other IO users missions and vote for each one you want to play."},
+ {id="board",name="Mission Board",place="Mourningstar",icon="board",desc="When at the mission board, hover over a mission to see a briefing for that level."},
+ {id="havoc",name="Havoc Board",place="Mourningstar",icon="havoc_board",desc="A complete redesign for the Havoc menu. See other I/O users' missions and vote for each one you want to play."},
  {id="scoreboard",name="Scoreboard",place="Mission",icon="scoreboard",desc="An in mission scoreboard, simple but effective. Comes in a few customisable styles."},
  {id="tracker",name="Tracker",place="Mission",icon="speed",desc="Tracks basic mission stats much like a scoreboard but with focus on the level rather than the players themselves."},
  {id="endscreen",name="End Screen",place="Mission",icon="endscreen",desc="A mission breakdown, viewable at the end of mission debriefing."}}

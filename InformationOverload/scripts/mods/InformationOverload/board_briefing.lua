@@ -6,6 +6,7 @@ local Records=mod:io_dofile(base.."records")
 local Imported=mod:io_dofile(base.."imported_records")
 local Times=mod:io_dofile(base.."mission_times")
 local I=mod:io_dofile(base.."player_identity")
+local Name=mod:io_dofile(base.."display_name")
 local B={}
 -- laid out in the mockup's own pixels, a 504 by 975 box over the 483-wide details column at 2000 wide
 B.W,B.H=504,975
@@ -18,11 +19,14 @@ local MONTHS={"Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov",
 local DIFFS={sedition="Sedition",uprising="Uprising",malice="Malice",heresy="Heresy",damnation="Damnation",auric="Auric"}
 local function day(ts)local _,m,d=tostring(ts or ""):match("^(%d%d%d%d)%-(%d%d)%-(%d%d)");return m and tonumber(d).." "..MONTHS[tonumber(m)]or DASH end
 function B.diff(c)local l=Overview.diff_label(c);if l:find(" Maelstrom$")then return "Maelstrom"end;return l end
-local function cls(id)return Overview.class_names[id]or Records.class_name(id)end
+local cls=Overview.class_name
 local function clear(run,basis)local c=run.context;local t=Times.build({run},c.mode,basis,true)[tostring(c.difficulty)];t=t and t[c.mission_name];if t then return t.completion_time.seconds,t.completion_time.source=="backend"end end
 -- the timed wins set side by side: the server's times where any are recorded, the mission clock's only where none are
-local function timed(runs)local backend=false;for _,r in ipairs(runs)do if r.won and r.time and r.backend then backend=true end end
+function B.timed(runs)local backend=false;for _,r in ipairs(runs)do if r.won and r.time and r.backend then backend=true end end
  local out={};for _,r in ipairs(runs)do if r.won and r.time and r.backend==backend then out[#out+1]=r end end;return out end
+local timed=B.timed
+-- the run with the most damage; a match imported from Power DI is never the best, unless Imported Matches Count For Records is on
+function B.best_damage(runs)local top;for _,r in ipairs(runs)do if r.dmg and r.ranked and (not top or r.dmg>top.dmg)then top=r end end;return top end
 -- the player's own useful damage, as Most Damage In A Mission counts it, so none for a match with no squad tally
 local function damage(run)return (Records.run_useful(run))end
 function B.clock(s)s=math.floor(s);return string.format("%d:%02d",math.floor(s/60),s%60)end
@@ -55,19 +59,19 @@ local function events(run)
   local entry=catalog[s.enemy]or {};local group=s.group or entry.group or "unknown"
   if group=="unknown"or s.enemy=="unknown_cause"or tostring(s.label):lower()=="unknown cause"then out[#out+1]={nil,"unknown",e.outcome}
   else local sub=s.subgroup or G.classify(s.enemy,group,entry.horde_type=="ranged"or s.horde_type=="ranged",s.attack_type)
-   out[#out+1]={E.name(s.label or s.enemy),KIND[group]or (sub=="ranged"and "ranged"or "melee"),e.outcome}end
+   out[#out+1]={E.label(E.name(s.label or s.enemy)),KIND[group]or (sub=="ranged"and "ranged"or "melee"),e.outcome}end
  end end
  return out
 end
-local function mate(c,id,p)return type(p)=="table"and not p.personal and tostring(id)~=tostring(c.character)and I.key(p)end
+-- a teammate's name cleaned as every other screen's, down the chain past any that clean to nothing
+local function mate_name(p)return Name.person(p,"Steam Name Unavailable")end
 -- every counted mission by map, newest first, and each teammate's record with you over all maps; read once per history, with the ids the history ties to a Steam id learned first
 function B.index(tracker)
  I.learn(tracker.data);local maps,people={},{}
  for _,run in ipairs(Overview.runs(tracker))do local c=run.context;local key=c.mission_name
   if key then local l=maps[key];if not l then l={};maps[key]=l end;l[#l+1]=run end
-  local seen,slot={},run.victory and 1 or 2
-  for _,set in ipairs({c.operative_roster or {},I.team_accounts(tracker.data,c)})do for id,p in pairs(set)do local k=mate(c,id,p)
-   if k and not seen[k]then seen[k]=true;local x=people[k];if not x then x={0,0};people[k]=x end;x[slot]=x[slot]+1 end end end
+  local slot=run.victory and 1 or 2
+  for _,t in ipairs(I.teammates(tracker.data,c))do local x=people[t[1]];if not x then x={0,0};people[t[1]]=x end;x[slot]=x[slot]+1 end
  end
  return {maps=maps,people=people,tracker=tracker}
 end
@@ -78,8 +82,8 @@ function B.map(index,key,basis)
  local byp,mates={},{}
  for _,run in ipairs(list)do local c=run.context;local ev=events(run);local time,backend=clear(run,basis)
   m.runs[#m.runs+1]={date=day(run.started_at),diff=B.diff(c),cls=cls(c.class),won=run.victory==true,time=time,backend=backend,dmg=damage(run),imported=run.imported~=nil,ranked=Imported.ranked(run),est=Times.estimate(run)~=nil,tracked=ev~=nil,events=ev or {},partial=run.full==false}
-  if run.victory then for _,set in ipairs({c.operative_roster or {},I.team_accounts(index.tracker.data,c)})do for id,p in pairs(set)do local k=mate(c,id,p)
-   if k and not byp[k]then local x={who=p.steam_name or p.friend_name or p.name or "Steam Name Unavailable",cls=p.class and cls(p.class)or DASH,all=index.people[k]or {0,0}};byp[k]=x;mates[#mates+1]=x end end end end
+  if run.victory then for _,t in ipairs(I.teammates(index.tracker.data,c))do local k,p=t[1],t[2]
+   if not byp[k]then local x={who=mate_name(p),cls=p.class and cls(p.class)or DASH,all=index.people[k]or {0,0}};byp[k]=x;mates[#mates+1]=x end end end
  end
  table.sort(mates,function(a,b)if a.all[1]~=b.all[1]then return a.all[1]>b.all[1]end;if a.all[2]~=b.all[2]then return a.all[2]<b.all[2]end
   local x,y=a.who:lower(),b.who:lower();if x~=y then return x<y end;return a.who<b.who end)
@@ -109,7 +113,8 @@ local function verdict(m)
   if l>0 then local n2=by[k][1];segs[2]={" "..k.." has won "..(n2==2 and "both of its runs"or "all "..word(n2).." of its runs"),bold=true};segs[3]={" here."}end;break end end
  return segs
 end
--- what downs you here: the lead line, the four commonest causes and the rest, in the mockup's words
+-- what downs you here: the lead line, the four commonest causes and the rest, in the mockup's words; causes holds every known cause
+-- with its kind, most first, and unknown the downs with no known cause
 function B.downs(m)
  local tracked=0;local ev={}
  for _,r in ipairs(m.runs)do if r.tracked then tracked=tracked+1;for _,e in ipairs(r.events)do ev[#ev+1]=e end end end
@@ -118,18 +123,24 @@ function B.downs(m)
  if #ev==0 then d.none="Nothing downed you here in "..(tracked==1 and "the tracked run"or "the "..word(tracked).." tracked runs").."."return d end
  local byKind,byLabel,labels,unknown={},{},{},0
  for _,e in ipairs(ev)do if e[1]then byKind[e[2]]=(byKind[e[2]]or 0)+1;local b=byLabel[e[1]];if not b then b={n=0,kind=e[2]};byLabel[e[1]]=b;labels[#labels+1]=e[1]end;b.n=b.n+1 else unknown=unknown+1 end end
+ local downs=0;for _,e in ipairs(ev)do if e[3]=="down"then downs=downs+1 end end
+ local noun=downs==#ev and "downs"or downs==0 and "deaths"or "downs and deaths"
  local kinds={};for i,k in ipairs(ORDER)do if byKind[k]then kinds[#kinds+1]={k,i}end end
  table.sort(kinds,function(a,b)if byKind[a[1]]~=byKind[b[1]]then return byKind[a[1]]>byKind[b[1]]end;return a[2]<b[2]end)
  local top=kinds[1]and kinds[1][1];local tied={}
  if top then for _,k in ipairs(kinds)do if byKind[k[1]]==byKind[top]then tied[k[1]]=true;tied[#tied+1]=k[1]end end end
- if not top then d.head="Unknown Cause.";d.line=#ev==1 and "Your one "..(ev[1][3]=="down"and "down"or "death").." here was from an unknown cause."or "All "..#ev.." of your downs and deaths here were from an unknown cause."
+ if not top then d.head="Unknown Cause.";d.line=#ev==1 and "Your one "..(ev[1][3]=="down"and "down"or "death").." here was from an unknown cause."or "All "..#ev.." of your "..noun.." here were from an unknown cause."
  elseif #tied>1 then d.head="No Single Cause.";local p={};for _,k in ipairs(tied)do p[#p+1]=byKind[k].." "..KINDS[k][2]end;d.line=table.concat(p,", ").."."
- else d.head=KINDS[top][1];d.line=byKind[top].." of your "..#ev.." downs and deaths here "..(byKind[top]==1 and "was "or "were ")..KINDS[top][2].."."end
+ else d.head=KINDS[top][1]
+  if #ev==1 then d.line="Your one "..(ev[1][3]=="down"and "down"or "death").." here was "..KINDS[top][2].."."
+  elseif #ev==2 and byKind[top]==2 then d.line="Both of your "..noun.." here were "..KINDS[top][2].."."
+  else d.line=byKind[top].." of your "..#ev.." "..noun.." here "..(byKind[top]==1 and "was "or "were ")..KINDS[top][2].."."end
+ end
  table.sort(labels,function(a,b)local x,y=byLabel[a],byLabel[b];if x.n~=y.n then return x.n>y.n end
   local tx,ty=tied[x.kind]and 1 or 0,tied[y.kind]and 1 or 0;if tx~=ty then return tx>ty end;local la,lb=a:lower(),b:lower();if la~=lb then return la<lb end;return a<b end)
  local max=labels[1]and byLabel[labels[1]].n or 1
- d.bars={};d.rest={};local other=false
- for i,lab in ipairs(labels)do local b=byLabel[lab]
+ d.bars={};d.rest={};d.causes={};d.unknown=unknown;local other=false
+ for i,lab in ipairs(labels)do local b=byLabel[lab];d.causes[i]={lab,b.n,b.kind,tied[b.kind]==true}
   if i<=4 then d.bars[#d.bars+1]={lab,b.n,b.n/max,tied[b.kind]==true};if not tied[b.kind]then other=true end end
  end
  if #labels>4 then local one=true;for i=5,#labels do if byLabel[labels[i]].n~=1 then one=false end end
@@ -147,9 +158,8 @@ function B.stats(m)
  for _,r in ipairs(list)do sum=sum+r.time;est=est or r.est;if not best or r.time<best.time then best=r end end
  if best then cells[#cells+1]={"Best Clear",B.time_text(best),best.diff.." · "..best.date,gold=true}
   if #list>1 then cells[#cells+1]={"Average Clear",B.time_text({est=est},sum/#list),"Of "..#list.." Timed Wins"}end end
- -- a match imported from Power DI is never the best, unless Imported Matches Count For Records is on
- local top;for _,r in ipairs(m.runs)do if r.dmg and r.ranked and (not top or r.dmg>top.dmg)then top=r end end
- if top then cells[#cells+1]={"Best Damage",num(top.dmg),top.cls.." · "..top.date.." · "..(top.won and "Won"or "Lost"),gold=true}end
+ local top=B.best_damage(m.runs)
+ if top then cells[#cells+1]={"Best Damage",num(top.dmg),top.cls.." · "..top.date.." · "..(top.won and "Won"or "Lost"),gold=true,short=top.date.." · "..(top.won and "Won"or "Lost")}end
  if #cells%2==1 then cells[#cells].wide=true end
  return cells
 end
@@ -189,68 +199,66 @@ function B.layout(m,bd,rows,air,ms,nrun)
  local function hd(y,a,b)text(a,X,y,CW,17,14,C.grey);if b then text(b,X,y,CW,17,14,C.grey,MED,"right")end;return y+17 end
  rect(0,0,W,H,C.gap,0)
  local runs=m.runs;local groups={}
- if rows.main then
-  local function head(y)
-   y=y+9+8*air;local t=cut(m.base,23,MED,CW,ms);local tw=ms(t,23,MED);text(t,X,y,tw,27,23,C.white)
-   if m.desig and tw+9<CW then text(cut(m.desig,17,MED,CW-tw-9,ms),X+tw+9,y+2,CW-tw-9,27,17,C.grey)end;y=y+27
-   local sub={};if m.type then sub[#sub+1]=m.type end;if m.zone then sub[#sub+1]=m.zone end
-   if #sub>0 then text(cut(table.concat(sub," · "),15.5,MED,CW,ms),X,y,CW,20,15.5,C.grey);y=y+20 end
-   return y+8+8*air
-  end
-  local function strip(y)
-   local h=30+8*air;local n=#runs;text(n..(n==1 and " Run"or " Runs"),2,y,121,h,16,C.white,MED,"center");rect(123,y,2,h,C.rule,2)
-   -- oldest of the last thirty on the left, as the run list reads upwards
-   local k=math.min(n,30);local sx=143;local sw=W-2-18-sx;local w=(sw-4*(k-1))/k;local sy=y+(h-8)/2
-   for i=1,k do local r=runs[k-i+1];local x=sx+(i-1)*(w+4);if r.won then rect(x,sy,w,8,C.bar)else outline(x,sy,w,8,C.bar)end end
-   return y+h
-  end
-  local stats=pad(function(y)
-   local cells=B.stats(m);local i=1;local first=true
-   while cells[i]do if not first then y=y+10+10*air end;first=false
-    local row={cells[i]};if not cells[i].wide and cells[i+1]then row[2]=cells[i+1]end;i=i+#row
-    local rh=0;for j,c in ipairs(row)do local x,w=X,c.wide and CW or 229;if j==2 then x,w=X+229+23,206 end
-     text(c[1],x,y,w,17,14,C.grey);text(cut(c[2],34,BOLD,w,ms),x,y+17,w,39,34,c.gold and C.gold or C.white,BOLD)
-     local h=56;if c[3]then text(cut(c[3],14,MED,w,ms),x,y+56,w,17,14,C.grey);h=73 end;rh=math.max(rh,h)end
-    if row[2]then rect(X+229,y,2,rh,C.rule,2)end;y=y+rh
-   end
-   return y
-  end)
-  groups[#groups+1]={head,strip,stats}
-  local g2={}
-  if bd then local at={};for _,r in ipairs(runs)do if r.diff==bd then at[#at+1]=r end end
-   if #at>0 then local w,l=record(at)
-    g2[#g2+1]=function(y)
-     y=y+10+10*air;local iy=y+4.5
-     -- the scene's chevrons, each stroke laid down in small squares close enough to read as one line
-     for _,p in ipairs({{3,4,13,15,3,26},{14,4,24,15,14,26},{25,8,31,15,25,22}})do for s=0,1 do
-      local x1,y1,x2,y2=p[1+s*2],p[2+s*2],p[3+s*2],p[4+s*2];local n=math.ceil(math.max(math.abs(x2-x1),math.abs(y2-y1))/.4)
-      for t=0,n do rect(X+x1+(x2-x1)*t/n-1.6,iy+y1+(y2-y1)*t/n-1.6,3.2,3.2,C.icon)end end end
-     text("Your Record "..(bd=="Maelstrom"and "In "or "At ")..bd,X+50,y,CW-50,17,14,C.grey);text(w.." Won, "..l.." Lost",X+50,y+17,CW-50,22,17,C.white)
-     return y+39+10+10*air
-    end
-   end
-  end
-  local vs=verdict(m);for _,sg in ipairs(vs)do sg.size=16.5;sg.font=sg.bold and MED or REG;sg.c=sg.bold and C.white or C.grey end
-  g2[#g2+1]=pad(function(y)return para(vs,y,21)end)
-  groups[#groups+1]=g2
-  local timedbest,tb,dmgbest;for _,r in ipairs(timed(runs))do if not timedbest or r.time<timedbest then timedbest,tb=r.time,r.backend end end
-  for _,r in ipairs(runs)do if r.dmg and r.ranked and (not dmgbest or r.dmg>dmgbest)then dmgbest=r.dmg end end
-  local lit=false;for _,r in ipairs(runs)do if r.diff==bd then lit=true end end
-  groups[#groups+1]={pad(function(y)
-   y=hd(y,"Runs, Newest First",lit and bd.." Highlighted"or nil)+4
-   for i=1,math.min(#runs,nrun or #runs)do local r=runs[i];local rh=24+8*air;local on=r.diff==bd
-    if on then for s=0,9 do rect(2+s*50,y,50,rh,rgba(88,106,89,.42-(.34*(s+.5)/10)),2)end end
-    if r.won then rect(X,y+(rh-9)/2,9,9,C.bar)else outline(X,y+(rh-9)/2,9,9,C.bar)end
-    local dim=on and C.white or C.grey
-    text(r.date,X+16,y,58,rh,15,dim);text(r.diff,X+74,y,92,rh,15,C.white);local cl=cut(r.cls,15,MED,152,ms);text(cl,X+166,y,152,rh,15,dim)
-    if r.partial then text("Partial",X+166+ms(cl,15,MED)+6,y,ms("Partial",15,MED),rh,15,C.rule)end
-    text(r.won and (r.time and B.time_text(r)or "Won")or "Lost",X+318,y,56,rh,15,r.time and r.time==timedbest and r.backend==tb and C.gold or C.white,MED,"right")
-    text(r.dmg and num(r.dmg)or DASH,X+374,y,84,rh,15,r.dmg and r.dmg==dmgbest and r.ranked and #runs>1 and C.gold or C.white,MED,"right")
-    y=y+rh
-   end
-   return y
-  end)}
+ local function head(y)
+  y=y+9+8*air;local t=cut(m.base,23,MED,CW,ms);local tw=ms(t,23,MED);text(t,X,y,tw,27,23,C.white)
+  if m.desig and tw+9<CW then text(cut(m.desig,17,MED,CW-tw-9,ms),X+tw+9,y+2,CW-tw-9,27,17,C.grey)end;y=y+27
+  local sub={};if m.type then sub[#sub+1]=m.type end;if m.zone then sub[#sub+1]=m.zone end
+  if #sub>0 then text(cut(table.concat(sub," · "),15.5,MED,CW,ms),X,y,CW,20,15.5,C.grey);y=y+20 end
+  return y+8+8*air
  end
+ local function strip(y)
+  local h=30+8*air;local n=#runs;text(n..(n==1 and " Run"or " Runs"),2,y,121,h,16,C.white,MED,"center");rect(123,y,2,h,C.rule,2)
+  -- oldest of the last thirty on the left, as the run list reads upwards
+  local k=math.min(n,30);local sx=143;local sw=W-2-18-sx;local w=(sw-4*(k-1))/k;local sy=y+(h-8)/2
+  for i=1,k do local r=runs[k-i+1];local x=sx+(i-1)*(w+4);if r.won then rect(x,sy,w,8,C.bar)else outline(x,sy,w,8,C.bar)end end
+  return y+h
+ end
+ local stats=pad(function(y)
+  local cells=B.stats(m);local i=1;local first=true
+  while cells[i]do if not first then y=y+10+10*air end;first=false
+   local row={cells[i]};if not cells[i].wide and cells[i+1]then row[2]=cells[i+1]end;i=i+#row
+   local rh=0;for j,c in ipairs(row)do local x,w=X,c.wide and CW or 229;if j==2 then x,w=X+229+23,206 end
+    text(c[1],x,y,w,17,14,C.grey);text(cut(c[2],34,BOLD,w,ms),x,y+17,w,39,34,c.gold and C.gold or C.white,BOLD)
+    local h=56;if c[3]then local sub=c.short and ms(c[3],14,MED)>w and c.short or c[3];text(cut(sub,14,MED,w,ms),x,y+56,w,17,14,C.grey);h=73 end;rh=math.max(rh,h)end
+   if row[2]then rect(X+229,y,2,rh,C.rule,2)end;y=y+rh
+  end
+  return y
+ end)
+ groups[#groups+1]={head,strip,stats}
+ local g2={}
+ if bd then local at={};for _,r in ipairs(runs)do if r.diff==bd then at[#at+1]=r end end
+  if #at>0 then local w,l=record(at)
+   g2[#g2+1]=function(y)
+    y=y+10+10*air;local iy=y+4.5
+    -- the scene's chevrons, each stroke laid down in small squares close enough to read as one line
+    for _,p in ipairs({{3,4,13,15,3,26},{14,4,24,15,14,26},{25,8,31,15,25,22}})do for s=0,1 do
+     local x1,y1,x2,y2=p[1+s*2],p[2+s*2],p[3+s*2],p[4+s*2];local n=math.ceil(math.max(math.abs(x2-x1),math.abs(y2-y1))/.4)
+     for t=0,n do rect(X+x1+(x2-x1)*t/n-1.6,iy+y1+(y2-y1)*t/n-1.6,3.2,3.2,C.icon)end end end
+    text("Your Record "..(bd=="Maelstrom"and "In "or "At ")..bd,X+50,y,CW-50,17,14,C.grey);text(w.." Won, "..l.." Lost",X+50,y+17,CW-50,22,17,C.white)
+    return y+39+10+10*air
+   end
+  end
+ end
+ local vs=verdict(m);for _,sg in ipairs(vs)do sg.size=16.5;sg.font=sg.bold and MED or REG;sg.c=sg.bold and C.white or C.grey end
+ g2[#g2+1]=pad(function(y)return para(vs,y,21)end)
+ groups[#groups+1]=g2
+ local timedbest,tb,dmgbest;for _,r in ipairs(timed(runs))do if not timedbest or r.time<timedbest then timedbest,tb=r.time,r.backend end end
+ dmgbest=B.best_damage(runs);dmgbest=dmgbest and dmgbest.dmg
+ local lit=false;for _,r in ipairs(runs)do if r.diff==bd then lit=true end end
+ groups[#groups+1]={pad(function(y)
+  y=hd(y,"Runs, Newest First",lit and bd.." Highlighted"or nil)+4
+  for i=1,math.min(#runs,nrun or #runs)do local r=runs[i];local rh=24+8*air;local on=r.diff==bd
+   if on then for s=0,9 do rect(2+s*50,y,50,rh,rgba(88,106,89,.42-(.34*(s+.5)/10)),2)end end
+   if r.won then rect(X,y+(rh-9)/2,9,9,C.bar)else outline(X,y+(rh-9)/2,9,9,C.bar)end
+   local dim=on and C.white or C.grey
+   text(r.date,X+16,y,58,rh,15,dim);text(r.diff,X+74,y,92,rh,15,C.white);local cl=cut(r.cls,15,MED,152-(r.partial and 6+ms("Partial",15,MED)or 0),ms);text(cl,X+166,y,152,rh,15,dim)
+   if r.partial then text("Partial",X+166+ms(cl,15,MED)+6,y,ms("Partial",15,MED),rh,15,C.rule)end
+   text(r.won and (r.time and B.time_text(r)or "Won")or "Lost",X+318,y,56,rh,15,r.time and r.time==timedbest and r.backend==tb and C.gold or C.white,MED,"right")
+   text(r.dmg and num(r.dmg)or DASH,X+374,y,84,rh,15,r.dmg and r.dmg==dmgbest and r.ranked and #runs>1 and C.gold or C.white,MED,"right")
+   y=y+rh
+  end
+  return y
+ end)}
  local d=rows.downs and B.downs(m)
  if d then groups[#groups+1]={pad(function(y)
   y=hd(y,"What Downs You Here",d.tracked.." Of "..d.of..(d.of==1 and " Run"or " Runs").." Tracked")
@@ -288,13 +296,13 @@ function B.layout(m,bd,rows,air,ms,nrun)
   rect(0,top,W,2,C.rule,2);rect(0,y-2,W,2,C.rule,2);rect(0,top+2,2,y-top-4,C.rule,2);rect(W-2,top+2,2,y-top-4,C.rule,2)
   y=(gi==#groups and stop or y)+gap
  end
- return ops,#groups>0 and y-gap or 0,#groups
+ return ops,y-gap
 end
 -- the loosest spacing that still fits, as the scene's fill() does, and only as many runs as fit when even the tightest does not
 function B.fit(m,bd,rows,ms)
- local function try(a,n)local ops,h,g=B.layout(m,bd,rows,a,ms,n);return h<=B.H,ops,g,h end
- local ok,ops,g=try(1);if g==0 then return nil end;if ok then return ops end
- local n=#m.runs;local fits,_,_,h=try(0,n)
+ local function try(a,n)local ops,h=B.layout(m,bd,rows,a,ms,n);return h<=B.H,ops,h end
+ local ok,ops=try(1);if ok then return ops end
+ local n=#m.runs;local fits,_,h=try(0,n)
  -- a run row is 24 high at the tightest, so the overflow says how many to drop
  if not fits then n=math.max(3,n-math.ceil((h-B.H)/24));while n>3 and not try(0,n)do n=n-1 end end
  local lo,hi=0,1

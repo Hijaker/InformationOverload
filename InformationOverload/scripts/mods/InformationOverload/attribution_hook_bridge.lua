@@ -1,5 +1,5 @@
 -- Combine attribution observers with collector hooks before registering them in DMF.
-return function(owner)
+return function(owner,active)
  local entries={};local B={}
  local function get(class,method)
   local methods=entries[class];if not methods then methods={};entries[class]=methods end
@@ -18,6 +18,7 @@ return function(owner)
   -- DMF supplies the next callback. Bind once, rebuilding only if that callback changes.
   local previous_func,chain
   return function(func,...)
+   if active and not active()then return core(func,...)end
    if func~=previous_func then
     previous_func=func
     chain=function(...)return core(func,...)end
@@ -41,7 +42,7 @@ return function(owner)
  function B.install_remaining()
   for class,methods in pairs(entries)do for method,e in pairs(methods)do
    if #e>0 and not e.installed then
-    e.installed=true;if #e==1 then owner:hook(class,method,e[1])else owner:hook(class,method,combined(e,function(func,...)return func(...)end))end
+    e.installed=true;owner:hook(class,method,combined(e,function(func,...)return func(...)end))
    end
   end end
  end

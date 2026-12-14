@@ -4,7 +4,7 @@ local Overview=mod:io_dofile("InformationOverload/scripts/mods/InformationOverlo
 local Warm=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/warm_parts")
 local S={KEY="psyk_summary_v1"}
 -- Raise it when an update counts differently; a summary saved under another number is counted again.
-S.COUNT_VERSION=2
+S.COUNT_VERSION=3
 local ARMOUR={"unarmored","armored","berserker","super_armor","resistant","disgustingly_resilient"}
 local function copy(v)if type(v)~="table"then return v end;local t={};for k,x in pairs(v)do t[k]=copy(x)end;return t end
 S.copy=copy
@@ -20,8 +20,8 @@ function S.hits(run)
  for _,a in ipairs(ARMOUR)do local b=g[a];out[a]={dmg=b and b.total or 0,n=b and b.hits or 0}end
  local all=g.all;out.all={dmg=all and all.total or 0,n=all and all.hits or 0};return out
 end
--- The matches Overview counts, unsorted.
-function S.counted(data)local out={};for _,run in ipairs(data and data.run_history or {})do if Overview.accepted(run)then out[#out+1]=run end end;return out end
+-- The matches Overview counts but Mortis Trials, which are no missions, unsorted.
+function S.counted(data)local out={};for _,run in ipairs(data and data.run_history or {})do if Overview.accepted(run)and run.context.mode~="mortis"then out[#out+1]=run end end;return out end
 -- Which matches a summary holds, as a count and two sums of their numbers, so a change it missed shows without opening a file.
 local function sig(runs)local n,a,b=0,0,0;for _,run in ipairs(runs)do local id=tonumber(run.id)or 0;n=n+1;a=a+id;b=b+id*id end;return n,a,b end
 function S.matches(sum,runs)local n,a,b=sig(runs);return type(sum)=="table"and sum.version==S.COUNT_VERSION and sum.count==n and sum.ids==a and sum.sq==b end

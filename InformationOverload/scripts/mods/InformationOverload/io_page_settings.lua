@@ -24,10 +24,9 @@ local IMPORTED_HELP="Lets imported matches from other mods hold records and best
 local C,F=D.c,D.font
 local X,W=D.left,D.width
 local RX=X+W-27
-local function opts()return mod.io_display_options and mod.io_display_options()or {}end
-local function set_opt(k,v)if mod.io_set_display_option then mod.io_set_display_option(k,v)end end
+-- a game popup that runs fn on confirm while the panel is still open; nothing without the event manager
 local function popup(title,body,label,fn)
- if not (Managers.event and Managers.event.trigger)then return fn()end
+ if not (Managers.event and Managers.event.trigger)then return end
  Managers.event:trigger("event_show_ui_popup",{title_text_unlocalized=title,description_text_unlocalized=body,
   options={{text=label,no_localization=true,close_on_pressed=true,callback=function()if mod.io_current()then fn()end end},{text="Cancel",no_localization=true,close_on_pressed=true,hotkey="back"}}})
 end
@@ -59,17 +58,25 @@ local function toggle(view,cv,on,fn,shut)return function(y,h)local ty=y+math.flo
  if shut then cv:icon(Icons.lock,RX-68,ty+5,C.muted,nil,14)end end end
 local function button(view,cv,w,label,fn,o)return function(y,h)P.button(view,cv,RX-w,y+math.floor((h-34)/2),w,34,label,fn,o)end end
 local function note(cv,y,text)cv:text(text,X+36,y,1100,22,14,C.muted,"left",F.medium)end
+-- one row opens Move, where every box that is turned on is placed and sized; at the top of Display, Scoreboard and Tracker
+local function move_row(view,cv,y)
+ return row(view,cv,y,"Move And Size","Opens the Move screen: drag any box that is turned on, or click one to set its size and place.",nil,button(view,cv,110,"Move",function()view.io_move=true;view.io_sel=nil;view.dd=nil end))
+end
+-- a greyed button holding I/O's cog, turning, while a report is made or sent or Import From Other Mods reads; the rects kept on mod, as io_dofile runs a file again on every call
+local function cog_button(view,cv,by)view.redraw_at=(view.now or 0)+.05;mod.io_cog_rects=mod.io_cog_rects or mod:io_dofile(base.."io_intro").RECTS
+ P.button(view,cv,RX-160,by,160,34,"",nil,{dis=true});cv:cog(mod.io_cog_rects,RX-80,by+17,26,((view.now or 0)*120)%360,C.gold)end
 local function display(view,cv,popup_cv,y)
- local o=opts()
+ local o=mod.io_display_options()
  local h=45
+ h=h+move_row(view,cv,y+h)
  local fmt={{value="compact",label="Compact K/M"},{value="separators",label="Full Numbers"}}
  local cur=o.numbers=="separators"and "separators"or "compact";for _,v in ipairs(fmt)do v.current=cur end
  h=h+row(view,cv,y+h,"Number Format","Compact shows 12.3K and 1.2M, Full Numbers shows every digit.",nil,function(ry,rh)
-  P.select(view,cv,popup_cv,"set_numbers",RX-280,ry+14,280,cur=="separators"and "Full Numbers"or "Compact K/M",fmt,function(v)set_opt("numbers",v)end)end)
+  P.select(view,cv,popup_cv,"set_numbers",RX-280,ry+14,280,cur=="separators"and "Full Numbers"or "Compact K/M",fmt,function(v)mod.io_set_display_option("numbers",v)end)end)
  local fav=o.favorite_class;local classes={{value="none",label="None",current=fav or "none"}}
  for _,c in ipairs(Nav.classes)do classes[#classes+1]={value=c,label=Overview.class_names[c]or c,current=fav or "none"}end
  h=h+row(view,cv,y+h,"Favourite Class","Marked in the Overview classes table.",nil,function(ry)
-  P.select(view,cv,popup_cv,"set_favourite",RX-280,ry+14,280,fav and Overview.class_names[fav]or "None",classes,function(v)set_opt("favorite_class",v~="none"and v or nil)end)end)
+  P.select(view,cv,popup_cv,"set_favourite",RX-280,ry+14,280,fav and Overview.class_names[fav]or "None",classes,function(v)mod.io_set_display_option("favorite_class",v~="none"and v or nil)end)end)
  local leave=Nav.show_leave_abuse()
  h=h+row(view,cv,y+h,"Name Leave Abusers","Lists who left and rejoined in Havoc to escape a Trapper net, a knock-off or a death, under Team › Fun. Off shows counts only.",nil,
   toggle(view,cv,leave,function()mod:set("show_leave_abuse",not leave,true)end))
@@ -120,10 +127,11 @@ local function toggles_row(view,cv,y,r)
   for _,s in ipairs(set)do local ty=top+34*(s.line-1);cv:text(s.t.label,s.lx,ty,s.lw+4,24,14,s.v and C.value or C.label,"left",F.medium)
    P.toggle(view,cv,s.tx,ty,s.v,function()mod:set(s.t.key,not s.v,true)end)end end,nil,nil,block+38)
 end
-local function screen_rows(view,cv,popup_cv,y,h,id,skip)
+local function screen_rows(view,cv,popup_cv,y,h,id)
  local m=mod.io_screens and mod.io_screens[id]
- if not m then if not skip then note(cv,y+h+8,"Nothing to set here yet.");h=h+38 end;return h end
- for _,r in ipairs(m.rows or {})do if not (skip and r.key and skip[r.key])then local v=r.key and mod:get(r.key);if v==nil then v=r.default end
+ -- the note only on a tab with no rows of its own above
+ if not m then if h==45 then note(cv,y+h+8,"Nothing to set here yet.");h=h+38 end;return h end
+ for _,r in ipairs(m.rows or {})do local v=r.key and mod:get(r.key);if v==nil then v=r.default end
   if r.kind=="toggles"then h=h+toggles_row(view,cv,y+h,r)
   elseif r.kind=="select"then local list,shown={},tostring(v)
    for _,c in ipairs(r.choices or {})do list[#list+1]={value=c.value,label=c.label,current=v};if c.value==v then shown=c.label end end
@@ -132,18 +140,13 @@ local function screen_rows(view,cv,popup_cv,y,h,id,skip)
    -- the help wraps short of the picture, which stands left of the switch
    h=h+row(view,cv,y+h,r.label,P.wrap(view,r.help,14,620,F.medium),nil,function(ry,rh)PICTURES[r.picture](cv,RX-46-20-232,ry+math.floor((rh-74)/2),v==true);sw(ry,rh)end)
   else h=h+row(view,cv,y+h,r.label,r.help,nil,toggle(view,cv,v==true,function()mod:set(r.key,v~=true,true)end))end
- end end
+ end
  return h
 end
 local NAME={};for _,s in ipairs(Screens.list)do NAME[s.id]=s.name end
 local function screen_tab(id)return function(view,cv,popup_cv,y)return screen_rows(view,cv,popup_cv,y,45,id),NAME[id]end end
 local function endscreen(view,cv,popup_cv,y)
- local rating=mod:get("hide_mission_rating")~=false;local h=screen_rows(view,cv,popup_cv,y,45,"endscreen",{hide_game_scoreboard=true})
- h=h+row(view,cv,y+h,"Remove Game's Mission Rating","Hides the thumbs up and down on the end screen that ask you to rate the mission.",nil,
-  toggle(view,cv,rating,function()mod:set("hide_mission_rating",not rating,true)end))
- -- Remove Game's Scoreboard comes last, under the rating
- local others={};local E0=mod.io_screens and mod.io_screens.endscreen;for _,r in ipairs(E0 and E0.rows or {})do if r.key~="hide_game_scoreboard"then others[r.key]=true end end
- h=screen_rows(view,cv,popup_cv,y,h,"endscreen",others)
+ local h=screen_rows(view,cv,popup_cv,y,45,"endscreen")
  local E=mod.io_screens and mod.io_screens.endscreen
  if E and E.KEEP then local m,K=E.keep_minutes(),E.KEEP
   -- wrapped short of the slider and the minutes named left of it
@@ -153,8 +156,6 @@ local function endscreen(view,cv,popup_cv,y)
  end
  return h,NAME.endscreen
 end
-local function buttons(view,cv,list)return function(y,h)local x=RX;for i=#list,1,-1 do local b=list[i];x=x-b[2];P.button(view,cv,x,y+math.floor((h-34)/2),b[2],34,b[1],b[3]);x=x-10 end end end
-local function pct(n)return string.format("%.0f%%",100*n)end
 -- the outline of a scoreboard layout, drawn on a 200 by 110 grid and fitted to the right of the box given; gold is your own row
 local INK,INK2={255,91,106,82},{255,63,76,57}
 local FIRST={30,22,16,12}
@@ -185,20 +186,6 @@ local function peek(view,cv,id,current,y,h)
  local hv=view.dd==id and type(view.io_hkey)=="string"and view.io_hkey:match("^"..id.."|(%a+)$")
  outline(cv,hv or current,RX-280-40-170,y+10,170,h-20)
 end
--- where each sits, as the share of the screen to its left and above it; Move shows its scene, the key held or the Esc menu
-local function places(view,cv,y,h,o,list)
- local sw,sh=view:_screen();local layout=o.layout=="off"and "cards"or o.layout
- local get=function(key)return mod:get(key)end;local key=get("dashboard_key");local tab_key=key==nil or type(key)=="table"and key[1]=="tab"and key[2]==nil
- local sb=mod.io_scoreboard;local live=sb and sb.live and sb.live();local n=live and #live.squad>0 and #live.squad or 4
- for _,e in ipairs(list)do local k=S.KEYS[e[1]]
-  -- the box Move shows for it
-  local below=e[1]=="squad"and sb and sb.tab_below and sb.tab_below(sw,sh,function(_,s,size,font)return view:_w(s,size,font)end)
-  local b=S.move_boxes(e[1],o,tab_key,layout,n,sw,sh,get,below)[1];local x,yy=b.x,b.y
-  local desc=(mod:get(k[1])==nil and "Starts "or "Moved to ")..pct(x/sw).." from the left and "..pct(yy/sh).." from the top."
-  h=h+row(view,cv,y+h,e[2],desc,nil,buttons(view,cv,{{"Move",110,function()view.io_move=e[1];view.dd=nil end},{"Reset",110,function()mod:set(k[1],nil);mod:set(k[2],nil,true)end}}))
- end
- return h
-end
 -- what a tap and a hold of I/O's key do, on the Scoreboard tab, or on the Tracker tab while the Scoreboard screen is off
 local function key_row(view,cv,popup_cv,y,o)
  local list,shown={},S.KEY_MODES[1][2];for _,l in ipairs(S.KEY_MODES)do list[#list+1]={value=l[1],label=l[2],current=o.key};if l[1]==o.key then shown=l[2]end end
@@ -209,6 +196,7 @@ local function scoreboard(view,cv,popup_cv,y)
  local o=S.options(function(k)return mod:get(k)end);local h=45
  local list,shown={},"Squad Cards";for _,l in ipairs(S.LAYOUTS)do list[#list+1]={value=l[1],label=l[2],current=o.layout};if l[1]==o.layout then shown=l[2]end end
  local elist,eshown={},"Squad Cards";for _,l in ipairs(S.LAYOUTS)do elist[#elist+1]={value=l[1],label=l[2],current=o.end_layout};if l[1]==o.end_layout then eshown=l[2]end end
+ h=h+move_row(view,cv,y+h)
  h=h+key_row(view,cv,popup_cv,y+h,o)
  local rh=row(view,cv,y+h,"Scoreboard In Missions","Shown in a mission by the key, as set above.",nil,function(ry)
   P.select(view,cv,popup_cv,"set_scoreboard",RX-280,ry+14,280,shown,list,function(v)mod:set("scoreboard_layout",v,true)end)end)
@@ -217,47 +205,33 @@ local function scoreboard(view,cv,popup_cv,y)
   P.select(view,cv,popup_cv,"set_scoreboard_end",RX-280,ry+14,280,eshown,elist,function(v)mod:set("scoreboard_end_layout",v,true)end)end)
  peek(view,cv,"set_scoreboard_end",o.end_layout,y+h,rh);h=h+rh
  h=h+row(view,cv,y+h,"Extra Stats","Adds boss damage, weakspots hit, critical hits and kills by kind to the Squad Table and Squad Cards.",nil,toggle(view,cv,o.extra,function()mod:set("scoreboard_extra",not o.extra,true)end))
- h=h+row(view,cv,y+h,"Live Stats","Shows squad damage, kills and HP lost during missions.",nil,toggle(view,cv,mod:get("scoreboard_live")==true,function()mod:set("scoreboard_live",mod:get("scoreboard_live")~=true,true)end))
- h=h+row(view,cv,y+h,"Boss Damage Popup","Shows damage to each defeated boss for 12 seconds. Captures while enabled; excludes void shields.",nil,toggle(view,cv,mod:get("scoreboard_boss")==true,function()mod:set("scoreboard_boss",mod:get("scoreboard_boss")~=true,true)end))
- h=places(view,cv,y,h,o,{{"squad","Scoreboard Position","held"},{"live","Live Stats Position"},{"boss","Boss Popup Position"}})
- for _,kind in ipairs({"live","boss"})do
-  local key="scoreboard_"..kind.."_size";local n=math.floor(S.small_scale(kind,function(k)return mod:get(k)end)*100+.5)
-  h=h+row(view,cv,y+h,kind=="live"and "Live Stats Size"or "Boss Popup Size","Scales the whole overlay, including text. Default: 65%.",nil,function(ry,rh)
-   P.slider(view,cv,key,RX-220,ry+math.floor((rh-24)/2),220,n,40,120,n.."%",function(v)mod:set(key,v,true)end)end)
- end
- h=screen_rows(view,cv,popup_cv,y,h,"scoreboard",{scoreboard_layout=true,scoreboard_end_layout=true})
+ h=screen_rows(view,cv,popup_cv,y,h,"scoreboard")
  return h,NAME.scoreboard
 end
 local function tracker_tab(view,cv,popup_cv,y)
  local o=S.options(function(k)return mod:get(k)end);local h=45
- -- the Mission Timer heads the Tracker tab
- local d=mod.io_display_options and mod.io_display_options()or {}
- h=h+row(view,cv,y+h,"Mission Timer","The mission clock in the top left while you play.",nil,toggle(view,cv,d.mission_timer==true,function()set_opt("mission_timer",not d.mission_timer)end))
+ h=h+move_row(view,cv,y+h)
+ local d=mod.io_display_options()
+ h=h+row(view,cv,y+h,"Mission Timer","The mission clock while you play. Move And Size places it.",nil,toggle(view,cv,d.mission_timer==true,function()mod.io_set_display_option("mission_timer",not d.mission_timer)end))
+ h=h+row(view,cv,y+h,"Live Stats","Shows squad damage, kills and HP lost during missions.",nil,toggle(view,cv,mod:get("scoreboard_live")==true,function()mod:set("scoreboard_live",mod:get("scoreboard_live")~=true,true)end))
+ h=h+row(view,cv,y+h,"Boss Damage Popup","Shows damage to each defeated boss for 12 seconds. Captures while enabled; excludes void shields.",nil,toggle(view,cv,mod:get("scoreboard_boss")==true,function()mod:set("scoreboard_boss",mod:get("scoreboard_boss")~=true,true)end))
  if not Screens.on("scoreboard")then h=h+key_row(view,cv,popup_cv,y+h,o)end
  h=h+row(view,cv,y+h,"Tracker Panel On Esc","Your mission time, kill streak, downs and kills beside the Esc menu.",nil,toggle(view,cv,o.esc,function()mod:set("scoreboard_esc",not o.esc,true)end))
  h=h+row(view,cv,y+h,"Tracker Panel On Held","Adds the Esc menu's Tracker Panel to the scoreboard's keybind.",nil,toggle(view,cv,o.this_mission,function()mod:set("scoreboard_this_mission",not o.this_mission,true)end))
  h=h+row(view,cv,y+h,"Tracker Panel While Dead","'Tracker Panel' while you wait to be rescued.",nil,toggle(view,cv,o.dead,function()mod:set("scoreboard_dead",not o.dead,true)end))
  h=h+row(view,cv,y+h,"Tracker Panel On End Screen","Adds the tracker panel above the squad when you hold its key, during the end screen.",nil,toggle(view,cv,o.end_tm,function()mod:set("scoreboard_end_tm",not o.end_tm,true)end))
- h=places(view,cv,y,h,o,{{"tm","Tracker Panel Position","held"},{"tm_esc","Tracker Panel Position In The Esc Menu","esc"}})
- do local sw,sh=view:_screen();local get=function(k)return mod:get(k)end;local _,_,f=S.tab_slot(sw,sh,get);local v=math.floor(100*f+.5);local K=S.TAB_SIZE
-  h=h+row(view,cv,y+h,"Tracker Panel Size",P.wrap(view,"How big the Tracker Panel shows.",14,620,F.medium),nil,function(ry,rh)
-   P.slider(view,cv,"scoreboard_tab_size",RX-220,ry+math.floor((rh-24)/2),220,math.max(K.min,math.min(K.max,v)),K.min,K.max,v.."%",function(n)mod:set("scoreboard_tab_size",n,true)end)
-   P.button(view,cv,RX-480,ry+math.floor((rh-34)/2),90,34,"Reset",function()mod:set("scoreboard_tab_size",nil,true)end,{dis=not S.tab_size(get)})end)
- end
- h=screen_rows(view,cv,popup_cv,y,h,"tracker",{scoreboard_this_mission=true,scoreboard_esc=true,scoreboard_dead=true,scoreboard_end_tm=true})
+ h=screen_rows(view,cv,popup_cv,y,h,"tracker")
  return h,NAME.tracker
 end
 -- one switch shown in two places, Counting and Data
 local function imported_row(view,cv,y)local counted=Imported.on();return row(view,cv,y,IMPORTED_TITLE,IMPORTED_HELP,nil,toggle(view,cv,counted,function()mod:set(Imported.KEY,not counted,true)end))end
 local function counting(view,cv,popup_cv,y)
- local o=opts();local policy=mod.io_history_policy and mod.io_history_policy()or {}
+ local o=mod.io_display_options();local policy=mod.io_history_policy()
  note(cv,y+45,"These change what counts toward records and streaks. Statistics are rebuilt once you are back in the Mourningstar.");local h=72
  for _,e in ipairs({{"late_join","Late-Join Partial Missions","Missions you joined after they started."},{"rejoined","Rejoined Partial Missions","Missions you left and came back to."},{"early_leave","Early-Leave Missions","Missions you left before the end."}})do
-  h=h+row(view,cv,y+h,e[2],e[3],nil,toggle(view,cv,policy[e[1]]~=false,function()if mod.io_toggle_history_policy then mod.io_toggle_history_policy(e[1])end end))
+  h=h+row(view,cv,y+h,e[2],e[3],nil,toggle(view,cv,policy[e[1]]~=false,function()mod.io_toggle_history_policy(e[1])end))
  end
- h=h+row(view,cv,y+h,"Boss Maps: Time To The Boss Death","On boss maps, the clear time stops when the final boss dies.",nil,toggle(view,cv,o.boss_map_timing==true,function()set_opt("boss_map_timing",not o.boss_map_timing)end))
- local tracked=mod:get("friend_stats_scope")~="off"
- h=h+row(view,cv,y+h,"Stats For Tracked Players","Keep stats for the players you track, as well as for your Steam friends.",nil,toggle(view,cv,tracked,function()mod:set("friend_stats_scope",tracked and "off"or "friends",true)end))
+ h=h+row(view,cv,y+h,"Boss Maps: Time To The Boss Death","On boss maps, the clear time stops when the final boss dies.",nil,toggle(view,cv,o.boss_map_timing==true,function()mod.io_set_display_option("boss_map_timing",not o.boss_map_timing)end))
  local separate=not Private.on()
  h=h+row(view,cv,y+h,"Keep Private Games Separate",{"Keeps your private games in their own separate records under Private.","Disabling counts your private matches' records and bests among normal games."},nil,toggle(view,cv,separate,function()mod:set(Private.KEY,not separate,true)end))
  h=h+imported_row(view,cv,y+h)
@@ -267,7 +241,7 @@ end
 local function together(runs,data)
  local out={};I.learn(data)
  for _,run in ipairs(runs)do local c=run.context or {};local seen={}
-  local function add(p)if type(p)=="table"and not p.personal then local k=I.key(p);if k then seen[k]=true end;if p.account_id then seen["account:"..tostring(p.account_id)]=true end end end
+  local function add(p)if type(p)=="table"and not p.personal then local k=I.key(p);if k then seen[k]=true end end end
   for _,p in pairs(c.operative_roster or {})do add(p)end;for _,p in pairs(run.operative_clutches or {})do add(p)end;for _,p in pairs(I.team_accounts(data,c))do add(p)end
   for k in pairs(seen)do local t=out[k];if t then t.n=t.n+1 else out[k]={n=1,last=run.started_at}end end
  end
@@ -279,24 +253,36 @@ local function ago(ts)local y,m,d=tostring(ts or ""):match("^(%d%d%d%d)%-(%d%d)%
  return n<=0 and "Today"or n==1 and "Yesterday"or n<7 and n.." Days Ago"or "On "..P.day(ts)end
 local function shared(t)if not t then return "Not Played Together Yet"end;local when=ago(t.last)
  return (when and "Last Played Together "..when..", "or "")..t.n..(t.n==1 and " Mission Shared"or " Missions Shared")end
+-- the players and missions behind Tracked Players, read once per change to the history rather than on every hover and scroll
+local tp
+local function tp_data(tracker)
+ if not tracker then return {},{},{}end
+ local d=tracker.data;local key=tostring(d)..":"..tostring(d.run_sequence)..":"..tostring(d.history_policy_revision)..":"..tostring(d.friend_tracking_revision)..":"..#(d.run_history or {})
+ if not tp or tp.key~=key then local runs=Overview.runs(tracker)
+  -- the main history's players come from the friend stats' own cache rather than a second walk of every match
+  local api,people=mod.io_api;if mod.io_friend_stats and api and api.tracker and api.tracker()==tracker then people=select(2,mod.io_friend_stats())end
+  tp={key=key,people=people or FriendStats.people(tracker.data),runs=runs,met=together(runs,tracker.data)}end
+ return tp.people,tp.met,tp.runs
+end
 local function tracked_players(view,cv,popup_cv,y,tracker)
  local h=45;local ft=tracker and tracker.data.friend_tracking or {};local tracked=ft.tracked or {};local aliases=ft.aliases or {}
+ local scope_on=mod:get("friend_stats_scope")~="off"
+ h=h+row(view,cv,y+h,"Stats For Tracked Players","Keep stats for the players you track, as well as for your Steam friends.",nil,toggle(view,cv,scope_on,function()mod:set("friend_stats_scope",scope_on and "off"or "friends",true)end))
  local any=false
- local people=tracker and FriendStats.people(tracker.data)or {}
+ local people,met,runs=tp_data(tracker)
  local list={};for id,name in pairs(tracked)do local p=I.lookup(people,id);list[#list+1]={id=id,value=name,name=aliases[id]or p and p.name or type(name)=="string"and name or "Steam Name Unavailable"}end
  -- one untracked here keeps its row, greyed with Track, until the list is next opened, so a misclick is one click to undo
  local dropped=view.io_dropped or {}
  for id,e in pairs(dropped)do if I.lookup(tracked,id)==nil then list[#list+1]={id=id,value=e.value,name=e.name,off=true}end end
  table.sort(list,function(a,b)if a.name~=b.name then return a.name<b.name end;return tostring(a.id)<tostring(b.id)end)
  if #list==0 then note(cv,y+45,"No tracked players yet.");h=72 end
- local met=tracker and together(Overview.runs(tracker),tracker.data)or {}
  for _,p in ipairs(list)do any=true
   h=h+row(view,cv,y+h,p.name,shared(I.lookup(met,p.id)),nil,p.off and button(view,cv,110,"Track",function()dropped[p.id]=nil;mod.io_friend_action(p.id,"track",type(p.value)=="string"and p.value or nil)end)
    or button(view,cv,110,"Tracked",function()view.io_dropped=view.io_dropped or {};view.io_dropped[p.id]={name=p.name,value=p.value};mod.io_friend_action(p.id,"untrack")end,{sel=true}),nil,p.off)
  end
  cv:text("Teammates From Your Last Missions",X+36,y+h+4,600,26,16,C.gold);h=h+32
  local seen,recent={},{}
- for _,run in ipairs(tracker and Overview.runs(tracker)or {})do if #recent>=8 then break end
+ for _,run in ipairs(runs)do if #recent>=8 then break end
   local team={}
   for _,p in pairs(run.context.operative_roster or {})do local id=I.key(p)
    if id and not p.personal and not seen[id]and I.lookup(tracked,id)==nil and I.lookup(dropped,id)==nil then local name=I.lookup(aliases,id)or p.steam_name or p.friend_name or p.name
@@ -307,9 +293,9 @@ local function tracked_players(view,cv,popup_cv,y,tracker)
  end
  if #recent==0 then cv:rect(X+1,y+h,W-14,1,C.line,true);note(cv,y+h+8,"Unnamed teammates are left out.");h=h+40 end
  -- Steam friends are always kept, so they show as Friend rather than offering Track
- for _,r in ipairs(recent)do local on=I.lookup(tracked,r.id)~=nil;local friend=people[r.id]and people[r.id].friend
+ for _,r in ipairs(recent)do local friend=people[r.id]and people[r.id].friend
   h=h+row(view,cv,y+h,r.name..(r.cls and " ("..(P.class_names[r.cls]or r.cls)..")"or ""),"Last Seen On "..tracker:run_mission_name(r.run.context)..", "..P.day(r.run.started_at),nil,
-   friend and button(view,cv,110,"Friend",nil,{sel=true})or button(view,cv,110,on and "Tracked"or "Track",function()mod.io_friend_action(r.id,on and "untrack"or "track",r.name)end,{sel=on}))
+   friend and button(view,cv,110,"Friend",nil,{sel=true})or button(view,cv,110,"Track",function()mod.io_friend_action(r.id,"track",r.name)end))
  end
  return h,"Tracked Players"
 end
@@ -332,22 +318,22 @@ end
 local function talents_blessings(view,cv,popup_cv,y)
  local get=function(k)return mod:get(k)end;local track=Attribution.track(get)
  local list,shown={},nil;for _,t in ipairs(Attribution.TRACKS)do list[#list+1]={value=t[1],label=t[2],current=track};if t[1]==track then shown=t[2]end end
- local h=45+row(view,cv,y+45,"Track","What each match records of your own talents and blessings, shown on the mission page's Build tab. Experimental.",nil,function(ry)
+ local h=45+row(view,cv,y+45,"Talents & Blessings","What each match records of your own talents and blessings, shown on the mission page's Build tab. Experimental.",nil,function(ry)
   P.select(view,cv,popup_cv,"set_attribution_track",RX-280,ry+14,280,shown,list,function(v)
    if v=="custom"and track~="custom"then view.io_attribution_collapsed=false end
    mod:set(Attribution.TRACK,v,true)
   end)end)
- if track~="custom"then return h end
+ if track~="custom"then return h,"Talents & Blessings"end
  local collapsed=view.io_attribution_collapsed
  h=h+row(view,cv,y+h,"Custom Options",nil,nil,
   button(view,cv,160,collapsed and "Expand"or "Collapse",function()view.io_attribution_collapsed=not collapsed end))
- if collapsed then return h end
+ if collapsed then return h,"Talents & Blessings"end
  for _,p in ipairs(Attribution.PARTS)do local key=Attribution.part_key(p[1]);local on=mod:get(key)~=false
   h=h+row(view,cv,y+h,p[2],nil,nil,toggle(view,cv,on,function()mod:set(key,not on,true)end),24)end
  cv:text("Record When Playing",X+36,y+h+4,600,26,16,C.gold);h=h+32
  for _,c in ipairs(Attribution.CLASSES)do local key=Attribution.class_key(c);local on=mod:get(key)~=false
   h=h+row(view,cv,y+h,Overview.class_names[c]or c,nil,nil,toggle(view,cv,on,function()mod:set(key,not on,true)end),24)end
- return h
+ return h,"Talents & Blessings"
 end
 local function recording(view,cv,popup_cv,y)
  local blo=mod:get("capture_blo")~=false
@@ -356,7 +342,7 @@ local function recording(view,cv,popup_cv,y)
  h=h+row(view,cv,y+h,"Squad Proximity","Record coherency and average distance from teammates for the match overview.",nil,
   toggle(view,cv,proximity,function()mod:set(Proximity.KEY,not proximity,true)end))
  -- Talents & Blessings' rows follow, drawn as its own card drew them
- return h+talents_blessings(view,cv,popup_cv,y+h-45)-45
+ return h+talents_blessings(view,cv,popup_cv,y+h-45)-45,"Recording"
 end
 -- a size in whole MB from 1 MB up, else in whole KB
 local function size(bytes)local mb=bytes/1048576;if mb>=1 then return string.format("%d MB",math.floor(mb+.5))end;return string.format("%d KB",math.floor(bytes/1024+.5))end
@@ -368,34 +354,29 @@ local function help(view,cv,popup_cv,y)
  -- drawn again while a report is made or sent, and each second while one is kept, so one deleted from its folder shows as gone
  if R and R.busy()then view.redraw_at=(view.now or 0)+.25 elseif rep and not view.redraw_at then view.redraw_at=(view.now or 0)+1 end
  local dots=string.rep(".",1+math.floor((view.now or 0)*2)%3)
- -- a button that holds I/O's cog, turning, while its report is made or sent, as Import From Other Mods does while it reads
- local function cog(by)view.redraw_at=(view.now or 0)+.05;mod.io_cog_rects=mod.io_cog_rects or mod:io_dofile(base.."io_intro").RECTS
-  P.button(view,cv,RX-160,by,160,34,"",nil,{dis=true});cv:cog(mod.io_cog_rects,RX-80,by+17,26,((view.now or 0)*120)%360,C.gold)end
  -- the tutorial first, then the Discord, then the report; Reset Tutorial plays the first-open intro and the End Screen tip again, as /io_intro does
- local h=45+row(view,cv,y+45,"Reset Tutorial",view.io_tutorial_reset and "The intro plays the next time I/O opens, and its tip shows on the next End Screen."or "Plays the first-open intro and the End Screen tip again.",nil,
-  button(view,cv,160,"Reset Tutorial",not view.io_tutorial_reset and function()mod:set("intro_seen",nil);mod:set("intro_tour_seen",nil);mod:set("endscreen_debrief_tip_seen",nil);mod.io_intro_broken=nil;view.io_tutorial_reset=true end or nil,{dis=view.io_tutorial_reset==true}))
+ local h=45+row(view,cv,y+45,"Reset Tutorial",view._tutorial_reset and "The intro plays the next time I/O opens, and its tip shows on the next End Screen."or "Plays the first-open intro and the End Screen tip again.",nil,
+  button(view,cv,160,"Reset Tutorial",not view._tutorial_reset and function()mod:set("intro_seen",nil);mod:set("intro_tour_seen",nil);mod:set("catchup_12_seen",nil);mod:set("endscreen_debrief_tip_seen",nil);mod.io_intro_broken=nil;view._tutorial_reset=true end or nil,{dis=view._tutorial_reset==true}))
  h=h+row(view,cv,y+h,"Discord","Ask for help, report a problem or follow I/O's news on its Discord.",nil,
   button(view,cv,160,"Open Discord",R and R.discord and function()R.discord()end or nil,{dis=not (R and R.discord)}))
  h=h+row(view,cv,y+h,"Make Report",{st.stage=="make"and "Making the report"..dots or "If something looks wrong, make a report and send it.",
   "A report holds your last five matches and game logs. Plus an optional note.","Players' names and account ids are taken out and not sent to the cloud."},nil,
-  st.stage=="make"and function(ry,rh)cog(ry+math.floor((rh-34)/2))end or button(view,cv,160,"Make Report",not busy and function()
+  st.stage=="make"and function(ry,rh)cog_button(view,cv,ry+math.floor((rh-34)/2))end or button(view,cv,160,"Make Report",not busy and function()
    if mod.io_report_glow then mod.io_report_glow["Make Report"]=nil end
    -- with saving off the report already says what went wrong, so no note is asked for
-   if mod.io_storage and mod.io_storage.unavailable then local ok,why=R.make();if not ok and mod.io_notify then mod.io_notify(why)end;return end
-   view.io_modal=Note.new(view,{make=function(note)local ok,why=R.make(note);if not ok and mod.io_notify then mod.io_notify(why)end end})end or nil,{dis=busy}))
+   if mod.io_storage and mod.io_storage.unavailable then local ok,why=R.make();if not ok then mod.io_notify(why)end;return end
+   view.io_modal=Note.new(view,{make=function(note)local ok,why=R.make(note);if not ok then mod.io_notify(why)end end})end or nil,{dis=busy}))
  local first=st.stage=="send"and "Sending the report"..dots or rep and rep.name..", "..size(rep.size).."."or "No report made yet."
  local second=st.said or "Send report file to cloud and receive a code you can quote if you would like to chase the issue."
  -- wrapped short of both buttons
  local lines={};for _,s in ipairs({first,second})do for _,l in ipairs(P.wrap(view,s,14,math.min(1000,RX-370-(X+36)),F.medium))do lines[#lines+1]=l end end
  local can=rep and not busy and not st.sent
  h=h+row(view,cv,y+h,"Send Report",lines,nil,function(ry,rh)local by=ry+math.floor((rh-34)/2)
-  if st.stage=="send"then cog(by)
+  if st.stage=="send"then cog_button(view,cv,by)
   else
   P.button(view,cv,RX-160,by,160,34,"Send Report",can and function()
-   if not (Managers.event and Managers.event.trigger)then return end
-   Managers.event:trigger("event_show_ui_popup",{title_text_unlocalized="Send Report",
-    description_text_unlocalized="Send this report to the I/O report server?\nIt holds "..R.describe(rep)..".\nIts size is "..size(rep.size)..".",
-    options={{text="Send",no_localization=true,close_on_pressed=true,callback=function()if mod.io_current()then if mod.io_report_glow then mod.io_report_glow["Send Report"]=nil end;R.send()end end},{text="Cancel",no_localization=true,close_on_pressed=true,hotkey="back"}}})
+   popup("Send Report","Send this report to the I/O report server?\nIt holds "..R.describe(rep)..".\nIts size is "..size(rep.size)..".","Send",
+    function()if mod.io_report_glow then mod.io_report_glow["Send Report"]=nil end;R.send()end)
   end or nil,{dis=not can})
   end
   if R and R.folder and R.folder()then P.button(view,cv,RX-330,by,160,34,"Open Folder",not busy and function()R.open()end or nil,{dis=busy})end end)
@@ -407,13 +388,13 @@ local SOURCES={{"power_di","Power DI"},{"scores","Scores"},{"dopamine","DOPAMINE
 local function sources(counts)local t,one={},nil;for _,s in ipairs(SOURCES)do local n=counts and counts[s[1]]or 0;if n>0 then t[#t+1]=n.." "..s[2];one=s[2]end end;return t,#t==1 and one or nil end
 -- Import From Other Mods: its button reads Power DI's list of missions and the other mods' saves, then I/O's own popup asks; while it runs the row shows how far it has got
 local function powerdi_row(view,cv,y)
- local st=mod.io_powerdi_status and mod.io_powerdi_status()
+ local st=mod.io_powerdi_status()
  local desc={"Import & convert completed missions from Power DI, Scores and DOPAMINE into I/O.","Their files are left unchanged. Your current matches will not be overwritten."}
- local start=function()local ok,why=mod.io_powerdi_request();if not ok and mod.io_notify then mod.io_notify(why)end end
+ local start=function()local ok,why=mod.io_powerdi_request();if not ok then mod.io_notify(why)end end
  if st and (st.stage=="run"or st.stage=="save")then view.redraw_at=(view.now or 0)+.25
   local done,n=st.stage=="save"and not st.part and st.n or st.i,math.max(1,st.n)
   -- Abort until a save begins, the final one or a batch saved on the way; while one runs it shows greyed out, as the save must not be cut
-  local abort=not st.held and function()if mod.io_powerdi_abort then mod.io_powerdi_abort()end end or nil
+  local abort=not st.held and function()mod.io_powerdi_abort()end or nil
   return row(view,cv,y,TITLE,{"You will notice some stutter until it finishes.",""},nil,function(ry,rh)
    -- the bar runs along the row's foot from under the title and stops short of Abort, the count sitting on its right end
    local bx,by=X+36,ry+rh-10;local bw=RX-126-bx
@@ -422,14 +403,9 @@ local function powerdi_row(view,cv,y)
    -- the button centred at the row's right, past the bar's end
    P.button(view,cv,RX-110,ry+math.floor((rh-34)/2),110,34,st.held and "Saving"or "Abort",abort,{dis=st.held})end)
  end
- -- reading the saves can take a while before the popup, so the row says so, its dots counting up
- if st and st.stage=="index"then desc={"Reading saves from other mods"..string.rep(".",1+math.floor((view.now or 0)*2)%3),""}end
- -- while the list is read the button holds I/O's cog, turning
- if st and st.stage=="index"then view.redraw_at=(view.now or 0)+.05
-  -- kept on mod, as io_dofile runs a file again on every call
-  mod.io_cog_rects=mod.io_cog_rects or mod:io_dofile(base.."io_intro").RECTS;local rects=mod.io_cog_rects
-  return row(view,cv,y,TITLE,desc,nil,function(ry,rh)local by=ry+math.floor((rh-34)/2)
-   P.button(view,cv,RX-160,by,160,34,"",nil,{dis=true});cv:cog(rects,RX-80,by+17,26,((view.now or 0)*120)%360,C.gold)end)
+ -- reading the saves can take a while before the popup, so the row says so, its dots counting up, and the button holds I/O's cog, turning
+ if st and st.stage=="index"then
+  return row(view,cv,y,TITLE,{"Reading saves from other mods"..string.rep(".",1+math.floor((view.now or 0)*2)%3),""},nil,function(ry,rh)cog_button(view,cv,ry+math.floor((rh-34)/2))end)
  end
  if st and st.stage~="done"and st.stage~="said"then view.redraw_at=(view.now or 0)+.25;return row(view,cv,y,TITLE,desc,nil,button(view,cv,160,"Import…",nil,{dis=true}))end
  -- the result in two lines, what came in and from which mods and what to do next, so the row keeps the height it has in every stage
@@ -437,47 +413,55 @@ local function powerdi_row(view,cv,y)
   local t,one=sources(st.counts);local total=Backup.matches(st.imported).." imported"
   local limit=math.min(1000,RX-200-(X+36));local function fits(s)return #P.wrap(view,s,14,limit,F.medium)<=1 end
   local said=#t>1 and total..": "..table.concat(t,", ").."."or one and total.." from "..one.."."or total.."."
-  if not fits(said)then said=total.."."end;local a={said}
-  -- saves left out for too little saved, then the sizes, each only where it still fits the line
-  if (st.thin or 0)>0 and mod.io_powerdi_said then local s=mod.io_powerdi_said.thin(st.thin);if fits(table.concat(a," ").." "..s)then a[#a+1]=s end end
-  if st.pdi_bytes and st.io_bytes then local s=size(st.pdi_bytes).." of saves converted into I/O's format at "..size(st.io_bytes).."."
-   if fits(table.concat(a," ").." "..s)then a[#a+1]=s end end
-  -- missions whose files would not fit in the memory left were left out
-  if (st.toobig or 0)>0 and mod.io_powerdi_said then a[#a+1]=mod.io_powerdi_said.toobig(st.toobig)end
-  local list=mod.io_backups and mod.io_backups()or {};local latest=list[#list]
+  -- missions whose files would not fit in the memory left were left out, which matters most, so it keeps its room first
+  local SAID=mod.io_powerdi_said
+  local big=(st.toobig or 0)>0 and SAID.toobig(st.toobig)
+  local thin=(st.thin or 0)>0 and SAID.thin(st.thin)
+  local sizes=st.pdi_bytes and st.io_bytes and size(st.pdi_bytes).." of saves converted into I/O's format at "..size(st.io_bytes).."."
+  if not fits(said..(big and " "..big or ""))then said=total.."."end
+  -- kept by priority, the count then the missions left out, then the thin saves, then the sizes, each only where the line still fits; shown in reading order
+  local order={said,thin,big,sizes};local keep={[said]=true}
+  local function line()local a={};for _,s in ipairs(order)do if s and keep[s]then a[#a+1]=s end end;return table.concat(a," ")end
+  for _,s in ipairs({big,thin,sizes})do if s then keep[s]=true;if not fits(line())then keep[s]=nil end end end
+  local list=mod.io_backups();local latest=list[#list]
   local z={};if latest and latest.powerdi and latest.powerdi[1]then z[#z+1]="Restore Latest Backup takes them back out."end;z[#z+1]="Importing again adds only missions that are new."
-  desc={table.concat(a," "),table.concat(z," ")}
+  desc={line(),table.concat(z," ")}
  end
  -- nothing to import: the row says what the popup says, until it is dismissed
  if st and st.stage=="said"and type(st.lines)=="table"then desc={st.lines[1]or "",st.lines[2]or ""}end
- local resume=mod.io_powerdi_resumable and mod.io_powerdi_resumable()
+ local resume=mod.io_powerdi_resumable()
  return row(view,cv,y,TITLE,desc,nil,button(view,cv,160,resume and "Resume…"or "Import…",start))
 end
--- the popup's four lines, counted from Power DI's list and the other mods' saves, each mod's count when more than one has any
+-- the popup's lines, counted from Power DI's list and the other mods' saves, each mod's count when more than one has any
 -- resume: an import cut short is picked up, so its missions go into the backup it made rather than a new one
 local function powerdi_lines(n,m,resume,counts)
  local t,one=sources(counts);one=one or "Power DI"
- return {#t>1 and n.." completed missions found: "..table.concat(t,", ").."."or n==1 and "1 completed "..one.." mission found."or n.." completed "..one.." missions found.",m==1 and "1 incomplete mission cannot be imported."or m.." incomplete missions cannot be imported.",resume and "They are added to the backup the stopped import made."or "A backup will be made first.","If encountering any issues, use Restore Latest Backup."}
+ local lines={#t>1 and n.." completed missions found: "..table.concat(t,", ").."."or n==1 and "1 completed "..one.." mission found."or n.." completed "..one.." missions found."}
+ -- the incomplete line only when there are some
+ if (m or 0)>0 then lines[#lines+1]=m==1 and "1 incomplete mission cannot be imported."or m.." incomplete missions cannot be imported."end
+ lines[#lines+1]=resume and "They are added to the backup the stopped import made."or "A backup will be made first."
+ lines[#lines+1]="If encountering any issues, use Restore Latest Backup."
+ return lines
 end
 local function powerdi_popup(view)
- local st=mod.io_powerdi_status and mod.io_powerdi_status()
+ local st=mod.io_powerdi_status()
  if not st or view.io_modal then return end
  -- nothing to import: the same popup, with what it found and one button
- if st.stage=="said"then local dismiss=function()if mod.io_powerdi_dismiss then mod.io_powerdi_dismiss()end end
+ if st.stage=="said"then local dismiss=function()mod.io_powerdi_dismiss()end
   -- the memory popup offers Try Anyway, which starts the import regardless, and Abort; the others a single OK
   local buttons={{"OK",dismiss}}
-  if st.said=="memory"then buttons={{"Try Anyway",function()dismiss();local ok,why=mod.io_powerdi_request(true);if not ok and mod.io_notify then mod.io_notify(why)end end},{"Abort",dismiss}}end
+  if st.said=="memory"then buttons={{"Try Anyway",function()dismiss();local ok,why=mod.io_powerdi_request(true);if not ok then mod.io_notify(why)end end},{"Abort",dismiss}}end
   view.io_modal=Popup.new(view,{title=TITLE,lines=st.lines,buttons=buttons,cancel=dismiss});return
  end
  if st.stage~="confirm"then return end
  view.io_modal=Popup.new(view,{title=TITLE,lines=powerdi_lines(st.n,st.m,st.resume,st.counts),
   buttons={{"Import",function()if mod.io_current()then mod.io_powerdi_confirm()end end},{"Cancel",function()mod.io_powerdi_cancel()end}},
-  cancel=function()if mod.io_powerdi_cancel then mod.io_powerdi_cancel()end end})
+  cancel=function()mod.io_powerdi_cancel()end})
 end
 -- which: "import" for the Import card under Your Data, its rows the imports
-local function your_data(view,cv,y,which)
+local function your_data(view,cv,popup_cv,y,which)
  -- while an import from other mods runs, Reset, Restore and Delete Backups are greyed out with a line saying why
- local busy=mod.io_powerdi_busy and mod.io_powerdi_busy()or nil
+ local busy=mod.io_powerdi_busy()or nil
  -- while it runs, the row's help is replaced by the line saying why
  -- padded to as many lines as its help takes, so no row changes height while the import runs
  local function held(text)if not busy then return text end;view.redraw_at=math.min(view.redraw_at or math.huge,(view.now or 0)+.5)
@@ -485,21 +469,21 @@ local function your_data(view,cv,y,which)
   local l={"Unavailable while an import from other mods runs."};for i=2,n do l[i]=""end;return l end
  local h=45;local say=function(ok,reason)mod.io_notify(ok and (reason or "Statistics rebuilt.")or tostring(reason))end
  local reconstruct=function(import)return function()
-  if import and mod.io_start_history_import then
+  if import then
    local ok,reason=mod.io_start_history_import()
    if ok then mod.io_notify("Importing match history.")else say(ok,reason)end
-  elseif mod.io_reconstruct_history then say(mod.io_reconstruct_history(import))end
+  else say(mod.io_reconstruct_history())end
  end end
  if which=="import"then
  h=h+row(view,cv,y+h,"Import I/O Match History",held("Copy I/O match files into AppData\\Roaming\\Fatshark\\Darktide\\InformationOverload\\Import."),nil,button(view,cv,160,"Import…",not busy and function()
   popup("Import I/O Match History","Add the matches from the Import folder that are not already on this PC, and rebuild statistics?\nA backup is made first, which Restore Latest Backup uses to take them back out.","Import",reconstruct(true))end or nil,{dis=busy}))
- if mod.io_powerdi_request then h=h+powerdi_row(view,cv,y+h)end
+ h=h+powerdi_row(view,cv,y+h)
  h=h+imported_row(view,cv,y+h)
-  return h
+  return h,"Import"
  end
  local st=mod.io_storage
  if st and st.unavailable then h=h+row(view,cv,y+h,"Saving Is Off",{"Saved data could not be opened, so nothing will be saved until this is fixed.","Your files were left as they are.",tostring(st.error or ""):sub(1,120),hi=1})end
- -- Split Patch Records, after a No to a newer patch: the new patch's matches move to it with records of its own
+ -- Split Patch Records, after a No to a newer patch: the matches from the day it came out move to it with records of its own
  local new_patch,day,old_patch;if mod.io_patch_split_offer then new_patch,day,old_patch=mod.io_patch_split_offer()end
  if new_patch then local nd,od=Patch.display(new_patch),Patch.display(old_patch);if nd==od then nd,od=new_patch,old_patch end
   local said=day and "Matches from "..day.." on, when Patch "..nd.." came out, move to Patch "..nd.." with their own records, as if you had picked Yes on the day.\nMatches before it stay on Patch "..od.."."
@@ -507,32 +491,24 @@ local function your_data(view,cv,y,which)
   h=h+row(view,cv,y+h,"Split Patch Records",held("Give the new patch its own records."),nil,button(view,cv,160,"Split",not busy and function()
    popup("Split Patch Records",said,"Split",function()local ok,n=mod.io_split_patch();mod.io_notify(ok and Backup.matches(n).." moved to Patch "..nd.."."or tostring(n))end)end or nil,{dis=busy}))
  end
- if mod.io_request_reset then
-  h=h+row(view,cv,y+h,"Reset Statistics",held("Moves all saved statistics into a backup. Settings are kept."),nil,button(view,cv,160,"Reset…",not busy and mod.io_request_reset or nil,{dis=busy}))
- end
- local backups=mod.io_backups and mod.io_backups()or {}
- -- Restore Latest Backup and Delete Backups are always there, greyed out until there is a backup
- if not backups[1]and mod.io_request_restore then
-  h=h+row(view,cv,y+h,"Restore Latest Backup",held("There is no backup to restore."),nil,button(view,cv,160,"Restore…",nil,{dis=true}))
-  h=h+row(view,cv,y+h,"Restore All Backups",held("There are no backups to restore."),nil,button(view,cv,160,"Restore All…",nil,{dis=true}))
-  h=h+row(view,cv,y+h,"Delete Backups",held("There are no backups to delete."),nil,button(view,cv,160,"Delete…",nil,{dis=true}))
- end
- if backups[1]and mod.io_request_restore then
-  local effect=function(all)return mod.io_restore_effect and mod.io_restore_effect(backups,all)or "Matches played since are kept."end
+ h=h+row(view,cv,y+h,"Reset Statistics",held("Moves all saved statistics into a backup. Settings are kept."),nil,button(view,cv,160,"Reset…",not busy and mod.io_request_reset or nil,{dis=busy}))
+ -- Restore Latest Backup, Restore All Backups and Delete Backups are always there, each greyed out until it has a backup to act on
+ local backups=mod.io_backups();local n=#backups
+ local effect=function(all)return mod.io_restore_effect(backups,all)end
+ local latest_say="There is no backup to restore."
+ if n>0 then local latest=backups[n];latest_say="Brings back "..Backup.describe(backups,false)..". "..effect(false)
   -- a Power DI import's backup says only how many matches it takes out, and how many played since stay
-  local latest=backups[#backups];local say="Brings back "..Backup.describe(backups,false)..". "..effect(false)
-  if type(latest.powerdi)=="table"and latest.powerdi[1]then local since=mod.io_played_since and mod.io_played_since(latest)or 0
-   local gone=mod.io_powerdi_held and mod.io_powerdi_held(latest)or #latest.powerdi
-   say="Will remove "..Backup.matches(gone).."."..(since>0 and " "..Backup.matches(since).." played since "..(since==1 and "is"or "are").." kept."or "")end
-  h=h+row(view,cv,y+h,"Restore Latest Backup",held(say),nil,button(view,cv,160,"Restore…",not busy and function()mod.io_request_restore(false)end or nil,{dis=busy}))
-  -- always there once there is a backup, so a second backup made mid-import adds no row
-  if not backups[2]then h=h+row(view,cv,y+h,"Restore All Backups",held("There is only one backup, which Restore Latest Backup brings back."),nil,button(view,cv,160,"Restore All…",nil,{dis=true}))end
-  if backups[2]then h=h+row(view,cv,y+h,"Restore All Backups",held("Brings back "..Backup.describe(backups,true)..". "..effect(true)),nil,button(view,cv,160,"Restore All…",not busy and function()mod.io_request_restore(true)end or nil,{dis=busy}))end
-  h=h+row(view,cv,y+h,"Delete Backups",held("Deletes "..(backups[2]and "all "..#backups.." backups"or "the backup").." for good. Your current statistics are kept."),nil,button(view,cv,160,"Delete…",not busy and mod.io_request_delete_backups or nil,{danger=true,dis=busy}))
+  if type(latest.powerdi)=="table"and latest.powerdi[1]then local since=mod.io_played_since(latest)
+   latest_say="Will remove "..Backup.matches(mod.io_powerdi_held(latest)).."."..(since>0 and " "..Backup.matches(since).." played since "..(since==1 and "is"or "are").." kept."or "")end
  end
+ h=h+row(view,cv,y+h,"Restore Latest Backup",held(latest_say),nil,button(view,cv,160,"Restore…",n>0 and not busy and function()mod.io_request_restore(false)end or nil,{dis=busy or n==0}))
+ h=h+row(view,cv,y+h,"Restore All Backups",held(n==0 and "There are no backups to restore."or n==1 and "There is only one backup, which Restore Latest Backup brings back."or "Brings back "..Backup.describe(backups,true)..". "..effect(true)),nil,
+  button(view,cv,160,"Restore All…",n>1 and not busy and function()mod.io_request_restore(true)end or nil,{dis=busy or n<2}))
+ h=h+row(view,cv,y+h,"Delete Backups",held(n==0 and "There are no backups to delete."or "Deletes "..(n>1 and "all "..n.." backups"or "the backup").." for good. Your current statistics are kept."),nil,
+  button(view,cv,160,"Delete…",n>0 and not busy and mod.io_request_delete_backups or nil,{danger=n>0,dis=busy or n==0}))
  h=h+row(view,cv,y+h,"Rebuild Statistics",held("Recount every record and streak from your saved Match History."),nil,button(view,cv,160,"Rebuild",not busy and function()
   popup("Rebuild Statistics","Rebuild statistics from your saved Match History?\nYour matches are not changed.","Rebuild",reconstruct(false))end or nil,{dis=busy}))
- return h
+ return h,"Your Data"
 end
 return function(view,cv,popup_cv)
  local tracker=view:_tracker();local part=view.part or "screens"
@@ -541,16 +517,15 @@ return function(view,cv,popup_cv)
  view.io_lit_at=nil
  view:_sheet(cv,D.top)
  local noop=function()end;local ghost=setmetatable({_jump=noop,_hit=noop,_ctl=noop},{__index=view})
- local function card(fn,y,...)local h,title=fn(ghost,D.canvas(),D.canvas(),y,...);view:_card(cv,X,y,W,h,title);cv.z=5;fn(view,cv,popup_cv,y,...);return h end
+ -- each card measured on a ghost first, then drawn; the y below it is returned
+ local function card(fn,y,...)local h,title=fn(ghost,D.canvas(),D.canvas(),y,...);view:_card(cv,X,y,W,h,title);cv.z=5;fn(view,cv,popup_cv,y,...);return y+h+10 end
  local y=D.top
  local tab=part=="display"and display or part=="counting"and counting or part=="scoreboard"and scoreboard or part=="tracker"and tracker_tab or part=="endscreen"and endscreen or part=="havoc"and havoc_board or NAME[part]and screen_tab(part)
  if tab then card(tab,y)
  elseif part=="tracked"then card(tracked_players,y,tracker)
  elseif part=="help"then card(help,y)
  else
-  local rh=recording(ghost,D.canvas(),D.canvas(),y);view:_card(cv,X,y,W,rh,"Recording");cv.z=5;recording(view,cv,popup_cv,y);y=y+rh+10
-  local h=your_data(ghost,D.canvas(),y);view:_card(cv,X,y,W,h,"Your Data");cv.z=5;your_data(view,cv,y);y=y+h+10
-  local ih=your_data(ghost,D.canvas(),y,"import");view:_card(cv,X,y,W,ih,"Import");cv.z=5;your_data(view,cv,y,"import")
+  y=card(recording,y);y=card(your_data,y);card(your_data,y,"import")
   powerdi_popup(view)
  end
  view:_sheet_end(cv)

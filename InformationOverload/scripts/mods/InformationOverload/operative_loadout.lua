@@ -23,7 +23,7 @@ local function blessings(item,curio)
     local names={}
     for _,trait in ipairs(item.traits) do
         local definition=definitions and definitions[trait.id]
-        local label=item_name(definition) or "Unknown blessing"
+        local label=item_name(definition) or "Unknown Blessing"
         if curio and definition and type(trait.rarity)=="number" then
             local description=shown(Items.trait_description(definition,trait.rarity,trait.value or 0))
             if description then label=description end
@@ -50,10 +50,10 @@ local function perks(item,shorten)
                 end
                 result[#result+1]=label
             elseif not shorten then
-                result[#result+1]="Unknown perk"
+                result[#result+1]="Unknown Perk"
             end
         elseif not shorten then
-            result[#result+1]="Unknown perk"
+            result[#result+1]="Unknown Perk"
         end
     end
     return #result>0 and table.concat(result," / ") or "None"
@@ -92,10 +92,22 @@ function L.input_key(profile)
   table.sort(keys,function(a,b)return tostring(a)<tostring(b)end);add(#keys)
   for _,key in ipairs(keys)do
    add(key);local v=values[key]
-   if type(v)=='table'then add(v.tier);add(v.node_name)else add(v)end
+   if type(v)=='table'then add(v.tier);add(v.node_name);add(v.choice);add(v.target_slot)else add(v)end
   end
  end
  return table.concat(fields,'|')
+end
+-- each node kind's saved field, as the talent screen groups them: a small keystone is drawn and named as a keystone
+local FIELD={tactical="blitz",ability="ability",aura="aura",keystone="keystone",keystone_small="keystone"}
+-- an Act of Faith (ability_choice) fills the loadout slot the player set, as CharacterSheet reads target_slot: the talent's own, else the node's chosen choice's, else the node's
+local SLOT_FIELD={slot_combat_ability="ability",slot_grenade_ability="blitz"}
+local function choice_field(node,selection,value)
+    local slot=type(value)=="table" and value.target_slot
+    if not slot then
+        local pick=type(selection)=="table" and type(node.choices)=="table" and node.choices[selection.choice]
+        slot=type(pick)=="table" and pick.target_slot or node.target_slot
+    end
+    return SLOT_FIELD[slot] or "ability"
 end
 function L.capture(profile)
     local result={}
@@ -124,14 +136,16 @@ function L.capture(profile)
     do
         local layouts=Parser.archetype_layouts(archetype)
         for _,layout in ipairs(layouts or {}) do for _,node in ipairs(layout.nodes or {}) do
+            -- since 7 December 2026 the game keeps a node as {tier=,choice=}, before that its points alone
             local selection=selected[node.widget_name]
+            local points=type(selection)=="table" and selection.tier or selection
             local value=profile.talents and profile.talents[node.talent]
             local tier=type(value)=="table" and value.tier or value
-            local chosen=type(selection)=="number" and selection>0 or type(value)=="table" and value.node_name==node.widget_name and type(tier)=="number" and tier>0
-            local field=({tactical="blitz",ability="ability",aura="aura",keystone="keystone"})[node.type]
+            local chosen=type(points)=="number" and points>0 or type(value)=="table" and value.node_name==node.widget_name and type(tier)=="number" and tier>0
             local definition=definitions[node.talent]
             if chosen and definition then
-                local rank=type(selection)=="number" and selection>0 and selection or tier
+                local field=node.type=="ability_choice" and choice_field(node,selection,value) or FIELD[node.type]
+                local rank=type(points)=="number" and points>0 and points or tier
                 local label=Parser.talent_title(definition,rank)
                 if valid(label) then
                     talents[#talents+1]={name=label,id=node.talent,node=node.widget_name,rank=rank}
@@ -150,7 +164,7 @@ function L.capture(profile)
                 if valid(label) then talents[#talents+1]={name=label,id=id,rank=tier} end
             end
             local ability=definition.player_ability
-            local field=ability and (ability.ability_type=="grenade_ability" and "blitz" or ability.ability_type=="combat_ability" and "ability") or definition.coherency and "aura"
+            local field=type(value)=="table" and SLOT_FIELD[value.target_slot] or ability and (ability.ability_type=="grenade_ability" and "blitz" or ability.ability_type=="combat_ability" and "ability") or definition.coherency and "aura"
             if field and not choices[field] and definition.display_name then
                 local label=type(definition.display_name)=="string"and Localize(definition.display_name)
                 if valid(label) and label~=definition.display_name then result[field]=label end
@@ -217,20 +231,6 @@ function L.blessing_refs(snapshot,slot)
         if id then refs[i]={id=id,rarity=NUMERAL[numeral] or 4,value=1} end
     end
     return refs
-end
-function L.lines(name,snapshot)
-    snapshot=snapshot or {};local lines={"{#color(221,183,99)}"..name.."{#reset()}",""}
-    local colors={melee="235,233,224",ranged="235,233,224",blitz="100,200,120",ability="220,175,90",keystone="175,125,220",aura="110,175,220"}
-    for _,pair in ipairs({{"melee","Melee"},{"ranged","Ranged"},{"blitz","Blitz"},{"ability","Ability"},{"keystone","Keystone"},{"aura","Aura"}}) do
-        local id=pair[1];lines[#lines+1]="{#color("..colors[id]..")}"..pair[2]..":{#reset()}"
-        lines[#lines+1]=snapshot[id] or "Not available"
-        if id=="melee" or id=="ranged" then
-            lines[#lines+1]="{#color(215,165,95)}"..(snapshot[id.."_blessings"] or "Not available").."{#reset()}"
-            lines[#lines+1]="{#color(145,185,225)}"..(snapshot[id.."_perks"] or "Not available").."{#reset()}"
-        end
-        lines[#lines+1]=""
-    end
-    return lines
 end
 return L
 

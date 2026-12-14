@@ -13,8 +13,21 @@ return function(mod,api,collectors)
  local I=mod:io_dofile(base.."player_identity")
  local deps
  local function load()
-  if not deps then local Overview=mod:io_dofile(base.."io_overview");deps={runs=Overview.runs,class_names=Overview.class_names,class_name=mod:io_dofile(base.."records").class_name}end
+  if not deps then local Overview=mod:io_dofile(base.."io_overview");deps={runs=Overview.runs,class_name=Overview.class_name}end
   return deps
+ end
+ -- a cache's history moved on: another table, or its count, sequence or revision changed
+ local function changed(s,data)
+  local seq,n,rev=data.run_sequence,#(data.run_history or {}),data.history_policy_revision
+  if s.data==data and s.seq==seq and s.n==n and s.rev==rev then return false end
+  s.data,s.seq,s.n,s.rev=data,seq,n,rev;return true
+ end
+ -- a roster entry's account id and Steam id, each a string or nil
+ local function who(info)
+  local platform=type(info.platform)=="function"and info:platform()
+  local sid=platform=="steam"and type(info.platform_user_id)=="function"and info:platform_user_id()
+  local acc=type(info.account_id)=="function"and info:account_id()
+  return {sid=sid and sid~=""and tostring(sid)or nil,acc=acc and acc~=""and tostring(acc)or nil}
  end
  -- one entry per person, newest mission first, reachable by Steam id and by account id
  function M.build(tracker)
@@ -36,25 +49,19 @@ return function(mod,api,collectors)
   end
   return by
  end
- local model,model_seq,model_n,model_rev
+ local model;local model_sig={}
  function M.model()
   local tracker=api.dashboard_tracker();local data=tracker and tracker.data;if not data then return nil end
-  local seq,n,rev=data.run_sequence,#(data.run_history or {}),data.history_policy_revision
-  if not model or seq~=model_seq or n~=model_n or rev~=model_rev then model=M.build(tracker);model_seq,model_n,model_rev=seq,n,rev end
+  if changed(model_sig,data)or not model then model=M.build(tracker)end
   return model
  end
- function M.reset()model=nil end
  function M.find(by,info)
   if not by then return end
-  local account=type(info.account_id)=="function"and info:account_id()
-  local e=account and by["account:"..tostring(account)];if e then return e end
-  local platform=type(info.platform)=="function"and info:platform()
-  local id=platform=="steam"and type(info.platform_user_id)=="function"and info:platform_user_id()
-  e=id and id~=""and by[tostring(id)]
-  return e
+  local w=who(info)
+  return w.acc and by["account:"..w.acc]or w.sid and by[w.sid]or nil
  end
  function M.class_level(e)
-  local d=load();local class=d.class_names[e.class]or d.class_name(e.class)
+  local d=load();local class=d.class_name(e.class)
   return e.level and "Level "..e.level.." "..class or class
  end
  function M.together(n)return n..(n==1 and " Mission Together"or " Missions Together")end
@@ -84,23 +91,16 @@ return function(mod,api,collectors)
  -- the records: yours from the Dossier's figures per operative, a teammate's from the missions they were in, each built once per history
  local Rec,People
  local function record()Rec=Rec or mod:io_dofile(base.."social_record");return Rec end
- local own,mates,rec_data,rec_seq,rec_n,rec_rev
+ local own,mates;local rec_sig={}
  local function fresh(tracker)
   local data=tracker and tracker.data;if not data then return false end
-  local seq,n,rev=data.run_sequence,#(data.run_history or {}),data.history_policy_revision
-  if not mates or data~=rec_data or seq~=rec_seq or n~=rec_n or rev~=rec_rev then own,mates=nil,{};rec_data,rec_seq,rec_n,rec_rev=data,seq,n,rev end
+  if changed(rec_sig,data)or not mates then own,mates=nil,{}end
   return true
  end
  function M.own(id)
   local tracker=api.dashboard_tracker();if not id or not fresh(tracker)then return nil end
   if not own then own={};People=People or mod:io_dofile(base.."io_data_people");for _,ch in ipairs(People.dossier(tracker).chars)do own[ch.id]=record().own(tracker,ch)end end
   return own[tostring(id)]
- end
- local function who(info)
-  local platform=type(info.platform)=="function"and info:platform()
-  local sid=platform=="steam"and type(info.platform_user_id)=="function"and info:platform_user_id()
-  local acc=type(info.account_id)=="function"and info:account_id()
-  return {sid=sid and sid~=""and tostring(sid)or nil,acc=acc and acc~=""and tostring(acc)or nil}
  end
  function M.mate(info)
   local tracker=api.dashboard_tracker();if not fresh(tracker)then return nil end
@@ -123,7 +123,8 @@ return function(mod,api,collectors)
   page=mine and R.own_page(m,R.weapon_damage(m),k)or R.mate_page(m,acct,(R.best_damage(api.dashboard_tracker(),m)),k)
   page_key={m,k,done,acct};return page
  end
- function M.reset_records()rec_data,page,page_key=nil,{}, {}end
+ -- both caches built again, as on opening the roster
+ function M.reset()model,mates,page,page_key=nil,nil,{},{}end
  -- the Strike Team entry under the cursor while the mouse is in use or under the gamepad's focus, when its record is on and there is one
  local function showing(view)
   if broken or not on()or view._popup_menu then return end
@@ -175,7 +176,7 @@ return function(mod,api,collectors)
  end)
  mod:hook_require("scripts/ui/views/social_menu_roster_view/social_menu_roster_view",function(View)
   if View.io_social==M then return end;View.io_social=M
-  mod:hook(View,"on_enter",function(func,self,...)model=nil;M.reset_records();return func(self,...)end)
+  mod:hook(View,"on_enter",function(func,self,...)M.reset();return func(self,...)end)
   -- while a record shows it takes the friends list's place: the list, its scrollbar, its tabs and its Show hint are left out for that frame
   local cur
   mod:hook(View,"draw",function(func,self,...)

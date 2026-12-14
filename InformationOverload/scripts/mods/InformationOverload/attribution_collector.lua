@@ -1,13 +1,12 @@
--- Integrated attribution: rules own reductions; the normal collector owns reports and frames.
+-- Integrated attribution: the engine owns reductions; the normal collector owns reports and frames.
 return function(mod,api)
  local base="InformationOverload/scripts/mods/InformationOverload/"
- local hooks=mod:io_dofile(base.."attribution_hook_bridge")(mod)
- local disabled={report_diagnostics=true,broad_buff_discovery=true,target_debuff_trace=true,targeted_toxin_trace=true}
  local bridge={}
+ local hooks=mod:io_dofile(base.."attribution_hook_bridge")(mod,function()return bridge.stage1_enabled()end)
  local Settings=mod:io_dofile(base.."attribution_settings")
  local function saved(key)return mod:get(key)end
- function bridge:get(key)if disabled[key]then return false end;return Settings.option(saved,key)end
- function bridge.class_on(class)return Settings.class(saved,class)end
+ -- the engine asks by part: talents, melee or ranged
+ function bridge:get(part)return Settings.part(saved,part)end
  -- off for a class left out under Customise, read from the local player's profile
  local function own_class()
   local players=Managers.player
@@ -16,22 +15,29 @@ return function(mod,api)
   if type(a)=="table" then a=a.name end
   if type(a)=="string"and a~=""then return a end
  end
- function bridge.stage1_enabled()
+ local function enabled()
   if not api.enabled()or not Settings.any(saved)then return false end
   local class=own_class();return class~=nil and Settings.class(saved,class)
+ end
+ -- every wrapped game call asks this, so the answer is worked out once a frame
+ local cached,cached_at
+ local function frame()
+  local time=Managers.time
+  if time and time.has_timer and time:has_timer("main")then return time:time("main")end
+ end
+ function bridge.stage1_enabled()
+  local t=frame()
+  if t~=nil and t==cached_at then return cached end
+  cached,cached_at=enabled(),t
+  return cached
  end
  function bridge:error(...)return mod:error(...)end
  function bridge:wrap(class,method,fn)return hooks.add(class,method,fn,false)end
  function bridge:after(class,method,fn)return hooks.add(class,method,fn,true)end
  local function load(name)return mod:io_dofile(base.."attribution_"..name)end
- local modules={}
- for _,group in ipairs({"talents","blessings"})do for _,direction in ipairs({"out","in"})do
-  local key=group.."_"..direction;modules[#modules+1]={key=key,group=group,rules=load(key)}
- end end
- local rules=load("rules")(bridge,modules)
- local discovery=load("discovery")(mod:io_dofile(base.."operative_loadout"),{})
- local probe=load("capture")(bridge,api,discovery,load("target_debuffs"),rules)
- local runtime=load("runtime")(mod,bridge,api,bridge,modules)
+ local discovery=load("discovery")(mod:io_dofile(base.."operative_loadout"))
+ local probe=load("capture")(bridge,api,discovery)
+ local runtime=load("runtime")(mod,bridge,api,bridge)
  probe.generic=runtime
  -- Shared captures owned by the collectors (BLO chance, PBB reserve delta) forward here; attribution adds no second hook.
  mod.io_attribution_lucky=function(action)runtime.lucky_check(action)end
@@ -41,6 +47,7 @@ return function(mod,api)
  adapter.update=function(...)runtime.enable(probe.enabled());return update(...)end
  adapter.collector_mod=hooks.proxy()
  adapter.stop=runtime.stop
+ adapter.flush=runtime.flush
  adapter.install=hooks.install_remaining
  return adapter
 end

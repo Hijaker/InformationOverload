@@ -21,14 +21,14 @@ function D.prepare(R,H,data,id,policy,logs,legacy)
  local baseline=H.legacy(R,legacy)
  if logs then return source,baseline,removed end
  local rebuilt=H.rebuild(R,baseline,source,policy,true)
- -- H.rebuild shares read-only source rows. Outcome policy remains a view filter.
- rebuilt.history_policy_revision=source.history_policy_revision
  return rebuilt,baseline,removed
 end
--- A Power DI match the player deletes is remembered, so Delete Backups never lets the next import bring it back; returns the undo.
+-- A match the player deletes is remembered by its Power DI session, an import's or its own mission's, so Delete Backups never lets the next
+-- import bring it back; returns the undo.
 D.POWERDI_DELETED="powerdi_deleted_v1"
 function D.remember(storage,before,after)
- local function each(d,fn)for _,run in ipairs(d and d.run_history or {})do local i=run.imported;if type(i)=="table"and i.session~=nil then fn(i.session)end end end
+ local function each(d,fn)for _,run in ipairs(d and d.run_history or {})do local i,c=run.imported,run.context
+  if type(i)=="table"and i.session~=nil then fn(i.session)end;if type(c)=="table"and c.mission_instance~=nil then fn(c.mission_instance)end end end
  local left,out,changed={},{},false;each(after,function(id)left[id]=true end)
  local old=storage:get(D.POWERDI_DELETED)
  for id in pairs(type(old)=="table"and type(old.sessions)=="table"and old.sessions or {})do out[id]=true end
@@ -38,14 +38,22 @@ function D.remember(storage,before,after)
  return function()storage:set(D.POWERDI_DELETED,old or {sessions={}})end
 end
 -- A match deleted from its own page is deleted for good, so restoring an older backup that holds it leaves it out; by number and start time,
--- so a later match given the same number is not caught. Delete Backups forgets the list, as no backup can bring them back any more.
+-- so a later match given the same number is not caught; every part of a merged match by number alone, its time marked "*", as the parts'
+-- own start times are gone.
+-- Delete Backups keeps the list, as other mods' saves can still bring them back.
+-- Its missions set keeps each one's map and result under "<set>/<number>", as "map|1" for a win, so an import tells a copy of it from another match.
 D.HISTORY_DELETED="history_deleted_v1"
 function D.forget(storage,set,before,after)
  local left,out,changed={},{},false;for _,run in ipairs(after and after.run_history or {})do left[run.id or 0]=true end
  local old=storage:get(D.HISTORY_DELETED);old=type(old)=="table"and old or nil
  for k,v in pairs(old or {})do if type(v)=="table"then out[k]={};for id,at in pairs(v)do out[k][id]=at end end end
  out[set]=out[set]or {}
- for _,run in ipairs(before and before.run_history or {})do if run.id and not left[run.id]then out[set][tostring(run.id)]=tostring(run.started_at);changed=true end end
+ for _,run in ipairs(before and before.run_history or {})do if run.id and not left[run.id]then
+  local at=tostring(run.started_at)
+  for _,id in ipairs(run.merged_segment_ids or {})do if id~=run.id then out[set][tostring(id)]=out[set][tostring(id)]or "*"..at end end
+  out[set][tostring(run.id)]=(run.merged_segment_ids and #run.merged_segment_ids>1 and "*"or "")..at;changed=true
+  local c=type(run.context)=="table"and run.context or {};out.missions=out.missions or {};out.missions[set.."/"..tostring(run.id)]=tostring(c.mission_name or "").."|"..(run.victory==true and 1 or 0)
+ end end
  if not changed then return function()end end
  storage:set(D.HISTORY_DELETED,out)
  return function()storage:set(D.HISTORY_DELETED,old or {})end

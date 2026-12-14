@@ -9,6 +9,14 @@ return function(mod, api)
     local Private=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/private_games")
     local Loadouts=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/operative_loadout")
     local Armor = require("scripts/utilities/attack/armor")
+    local CircumstanceTemplates=require("scripts/settings/circumstance/circumstance_templates")
+    local MutatorTemplates=require("scripts/settings/mutator/mutator_templates")
+    -- a modifier's shown name, or nil when the game has none for it
+    local function modifier_label(key)
+        if type(key)~="string" then return end
+        local label=Localize(key)
+        if type(label)=="string" and label~="" and label~=key and not label:find("<unlocalized",1,true) then return label end
+    end
     local Attack = require("scripts/utilities/attack/attack")
     local DamageCalculation = require("scripts/utilities/attack/damage_calculation")
     local Dodge = require("scripts/extension_systems/character_state_machine/character_states/utilities/dodge")
@@ -29,7 +37,6 @@ return function(mod, api)
         if not ok then local info=debug and debug.getinfo and debug.getinfo(fn,"S")
             contained("callback at "..tostring(info and info.source and info.source:match("[^/]+$"))..":"..tostring(info and info.linedefined),false,err)end
     end
-    C.pending_debug=api.debug()
     local circumstance_name
     mod:hook_safe("MutatorManager","init",function(_,is_server,world,nav_world,network_event_delegate,name) circumstance_name=name end)
     mod:hook_safe("CinematicSceneSystem","init",function(system)Mission:scene_init(system)end)
@@ -43,7 +50,6 @@ return function(mod, api)
     local Timeline=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/combat_timeline")
     local Damage=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/collector_damage")(mod,api,C,Timeline,mission_time)
     local timeline=Damage.timeline
-    local down_seen = setmetatable({}, {__mode = "k"})
 
     -- Watched presence entries can publish a profile at the title screen,
     -- before UIManager's callback has a local player to dereference.
@@ -57,18 +63,17 @@ return function(mod, api)
 
     local RunResume=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/run_resume")
     local PsykerEligibility=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/psyker_eligibility")
+    local Context
     local function crystalline(unit)
-        for _,p in pairs(Managers.player and Managers.player.players and Managers.player:players() or {}) do if p.player_unit==unit then return PsykerEligibility.crystalline(type(p.profile)=="function" and p:profile()) end end
-        return false
+        local p=Context.player_of(unit);if not p then return false end
+        return PsykerEligibility.crystalline(type(p.profile)=="function" and p:profile())
     end
     local HyperCritical=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/hyper_critical")
-    local Haymaker=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/haymaker")
     local ClassEvents
-    local haymaker_report
     local hyper_report
     local BossIdentity=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/boss_identity")
     local live_context
-    local Context=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/collector_context")(
+    Context=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/collector_context")(
         mod,api,C,WeaponTemplate,Loadouts,SocialNames,BossIdentity,crystalline,invoke,
         function(...)return live_context(...)end)
     local local_unit,extension,field,breed=Context.local_unit,Context.extension,Context.field,Context.breed
@@ -88,29 +93,22 @@ return function(mod, api)
             m.context.mission_display_name=m.context.mission_display_name or c.mission_display_name
             if C.clock>=(m.next_modifier_sample or 0) then invoke(function()
                 m.next_modifier_sample=C.clock+2
-                local circumstances=require("scripts/settings/circumstance/circumstance_templates")
                 local chosen={}
                 if circumstance_name then chosen[#chosen+1]=circumstance_name;m.context.circumstance=circumstance_name end
                 local difficulty=Managers.state.difficulty
                 local havoc=difficulty and difficulty.get_parsed_havoc_data and difficulty:get_parsed_havoc_data()
                 Faction.capture(m.context,havoc)
                 for _,id in ipairs(havoc and havoc.circumstances or {}) do chosen[#chosen+1]=id end
-                do
-                    m.context.modifiers=m.context.modifiers or {}
-                    for _,id in ipairs(chosen) do
-                        local template=circumstances[id];local ui=template and template.ui;local key=template and (template.display_name or ui and ui.display_name)
-                        if ui and tostring(ui.icon or ""):find("maelstrom",1,true) then m.context.maelstrom=true end
-                        if type(key)=="string" then local label=Localize(key);if type(label)=="string" and label~=key and not label:find("<unlocalized",1,true) then m.context.modifiers[id]=label end end
-                    end
+                local modifiers=m.context.modifiers or {};m.context.modifiers=modifiers
+                for _,id in ipairs(chosen) do
+                    local template=CircumstanceTemplates[id];local ui=template and template.ui
+                    if ui and tostring(ui.icon or ""):find("maelstrom",1,true) then m.context.maelstrom=true end
+                    modifiers[id]=modifier_label(template and (template.display_name or ui and ui.display_name)) or modifiers[id]
                 end
                 local manager=Managers.state.mutator
-                local templates=require("scripts/settings/mutator/mutator_templates")
-                if manager and manager._mutators then
-                    m.context.modifiers=m.context.modifiers or {}
-                    for id in pairs(manager._mutators) do
-                        local template=templates[id];local key=template and (template.display_name or template.name)
-                        if type(key)=="string"then local label=Localize(key);if type(label)=="string" and label~=key and label~="" and not label:find("<unlocalized",1,true) then m.context.modifiers[id]=label end end
-                    end
+                for id in pairs(manager and manager._mutators or {}) do
+                    local template=MutatorTemplates[id]
+                    modifiers[id]=modifier_label(template and (template.display_name or template.name)) or modifiers[id]
                 end
             end) end
             Context.sample_loadout(m)
@@ -120,15 +118,13 @@ return function(mod, api)
     C.context = live_context
     local Incidents=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/collector_incidents")(mod,api,C,{
         local_unit=local_unit,extension=extension,field=field,breed=breed,enemy_display=enemy_display,human=human,member=member,
-        live_context=live_context,crystalline=crystalline,Timeline=Timeline,timeline=timeline,
+        live_context=live_context,crystalline=crystalline,Timeline=Timeline,timeline=timeline,player_of=Context.player_of,mission_time=mission_time,
         BossIdentity=BossIdentity,PsykerEligibility=PsykerEligibility,SocialNames=SocialNames})
     local confirmed_dodge=Incidents.confirmed_dodge
     local barrel_key,barrel_colour,barrel_actor,barrel_report=Incidents.barrel_key,Incidents.barrel_colour,Incidents.barrel_actor,Incidents.barrel_report
     local combat_report=Incidents.combat_report
     local helper,pickup,observe_control=Incidents.helper,Incidents.pickup,Incidents.observe_control
     local sample_controls,survival=Incidents.sample_controls,Incidents.survival
-    local control_states=Incidents.control_state_table()
-    C.modifier_probe=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/modifier_probe")({extension=extension,identity=function(unit)return unit and identity(unit)end,is_enemy=is_enemy})
     local Attribution=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/attribution_collector")(mod,api)
     mod=Attribution.collector_mod or mod
     local Measurements=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/measurement_collector")(mod,api,C,{local_unit=local_unit,extension=extension,context=live_context,is_enemy=is_enemy,enemy_display=enemy_display,peril_players=peril_players,identity=identity,invoke=invoke})
@@ -190,13 +186,13 @@ return function(mod, api)
         if attack_type~="melee" and attack_type~="ranged" and attack_type~="explosion" then return end
         -- Range counters do not depend on attack timing/correlation. Ownership
         -- and enemy identity come from the existing confirmed damage report.
-        local distance_counted=false
-        if is_enemy(target)and (attack_type=="ranged"or attack_type=="explosion")then
-            local own=local_unit();local distance
-            if target and own and Unit.alive(target)and Unit.alive(own)then distance=Vector3.distance(Unit.world_position(own,1),Unit.world_position(target,1))end
-            distance_counted=Measurements.distance_report(attack_type,result=="died",distance,measurement and measurement.useful)
+        -- only an enemy's ranged or explosion report keeps a distance, so only that one is read
+        local distance
+        if (attack_type=="ranged"or attack_type=="explosion")and is_enemy(target)then
+            if own and Unit.alive(target)and Unit.alive(own)then distance=Vector3.distance(Unit.world_position(own,1),Unit.world_position(target,1))end
+            Measurements.distance_report(attack_type,result=="died",distance,measurement and measurement.useful)
         end
-        local context,armour,calculated,health=Attacks.match_report(profile,target,attacker,weakspot,damage,result,attack_type,measurement,distance_counted)
+        local context,armour,calculated,health=Attacks.match_report(profile,target,attacker,weakspot,damage,result,attack_type,measurement,distance)
         Damage.weapon_report(profile,target,attacker,damage,result,attack_type,measurement,context,armour,calculated,health)
     end
     local Grouping=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/enemy_grouping")
@@ -209,7 +205,7 @@ local EnemyCatalog=mod:io_dofile("InformationOverload/scripts/mods/InformationOv
     local Bosses=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/collector_bosses")(mod,api,C,{
         breed=breed,extension=extension,is_enemy=is_enemy,enemy_display=enemy_display,local_unit=local_unit,context=live_context,member=member,
         marker=marker,timeline=timeline,Timeline=Timeline,BossIdentity=BossIdentity,EnemyCatalog=EnemyCatalog,
-        Grouping=Grouping,last_enemy_attack=last_enemy_attack,kill_minute=Damage.kill_minute})
+        Grouping=Grouping,last_enemy_attack=last_enemy_attack,kill_minute=Damage.kill_minute,predicted_kill=Attacks.predicted_kill})
     local watch_prophet,sample_prophet=Bosses.watch_prophet,Bosses.sample_prophet
     local boss_report_credit,kill_credit=Bosses.boss_report_credit,Bosses.kill_credit
     mod:hook_safe("MinionDeathManager","die",function(_,target,attacker,_,_,profile)boss_report_credit(target,attacker,profile,"died");kill_credit(target,attacker,profile);if party_kill then party_kill(target,attacker)end end)
@@ -218,14 +214,9 @@ local EnemyCatalog=mod:io_dofile("InformationOverload/scripts/mods/InformationOv
     local function before_report(profile, target, attacker, weakspot, damage, result, attack_type, efficiency, critical)
         if Support and (result=="blocked"or result=="died")then invoke(Support.report,target,attacker,result)end
         local attack_breed=breed(attacker)
-        if attack_breed and attack_breed.breed_type=="minion"and not (attack_breed.is_boss or attack_breed.tags and (attack_breed.tags.monster or attack_breed.tags.captain))and (attack_type=="melee"or attack_type=="ranged")then last_enemy_attack[attacker]=attack_type end
-        if C.modifier_probe.active then
-            local ok,err=pcall(C.modifier_probe.observe,C.modifier_probe,C.clock,profile,target,attacker,weakspot,damage,result,attack_type,efficiency,critical)
-            if not ok then local probe=C.modifier_probe;probe.counts.errors=probe.counts.errors+1;probe.last_error=tostring(err);if probe.counts.errors>=3 then probe:stop("errors")end end
-        end
+        if attack_breed and attack_breed.breed_type=="minion"and not BossIdentity.is_boss(attack_breed)and (attack_type=="melee"or attack_type=="ranged")then last_enemy_attack[attacker]=attack_type end
         local measurement;if collect_team_damage then measurement=collect_team_damage(profile,target,attacker,weakspot,damage,result,attack_type,efficiency,critical)end
-        if hyper_report then hyper_report(profile,target,attacker,result,attack_type,critical,measurement)end
-        if haymaker_report and Haymaker.signature(profile,result,attack_type)then haymaker_report(profile,target,attacker,result,attack_type,measurement)end
+        if hyper_report then hyper_report(profile,target,attacker,result,attack_type,critical)end
         if api.enabled()and attacker==local_unit()and is_enemy(target)and type(damage)=="number"and damage>=0 then
             local data,t=timeline()
             if data then
@@ -236,13 +227,13 @@ local EnemyCatalog=mod:io_dofile("InformationOverload/scripts/mods/InformationOv
         if api.enabled()and attacker==local_unit()and not target and type(damage)=="number"and damage>=0 then
             local data=timeline();if data then local coverage=data.segments[#data.segments].coverage;coverage.unresolved_target_reports=(coverage.unresolved_target_reports or 0)+1 end
         end
-        dps_report(profile,target,attacker,damage,result,attack_type,measurement)
+        dps_report(profile,target,attacker,damage,result,attack_type)
         return measurement
     end
     local function after_report(manager, profile, target, attacker, weakspot, damage, result, attack_type, measurement)
         if barrel_report then barrel_report(target,attacker)end
         boss_report_credit(target,attacker,profile,result)
-        if result=="died" and not manager._is_server then kill_credit(target,attacker,profile,damage,weakspot) end
+        if result=="died" and not manager._is_server then kill_credit(target,attacker,profile,damage,weakspot,attack_type) end
         if not dot_report(profile,target,attacker,damage,result,attack_type) then report(profile, target, attacker, weakspot, damage, result, attack_type,measurement) end
     end
     mod:hook("AttackReportManager", "add_attack_result", function(func,manager, profile, target, attacker, direction, position, weakspot, damage, result, attack_type, efficiency, critical,...)
@@ -263,9 +254,9 @@ local EnemyCatalog=mod:io_dofile("InformationOverload/scripts/mods/InformationOv
     ClassEvents=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/collector_class_events")(mod,api,C,{
         local_unit=local_unit,extension=extension,field=field,identity=identity,breed=breed,is_enemy=is_enemy,
         crystalline=crystalline,context=live_context,invoke=invoke,WeaponTemplate=WeaponTemplate,
-        HyperCritical=HyperCritical,Haymaker=Haymaker})
+        HyperCritical=HyperCritical})
     local hyper_register=ClassEvents.hyper_register
-    hyper_report,haymaker_report=ClassEvents.hyper_report,ClassEvents.haymaker_report
+    hyper_report=ClassEvents.hyper_report
     local Compact=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/team_damage")
     local Party=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/party_records")
     Damage.bind_squad({Compact=Compact,Party=Party,PartyWeapon=PartyWeapon,
@@ -274,7 +265,8 @@ local EnemyCatalog=mod:io_dofile("InformationOverload/scripts/mods/InformationOv
         Loadouts=Loadouts,WeaponTemplate=WeaponTemplate,invoke=invoke})
     party_kill,collect_team_damage=Damage.party_kill,Damage.collect_team_damage
     local finish_compact=Damage.finish_compact
-    Damage.install_health_hooks(watch_prophet)
+    -- a health init means the handle now holds a new enemy, so drop what the old one left keyed on it
+    Damage.install_health_hooks(watch_prophet,function(unit)Context.forget(unit);Bosses.forget(unit);ClassEvents.forget(unit);Attacks.forget(unit);if Support then Support.forget(unit)end;last_enemy_attack[unit]=nil end)
     local hot_joining=false
     mod:hook("HazardPropExtension","hot_join_sync",function(func,e,...)
         local old=hot_joining;hot_joining=true;local result=pack(func(e,...));hot_joining=old;return unpack(result,1,result.n)
@@ -303,8 +295,6 @@ local EnemyCatalog=mod:io_dofile("InformationOverload/scripts/mods/InformationOv
         invoke(function()
             local names=NetworkLookup and NetworkLookup.explosion_templates
             if not names then return end
-            local owner=owner_id and Managers.state.unit_spawner and Managers.state.unit_spawner:unit(owner_id)
-            
             if names[template_id]~="warp_charge_overload" then return end
             local spawner=Managers.state and Managers.state.unit_spawner
             local unit=owner_id and spawner and spawner:unit(owner_id)
@@ -324,7 +314,7 @@ local EnemyCatalog=mod:io_dofile("InformationOverload/scripts/mods/InformationOv
         if C.support then invoke(C.support.stopped,self,result,actor)end
         invoke(function()
             if result~="success" then return end
-            local key=member(self._unit);local state=key and control_states[key]
+            local key=member(self._unit);local state=key and Incidents.control_state(key)
             if state=="knocked_down" or state=="hogtied" then pickup(self._unit,actor) end
         end)
     end)
@@ -384,9 +374,7 @@ local EnemyCatalog=mod:io_dofile("InformationOverload/scripts/mods/InformationOv
         Context=Context,Damage=Damage,RunResume=RunResume,Timeline=Timeline,DepartureTracking=DepartureTracking,
         Attacks=Attacks,Incidents=Incidents,Bosses=Bosses,SocialNames=SocialNames,Experimental=Measurements,Attribution=Attribution,
         timeline=timeline,sample_prophet=sample_prophet,sample_controls=sample_controls,drain_attacks=drain_attacks,
-        update_dps=Damage.update_dps,finish_compact=finish_compact,live_context=live_context,
-        reset_down_seen=function()down_seen=setmetatable({},{__mode="k"})end,invoke=invoke,
-        set_control_states=function(value)control_states=value end,Timing=Timing})
+        finish_compact=finish_compact,live_context=live_context,invoke=invoke,Timing=Timing})
 
     ClassEvents.install_ammo_hooks()
     local update=C.update
@@ -399,13 +387,11 @@ local EnemyCatalog=mod:io_dofile("InformationOverload/scripts/mods/InformationOv
         return result
     end
     -- a mission joined late or picked up after a mods reload has no start, only how long it has been tracked, from the first frame it is asked for; it lasted at least that
-    local NO_MARKS={}
     function C:tracked_seconds()
         local m=api.tracker().mission
         if not m or m.context.difficulty=="psykhanium"then return end
         if m.tracked_from==nil then m.tracked_from=mission_time()end;if not m.tracked_from then return end
-        local marks=m.completion_markers or NO_MARKS;local boss=mod.io_display_options and (mod.io_display_options()or NO_MARKS).boss_map_timing;local stop=boss and marks.boss_death or marks.victory_request or marks.victory_transition or marks.outro_start
-        local now=stop or mission_time();return now and math.max(0,now-m.tracked_from)
+        return Mission.elapsed(m,m.tracked_from)
     end
     if Attribution.install then Attribution.install()end
     return C

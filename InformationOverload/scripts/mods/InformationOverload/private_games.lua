@@ -1,5 +1,5 @@
 -- Keep Private Games Separate, on Settings > Counting, the one place that decides which mode a private game counts in: on, as it ships,
--- its own Private mode; off, its real mode with the rest. Its context keeps the real mode either way, and SoloPlay never counts
+-- its own Private mode; off, its real mode with the rest. Its context keeps the real mode either way. A SoloPlay match counts as one
 local R={KEY="keep_private_games_separate",OLD_KEY="count_private_games",MODE="private"}
 local function dmf()
  local mod=type(get_mod)=="function"and get_mod("information_overload")or nil
@@ -12,9 +12,10 @@ function R.carry_over()
  local mod=dmf();if mod==nil or type(mod.set)~="function"or mod:get(R.OLD_KEY)~=true then return end
  mod:set(R.KEY,false);mod:set(R.OLD_KEY,nil)
 end
+function R.is(c)return type(c)=="table"and (c.private_game==true or c.solo==true)end
 function R.mode(c)
  if type(c)~="table"then return nil end
- if c.private_game==true and not c.solo and not R.on()then return R.MODE end
+ if R.is(c)and not R.on()then return R.MODE end
  return c.mode
 end
 -- once: a private game an older build kept as data only counts as a public one does, one left part way as a loss. How many moved

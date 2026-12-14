@@ -16,11 +16,25 @@ local blitz_names={
     ogryn_grenade_box="loc_ability_ogryn_grenade_box",
     grenade_box_ogryn="loc_ability_ogryn_grenade_box",
     grenade_box_ogryn_cluster="loc_ability_ogryn_grenade_box",
+    ogryn_grenade_box_cluster="loc_ability_ogryn_grenade_box",
     ogryn_grenade_friend_rock="loc_ability_ogryn_friend_rock",
     grenade_ogryn_friend_rock="loc_ability_ogryn_friend_rock",
     grenade_adamant="loc_talent_ability_adamant_grenade",
     mine_shock="loc_talent_ability_shock_mine",
     grenade_arc="loc_talent_cryptic_arc_grenades",
+    -- the weapon templates blitz records are saved under
+    frag_grenade="loc_ability_frag_grenade",
+    krak_grenade="loc_talent_ability_krak_grenade",
+    smoke_grenade="loc_ability_smoke_grenade",
+    shock_grenade="loc_ability_shock_grenade",
+    fire_grenade="loc_talent_ability_fire_grenade",
+    adamant_grenade="loc_talent_ability_adamant_grenade",
+    shock_mine="loc_talent_ability_shock_mine",
+    tox_grenade="loc_talent_broker_blitz_tox_grenade",
+    arc_grenade="loc_talent_cryptic_arc_grenades",
+    holy_grenade="loc_dauntless_ability_holy_grenade_name",
+    dauntless_holy_grenade="loc_dauntless_ability_holy_grenade_name",
+    grenade_holy="loc_dauntless_ability_holy_grenade_name",
 }
 
 local Items=require("scripts/utilities/items")
@@ -56,6 +70,6 @@ return function(id)
     -- a squad member's weapon is saved as the name the game showed
     if type(id)=="string" and id:find("[%s%u]") then return (id:gsub("[Cc]hordclaw","Transonic Claw")) end
     if tostring(id):lower():find("chordclaw",1,true) then return "Transonic Claw" end
-    return "Unknown weapon"
+    return "Unknown Weapon"
 end
 

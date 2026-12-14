@@ -7,9 +7,12 @@ local X={}
 local made=setmetatable({},{__mode="k"})
 local function dofile(name)return mod:io_dofile(base..name)end
 local Used,Card
--- the tracker as it stood when the match ended: its history up to and including the match, the rest of it as it is
+-- the tracker as it stood when the match ended: its history up to and including the match, the rest of it as it is; the history is in
+-- play order, where an imported match's id is not, so a match not in it keeps the whole history
 local function before(tracker,run)
- local list={};for _,r in ipairs(tracker.data.run_history or {})do if type(r.id)=="number"and r.id<=run.id then list[#list+1]=r end end
+ local h=tracker.data.run_history or {};local at;for i,r in ipairs(h)do if r==run or r.id==run.id then at=i;break end end
+ if not at then return tracker end
+ local list={};for i=1,at do list[i]=h[i]end
  return setmetatable({data=setmetatable({run_history=list},{__index=tracker.data})},{__index=tracker})
 end
 function X.model(tracker,run)
@@ -17,25 +20,21 @@ function X.model(tracker,run)
  local data=tracker.data or {}
  local key=table.concat({basis,tostring(o.includes_overkill==true),tostring(data.run_sequence),tostring(data.history_policy_revision),tostring(data.friend_tracking_revision),tostring(data),tostring(mod.io_times_revision)},"|")
  local hit=made[run];if hit and hit.key==key then return hit.M end
- if not Used then Used={Debrief=dofile("endscreen_debrief"),S=dofile("scoreboard"),Team=dofile("team_damage"),Times=dofile("mission_times"),Overview=dofile("io_overview"),Model=dofile("endscreen_card_model"),clean=dofile("display_name").clean}end
- local Debrief,S,Team,Times,Overview,Model=Used.Debrief,Used.S,Used.Team,Used.Times,Used.Overview,Used.Model
- local t=Times.completion(run)
+ if not Used then Used={Debrief=dofile("endscreen_debrief"),S=dofile("scoreboard"),Team=dofile("team_damage"),Times=dofile("mission_times"),Model=dofile("endscreen_card_model")}end
+ local Debrief,S,Team,Times,Model=Used.Debrief,Used.S,Used.Team,Used.Times,Used.Model
  -- a mission-clock win timed on the basis Settings has, as the Overview's Clear Time is
- if run.victory and t and t.source=="mission_clock"then local marks=run.completion_markers or {};local chosen=basis=="boss"and Times.boss_death(run)or marks.victory_request or marks.victory_transition or marks.win_condition~=marks.boss_death and marks.win_condition
-  if chosen then t={seconds=Times.marker(run,chosen),source="mission_clock"}else t=nil end end
- local secs=t and t.seconds;local backend=t~=nil and t.source=="backend"
- local past=type(run.id)=="number"and before(tracker,run)or tracker
- local D=Debrief.model(past,run,run,secs,basis)
+ local secs=Times.card_seconds(run,basis);local t=Times.completion(run);local backend=t~=nil and t.source=="backend"
+ local past=before(tracker,run)
+ local D=Debrief.model(past,run,run,basis)
  local team,party=Team.from_run(run),run.party_records
  local counts=type(tracker.incident_counts)=="function"and tracker.incident_counts(run)or {}
- local deps={Team=Team,Times=Times,clean=Used.clean,class_names=Overview.class_names,runs=Overview.runs,mode_of=Overview.mode_of,
-  title=function(tr,c)return tr:run_mission_name(c).." · "..Overview.diff_label(c)end,parts=function(tr,c)return tr:run_mission_name(c),Overview.diff_label(c)end,
-  incident_counts=function()return counts end}
- local sb=S.model({m=run,tracker=past,team=team,party=party,basis=basis,overkill=o.includes_overkill==true,cache={},final=true,exclude=run.id,backend=backend,saved=true},deps)
- local M=Model.model(past,{m=run},run,D,sb and sb.squad or {},team,party,secs,backend,counts)
+ local sb=S.model({m=run,tracker=past,team=team,party=party,basis=basis,overkill=o.includes_overkill==true,cache={},final=true,exclude=run.id,backend=backend,saved=true},S.deps(mod,function()return counts end))
+ local M=Model.model(past,{m=run},run,D,sb and sb.squad or {},team,party,secs,counts)
  M.no_portrait=true
  made[run]={key=key,M=M};return M
 end
+-- Boss Damage's average reads one match file a call, so the page asks to be drawn again while this gives false
+function X.boss_step(M)return (Used.Model.boss_average(M,1))end
 -- the card laid out for the operative picked, Minute By Minute and the average it is set against as Settings has them; and its ground and edge without the end screen's bar words
 function X.layout(M,sel,measure)
  Card=Card or dofile("endscreen_card")

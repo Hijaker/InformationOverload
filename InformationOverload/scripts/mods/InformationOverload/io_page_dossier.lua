@@ -6,7 +6,7 @@ local P=mod:io_dofile(base.."io_data_people")
 local Times=mod:io_dofile(base.."mission_times")
 local C,F,DASH=D.c,D.font,P.dash
 local L,R,W=D.left,D.col2,D.col
-local function fit(view,t,size,w)if view:_w(t,size)<=w then return t end;while #t>1 and view:_w(t.."…",size)>w do repeat local b=t:byte(-1);t=t:sub(1,-2)until #t==0 or b<128 or b>=192 end;return (t:gsub("[%s,]+$","")).."…"end
+local fit=D.fit
 local function head(cv,x,y,w,text)cv:text(text,x,y+11,w-13,30,14,C.muted,"right")end
 -- a hollow mark per down and a filled one per death, kept left of r; past it as many as fit and the rest counted, both kinds kept in
 local function marks(view,cv,x,y,r,down,death)
@@ -38,7 +38,9 @@ local function id_card(view,cv,ch,y)
  if ch.keystone then list[#list+1]={"Keystone",ch.keystone,lo}end
  if ch.blitz then list[#list+1]={"Blitz",ch.blitz,lo}end
  if #ch.others>0 then local o={};for _,v in ipairs(ch.others)do o[#o+1]=v.n.." ("..P.plural(v.k,"Mission")..")"end;list[#list+1]={"Also On File As",table.concat(o,", "),"The same character under another name in some match files."}end
- for _,r in ipairs(list)do cv:text(r[1],x+36,yy,200,26,16,C.label);cv:text(r[2],x+200,yy,W-213,26,16,C.value,"right");if view._tip then view:_tip("base",x+25,yy,W-38,26,{r[1],r[3]})end;yy=yy+26 end
+ -- a value too long for the room right of its label is cut, and the tip carries it whole
+ for _,r in ipairs(list)do cv:text(r[1],x+36,yy,200,26,16,C.label);local vx=x+56+view:_w(r[1],16);local v=fit(view,r[2],16,x+W-13-vx)
+  cv:text(v,vx,yy,x+W-13-vx,26,16,C.value,"right");if view._tip then view:_tip("base",x+25,yy,W-38,26,v~=r[2]and {r[1],r[2],r[3]}or {r[1],r[3]})end;yy=yy+26 end
  yy=yy+10
  local N=#ch.runs;local tx,tw=x+37,(W-50)/5
  local tiles={{"kills","Kills",P.commas},{"dmg","Damage",P.compact},{"bosses","Bosses",P.commas},{"downs","Downs",P.commas},{"deaths","Deaths",P.commas}}
@@ -154,12 +156,11 @@ end
 return function(view,cv,popup)
  local tracker=view:_tracker()
  if not tracker then view:_card(cv,D.left,D.row2,D.width,92,"No Missions Recorded Yet");return end
- -- kept across panel opens until the history is replaced or the runs, the boss timing option or a mission's time change, and in one panel until its Overview model is built again
+ -- kept across panel opens until the history is replaced or the runs, the counting rules, the boss timing option or a mission's time change
  local d=tracker.data or {};local dcs=mod.io_doss or setmetatable({},{__mode="k"});mod.io_doss=dcs
  local key=table.concat({tostring(d.run_sequence),tostring(d.history_policy_revision),tostring(d.friend_tracking_revision),tostring(mod.io_times_revision),tostring((mod.io_display_options and mod.io_display_options()or {}).boss_map_timing)},"|")
- local dc=dcs[d];if view.io_dheld and (view.io_doss~=dc or view.io_doss_m~=view.model)then dc=nil end
+ local dc=dcs[d]
  if not dc or dc.key~=key then dc={key=key,data=P.dossier(tracker)};dcs[d]=dc end
- view.io_doss=dc;view.io_doss_m=view.model;view.io_dheld=true
  local data=dc.data
  if #data.chars==0 then view:_card(cv,D.left,D.top,D.width,92,"No Missions Recorded Yet");view.io_crumbs={{"Dossier"}};return end
  view.io_dossier_map=function(run)return tracker:run_mission_name(run.context)end
@@ -178,11 +179,11 @@ return function(view,cv,popup)
  local n=#tabs+(rest and 1 or 0);local tw=(D.width-gap*(n-1))/n
  for i,c in ipairs(tabs)do local tx=D.left+(i-1)*(tw+gap);local sel=c.id==ch.id
   view:_ctl(cv,"base",tx,D.top,tw,44,reset(c.id),{sel=sel})
-  cv:text(fit(view,c.name,16,tw-20),tx+12,D.top+2,tw-20,22,16,sel and C.gold_hi or C.value);cv:text(fit(view,P.class_names[c.cls]or tostring(c.cls),14,tw-20),tx+12,D.top+20,tw-20,20,14,C.muted)
+  cv:text(fit(view,c.name,16,tw-20),tx+12,D.top+2,tw-20,22,16,sel and C.gold_hi or C.value);cv:text(fit(view,P.class_name(c.cls),14,tw-20),tx+12,D.top+20,tw-20,20,14,C.muted)
  end
  if rest then local tx=D.left+#tabs*(tw+gap);local open=view.dd=="dossier_chars"
   view:_ctl(cv,"base",tx,D.top,tw,44,function()view.dd=not open and "dossier_chars"or nil end,{open=open});cv:text("+"..#rest.." More",tx,D.top,tw,44,16,C.value,"center")
-  if open then local opts={};for i,c in ipairs(rest)do opts[i]={value=c.id,label=c.name,n=P.class_names[c.cls]or tostring(c.cls)}end
+  if open then local opts={};for i,c in ipairs(rest)do opts[i]={value=c.id,label=c.name,n=P.class_name(c.cls)}end
    view:_options(popup,tx,D.top+48,260,opts,function(id)reset(id)()end)end
  end
  view:_sheet(cv,D.top+54)
@@ -191,7 +192,7 @@ return function(view,cv,popup)
  local function size(fn)return fn(ghost,D.canvas(),ch,0)end
  local function pair(fa,fb,y,ta,sa,tb,sb)local h=math.max(size(fa),size(fb));view:_card(cv,L,y,W,h,ta,sa);view:_card(cv,R,y,W,h,tb,sb);cv.z=5;fa(view,cv,ch,y);fb(view,cv,ch,y);return h end
  local y=D.top+54;local T=ch.tot
- local h=pair(id_card,down_card,y,ch.name,P.class_names[ch.cls],"What Downed You")
+ local h=pair(id_card,down_card,y,ch.name,P.class_name(ch.cls),"What Downed You")
  head(cv,L,y,W,P.plural(#ch.runs,"Mission"))
  if #ch.enemies>0 and T.downs.v then head(cv,R,y,W,P.plural(T.downs.v,"Down")..", "..P.plural(T.deaths.v or 0,"Death"))end
  y=y+h+10;h=size(bests_card);view:_card(cv,L,y,D.width,h,"Bests");cv.z=5;bests_card(view,cv,ch,y);y=y+h+10

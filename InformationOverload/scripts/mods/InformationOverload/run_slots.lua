@@ -5,9 +5,9 @@ local S={}
 mod.io_run_slots=mod.io_run_slots or setmetatable({},{__mode="k"})
 local seen=mod.io_run_slots
 local Warm=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/warm_parts")
--- warm_parts keeps each armour as hits, total, useful and overkill
+-- warm_parts keeps each armour as hits, total, useful and overkill, then a DoT's lowest and highest tick
 local function compact(d)local out={};if type(d)~="table"then return out end
- for armour,b in pairs(d)do if type(b)=="table"then out[armour]={hits=b[1],total=b[2],useful=b[3],overkill=b[4]}end end
+ for armour,b in pairs(d)do if type(b)=="table"then out[armour]={hits=b[1],total=b[2],useful=b[3],overkill=b[4],tick_low=b[5],tick_high=b[6]}end end
  return out
 end
 function S.combine(groups)
@@ -28,7 +28,7 @@ function S.get(run)
  local p=Warm.saved(run,"slots")
  -- a match read from its file gives up its boss damage for the End Screen in the same read
  if not p then p=Warm.slots(run);if not Warm.boss_of(run)then Warm.read_boss(run)end end
- s={soulblaze=compact(p.soulblaze),toxin=compact(p.toxin),burn=compact(p.burn),bleed=compact(p.bleed),weapons=p.weapons and {}or nil,burn_flamer=p.burn_flamer and compact(p.burn_flamer)or nil}
+ s={soulblaze=compact(p.soulblaze),toxin=compact(p.toxin),sanctification=compact(p.sanctification),burn=compact(p.burn),bleed=compact(p.bleed),weapons=p.weapons and {}or nil,burn_flamer=p.burn_flamer and compact(p.burn_flamer)or nil}
  for _,slot in ipairs({"melee","ranged","brain_burst","smite"})do
   local g=p.slots and p.slots[slot]or {}
   if p.weapons then

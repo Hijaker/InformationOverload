@@ -21,10 +21,20 @@ function I.team_accounts(data,c)
   if ids[acc]and not own[acc]then out[acc]={account_id=acc,steam_id=ids[acc],steam_name=names[acc]}end end
  return out
 end
+-- the teammates a run saved, yours left out, once each by identity key: a list of {key, row}
+function I.teammates(data,c)
+ local out,seen={},{};if type(c)~="table"then return out end
+ for _,set in ipairs({c.operative_roster or {},I.team_accounts(data,c)})do for id,p in pairs(set)do
+  if type(p)=="table"and not p.personal and tostring(id)~=tostring(c.character)then local k=I.key(p)
+   if k and not seen[k]then seen[k]=true;out[#out+1]={k,p}end end end end
+ return out
+end
 function I.key(p)if p.account_id then return "account:"..tostring(p.account_id)elseif p.steam_id then local sid=tostring(p.steam_id);local acc=state.acc and state.acc[sid];return acc and "account:"..acc or sid end end
 -- the Steam id a person key stands for: itself for a Steam key, the one a saved row tied the account to, or nil for any other key
 function I.steam_id(id)id=tostring(id);local acc=id:match("^account:(.+)$");if acc then return state.ids and state.ids[acc]end;if not id:find(":",1,true)then return id end end
 -- Read old Steam-keyed settings and newer account-keyed settings in either direction.
 function I.lookup(t,id)if t[id]~=nil then return t[id]end;local acc=tostring(id):match("^account:(.+)$");if acc then local sid=state.ids and state.ids[acc];return sid and t[sid]end;acc=state.acc and state.acc[tostring(id)];if acc then return t["account:"..acc]end end
 function I.matches(p,id)return I.key(p)==tostring(id)or p.steam_id and tostring(p.steam_id)==tostring(id)or p.account_id and state.ids and state.ids[tostring(p.account_id)]==tostring(id)end
+-- a bot by its saved flags or the [BOT] tag in its name
+function I.is_bot(p)if p.human==false or p.is_bot then return true end;return type(p.name)=="string"and p.name:find("[BOT]",1,true)~=nil end
 return I

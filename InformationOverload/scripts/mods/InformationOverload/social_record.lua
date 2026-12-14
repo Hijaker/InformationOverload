@@ -8,18 +8,20 @@ local Warm=mod:io_dofile(base.."warm_parts")
 local I=mod:io_dofile(base.."player_identity")
 local R={}
 local commas=Overview.commas
-local function cname(id)return Overview.class_names[id]or Records.class_name(id)end
+local cname=Overview.class_name
 local function short(n)n=math.floor(n+.5);if n>=999500 then return string.format("%.2fM",n/1e6)elseif n>=1e4 then return string.format("%.0fK",n/1e3)end;return commas(n)end
-local function label(c)return (Overview.diff_label(c):gsub(" Maelstrom$",""))end
+-- a Mortis Trial's or Expedition's difficulty named as one, as the Dossier names it
+local function label(c)return (Overview.private_label(c):gsub(" Maelstrom$",""))end
 local function plural(n,one)return n.." "..(n==1 and one or one.."s")end
 local MONTHS={"Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"}
 local function ymd(run)local y,m,d=tostring(run and run.started_at or ""):match("^(%d%d%d%d)%-(%d%d)%-(%d%d)");if y then return y,MONTHS[tonumber(m)],tonumber(d)end end
 function R.day(run,year)local y,m,d=ymd(run);if not y then return nil end;return d.." "..m..(year and " "..y or "")end
--- "5 To 6 Oct", the year added at the end when asked for and given on both ends when they differ
+-- "5 To 6 Oct", the year added at the end when asked for and given on both ends when they differ; with no year asked for it is left out,
+-- unless the two ends share a day and month a year apart
 function R.span(a,b,year)
  local y1,m1,d1=ymd(a);local y2,m2,d2=ymd(b);if not y1 or not y2 then return nil end
  local tail=year and " "..y2 or ""
- if y1~=y2 then return d1.." "..m1.." "..y1.." To "..d2.." "..m2.." "..y2 end
+ if y1~=y2 then return (year or m1==m2 and d1==d2)and d1.." "..m1.." "..y1.." To "..d2.." "..m2.." "..y2 or d1.." "..m1.." To "..d2.." "..m2 end
  if m1~=m2 then return d1.." "..m1.." To "..d2.." "..m2..tail end
  if d1~=d2 then return d1.." To "..d2.." "..m2..tail end;return d2.." "..m2..tail
 end
@@ -88,7 +90,7 @@ function R.mate(tracker,runs,who)
    if run.incidents then m.inc=true;local counts=Records.incident_counts(run).members or {}
     for k in pairs(keys)do local e=counts[k];local n=e and e.counts;if n then m.downs=m.downs+(n.downs or 0);m.deaths=m.deaths+(n.deaths or 0)end end end
    for _,e in ipairs(run.lethality_events or {})do if keys[tostring(e.victim)]and (e.outcome=="down"or e.outcome=="down_to_death"or e.outcome=="direct_death")then
-    local named,seen={},{};for _,s in ipairs(e.sources or {})do local l=s.label;if l and l~="Unknown cause"and not seen[l]then seen[l]=true;named[#named+1]=l end end
+    local named,seen={},{};for _,s in ipairs(e.sources or {})do local l=s.label;if l and l:lower()~="unknown cause"and not seen[l]then seen[l]=true;named[#named+1]=l end end
     if #named==0 then named={"Unknown Cause"}end;for _,l in ipairs(named)do x=bump(m.emap,m.causes,l);x[2]=x[2]+1 end
    end end
    local cc=cl and cl.clutches

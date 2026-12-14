@@ -4,19 +4,22 @@ return function(observer,engine,own,active,mod)
  local Shared=require('scripts/utilities/shared_overheat_and_warp_charge_functions')
  local context;local reported=false
  local function pack(...)return {n=select('#',...),...}end
- observer:wrap(Overheat,'increase_immediate',function(func,t,charge,slot,template,unit,critical,...)
-  if not active()or unit~=own()or not engine.heat_wants('immediate')then return func(t,charge,slot,template,unit,critical,...)end
+ local function report(err)if not reported then reported=true;mod:error('Attribution heat: %s',tostring(err))end end
+ local function eligible(unit,kind)
+  if not active()or unit~=own()or not engine.heat_wants(kind)then return false end
   local ext=ScriptUnit.has_extension(unit,'unit_data_system')
-  if ext and ext.is_resimulating then return func(t,charge,slot,template,unit,critical,...)end
+  return not(ext and ext.is_resimulating)
+ end
+ local function guarded(unit,kind)local ok,value=pcall(eligible,unit,kind);if ok then return value end;report(value);return false end
+ observer:wrap(Overheat,'increase_immediate',function(func,t,charge,slot,template,unit,critical,...)
+  if not guarded(unit,'immediate')then return func(t,charge,slot,template,unit,critical,...)end
   local previous=context;context={unit=unit,slot=slot,critical=critical==true,kind='immediate'}
   local result=pack(pcall(func,t,charge,slot,template,unit,critical,...));context=previous
   if not result[1]then error(result[2],0)end
   return unpack(result,2,result.n)
  end)
  observer:wrap(Overheat,'increase_over_time',function(func,dt,t,charge,slot,template,unit,...)
-  if not active()or unit~=own()or not engine.heat_wants('over_time')then return func(dt,t,charge,slot,template,unit,...)end
-  local ext=ScriptUnit.has_extension(unit,'unit_data_system')
-  if ext and ext.is_resimulating then return func(dt,t,charge,slot,template,unit,...)end
+  if not guarded(unit,'over_time')then return func(dt,t,charge,slot,template,unit,...)end
   local previous=context;context={unit=unit,slot=slot,critical=false,kind='over_time'}
   local result=pack(pcall(func,dt,t,charge,slot,template,unit,...));context=previous
   if not result[1]then error(result[2],0)end
@@ -34,7 +37,7 @@ return function(observer,engine,own,active,mod)
      return func(charge,use_charge,amount/factor,current,prevent,template,slot)
     end)
    end)
-   if not ok and not reported then reported=true;mod:error('Attribution heat: %s',tostring(err))end
+   if not ok then report(err)end
   end
   return unpack(result,1,result.n)
  end)
@@ -47,7 +50,7 @@ return function(observer,engine,own,active,mod)
     return func(dt,charge,amount/factor,full_amount/factor,duration,current)
    end)
   end)
-  if not ok and not reported then reported=true;mod:error('Attribution heat: %s',tostring(err))end
+  if not ok then report(err)end
   return unpack(result,1,result.n)
  end)
 end

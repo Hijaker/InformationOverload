@@ -78,15 +78,9 @@ function P.collector(helpers)
         if not last or last.unit~=unit or dt<=0 or dt>1 then return end
         local totals=data.squad_proximity
         if not totals then
-            totals={members={}}
+            totals={members={},human_only=true,includes_mastiffs=true,observed_seconds=0,coherent_seconds=0}
             data.squad_proximity=totals
         end
-        -- Earlier saves included bots in the aggregate. Their individual human rows remain valid.
-        if not totals.human_only then
-            totals.human_only=true
-            totals.observed_seconds,totals.coherent_seconds=0,0
-        end
-        totals.includes_mastiffs=true
         if last.any~=nil and current.any~=nil then
             totals.observed_seconds=totals.observed_seconds+dt
             if last.any then totals.coherent_seconds=totals.coherent_seconds+dt end

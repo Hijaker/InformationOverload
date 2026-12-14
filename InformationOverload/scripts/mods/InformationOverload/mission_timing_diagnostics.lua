@@ -1,17 +1,9 @@
--- Session-matched backend completion times and bounded clock observations.
--- Live UI clocks continue to use their existing collector methods.
+-- the server's clear time from its end-of-round report, matched to the mission by session id, and whether the server's clock synced for it
 return function(mod,api,C)
     local Times=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/mission_times")
     local D={}
-    local anchor,anchor_manager,observed,observed_tracker,next_sample
-    local function finite(n)return type(n)=="number"and n==n and math.abs(n)<math.huge end
-    local function seconds(n)return finite(n)and n>=0 and n<=86400 end
-    local function clock(name)
-        local time=Managers.time
-        if not time or time.has_timer and not time:has_timer(name)then return end
-        local value=time:time(name)
-        if finite(value)then return value end
-    end
+    local synced,synced_manager,observed,observed_tracker
+    local function seconds(n)return type(n)=="number"and n==n and n>=0 and n<=86400 end
     local function session()
         local connection=Managers.connection
         return connection and connection.session_id and connection:session_id()
@@ -24,55 +16,18 @@ return function(mod,api,C)
         m.timing_diagnostics=m.timing_diagnostics or {version=1}
         return m.timing_diagnostics
     end
-    local function sample(m)
-        local d=data(m)
-        local gameplay,main=clock("gameplay"),clock("main")
-        if not seconds(gameplay)then return end
-        local now={gameplay_seconds=gameplay,source="server_synchronized_gameplay_clock",observed_main_seconds=main,observed_collector_seconds=C.clock}
-        local sync=d.clock_sync
-        if sync and finite(main)and finite(sync.observed_main_seconds)and main>=sync.observed_main_seconds then
-            now.from_initial_sync_seconds=sync.server_clock_seconds+main-sync.observed_main_seconds
-            now.gameplay_minus_initial_sync_seconds=gameplay-now.from_initial_sync_seconds
-        end
-        d.current=now
-    end
+    -- a late join's timer runs on the server's clock once it has synced for this mission
     function D.observe(m)
         if not api.enabled()or not eligible(m)then return end
         observed,observed_tracker=m,api.tracker()
-        if anchor and anchor_manager==Managers.state.mission and anchor.session_id==m.context.mission_instance then
-            local d=data(m)
-            if d.clock_sync~=anchor then d.clock_sync=anchor;sample(m)end
-        end
+        if synced and synced_manager==Managers.state.mission and synced==m.context.mission_instance then m.server_clock_synced=true end
     end
-    function D.sync(clock_start,clock_offset,last_frame)
+    function D.sync(clock_start)
         if not api.enabled()or not seconds(clock_start)then return end
         local id=session()
         if type(id)~="string"or id==""then return end
-        anchor_manager=Managers.state.mission
-        anchor={session_id=id,server_clock_seconds=clock_start,
-            clock_offset_seconds=finite(clock_offset)and clock_offset or nil,
-            server_frame=finite(last_frame)and last_frame or nil,
-            observed_gameplay_seconds=clock("gameplay"),observed_main_seconds=clock("main"),
-            observed_collector_seconds=C.clock,source="AdaptiveClockHandlerClient.rpc_sync_clock"}
+        synced,synced_manager=id,Managers.state.mission
         D.observe(api.tracker().mission)
-    end
-    function D.tick(m)
-        if not api.enabled()or not eligible(m)then return end
-        D.observe(m)
-        if next_sample and C.clock<next_sample then return end
-        next_sample=C.clock+1
-        if m.timing_diagnostics then sample(m)end
-    end
-    function D.mark(m,name)
-        if not api.enabled()or not eligible(m)then return end
-        D.observe(m);sample(m)
-        local d=data(m);local current=d.current
-        if not current then return end
-        d.events=d.events or {}
-        if not d.events[name]then
-            local event={};for k,v in pairs(current)do event[k]=v end
-            d.events[name]=event
-        end
     end
     function D.complete(m,victory)
         if not eligible(m)then return end
@@ -108,9 +63,7 @@ return function(mod,api,C)
         if not target then return end -- Never guess the latest match for an unmatched/dummy report.
         local d=data(target);local old=d.backend
         if old and old.play_time_seconds==play and old.game_mode_completion_time_seconds==completion then return end
-        d.backend={session_id=id,play_time_seconds=play,game_mode_completion_time_seconds=completion,
-            source="ProgressionManager._parse_mission_stats:eor.mission",observed_gameplay_seconds=clock("gameplay"),
-            observed_main_seconds=clock("main"),observed_collector_seconds=C.clock}
+        d.backend={session_id=id,play_time_seconds=play,game_mode_completion_time_seconds=completion,source="ProgressionManager._parse_mission_stats:eor.mission"}
         D.complete(target)
         tracker.dirty=true
         if mod.info then mod:info("I/O mission time: session=%s playTimeSeconds=%s completionTime=%s",id,play and string.format("%.3f",play)or "Not recorded",completion and string.format("%.3f",completion)or "Not recorded")end

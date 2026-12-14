@@ -6,12 +6,14 @@ local base="InformationOverload/scripts/mods/InformationOverload/"
 local Team=mod:io_dofile(base.."team_damage")
 local Times=mod:io_dofile(base.."mission_times")
 local Overview=mod:io_dofile(base.."io_overview")
--- a name that cleans to nothing takes the fallback
-local clean;do local c=mod:io_dofile(base.."display_name").clean;clean=function(s)s=c(s);if s~="" then return s end end end
+local clean=mod:io_dofile(base.."display_name").name
 local Icons=mod:io_dofile(base.."weapon_icons")
+local Squad=mod:io_dofile(base.."squad_builds")
 local Party
 local function party_kills(p,counts)Party=Party or mod:io_dofile(base.."party_records");return Party.kills(p,counts)end
 local commas=Overview.commas
+local Card,Warm
+local function card()Card=Card or mod:io_dofile(base.."endscreen_card");return Card end
 local X={}
 local ARMOUR={unarmored="Unarmoured",disgustingly_resilient="Infested",berserker="Maniac",resistant="Unyielding",armored="Flak",super_armor="Carapace",unknown="Unknown"}
 -- the records' short names, as the card's tiles have room for
@@ -43,10 +45,11 @@ local function armour(team,id)
  local mel,ran,dot=Team.summary(team,id,"melee").useful or 0,Team.summary(team,id,"ranged").useful or 0,Team.summary(team,id,"dot").useful or 0
  return list,{mel,ran,dot,math.max(0,useful-mel-ran-dot)}
 end
--- an operative's three most killed enemies
+-- an operative's three most killed enemies, their saved labels as the other lists show them
+local Catalog;local function shown(l)Catalog=Catalog or mod:io_dofile(base.."enemy_catalog");return type(Catalog)=="table"and type(Catalog.label)=="function"and Catalog.label(l)or l end
 local function most(party,id)
  local p=party and party.members and party.members[id];if not p then return {}end
- local by={};for _,k in pairs(party_kills(p,party))do local l=k.label or "Unknown Enemy";by[l]=(by[l]or 0)+(k.count or 0)end
+ local by={};for _,k in pairs(party_kills(p,party))do local l=shown(k.label or "Unknown Enemy");by[l]=(by[l]or 0)+(k.count or 0)end
  local list={};for l,v in pairs(by)do if v>0 then list[#list+1]={l,v}end end
  table.sort(list,function(a,b)if a[2]~=b[2]then return a[2]>b[2]end;return a[1]<b[1]end);for i=#list,4,-1 do list[i]=nil end
  return list
@@ -59,22 +62,25 @@ local function hits(party,id)
  local single=b.single_hit and b.single_hit.category~="explosion"and v("single_hit")or nil
  return {single=single,cleave=v("melee_cleave"),blast=v("explosive_single_hit")}
 end
+-- your own useful damage in the squad's damage table, over each entry of yours, nil when it holds none of yours
+local function own_useful(team,c)
+ local n;for id,p in pairs(team and team.members or {})do if id~="unknown_operative"and (p.personal==true or tostring(id)==tostring(c.character))then n=(n or 0)+(Team.summary(team,id,"total").useful or 0)end end
+ return n
+end
 -- f: the finished mission as the scoreboard holds it; run: its saved copy or nil; D: the debrief's model of it; rows: the scoreboard's squad
--- rows, yours first; team and party: the squad's damage and kill tables; seconds: the mission's length; backend: whether the server timed it
-function X.model(tracker,f,run,D,rows,team,party,seconds,backend,counts)
+-- rows, yours first; team and party: the squad's damage and kill tables; seconds: the mission's length
+function X.model(tracker,f,run,D,rows,team,party,seconds,counts)
  local src=run or f.m;local c=src.context or f.m.context or {};counts=counts or {}
- local won=D.won;local secs=seconds or 0
- local tt=seconds and (time_text(seconds,backend)..(won and ""or "+"))or "—"
- local M={result=won and "won"or "lost",title=txt(won and "The Emperor Protects"or "Mission Failed"),map=txt(D.map or ""),diff=txt(D.diff or ""),date=D.date or "",secs=secs,server=backend==true,timeText=tt,
-  records={},classBests={},roster={},events={},vote={yes={}}}
+ local E=card()
+ local M={result=D.won and "won"or "lost",map=txt(D.map or ""),diff=txt(D.diff or ""),date=D.date or "",secs=seconds or 0,records={},classBests={},events={}}
  -- a saved match keeps the squad's builds in its file
- local mt=getmetatable(src);local L=(mt and mt.io_loadouts and mt.io_loadouts(src)or c.operative_loadouts)or {};local roster=c.operative_roster or {}
+ local L=Squad.builds(src,c);local roster=c.operative_roster or {}
  local mins=team and Team.minutes(team,src.timing_origin)
  local idx={}
  M.squad={}
  -- a match you quit with nothing done, your own roster row left and never back, no clear time, no kills and no damage, has no End Screen, as the game shows none
  local mine;for id,ro in pairs(roster)do if type(ro)=="table"and (ro.personal==true or tostring(id)==tostring(c.character))then mine=ro end end
- local busy=(tonumber(src.kills)or 0)>0 or (D.kills and D.kills.total or 0)>0 or (D.armour and D.armour.total or 0)>0
+ local busy=(tonumber(src.kills)or 0)>0 or (D.kills and D.kills.total or 0)>0 or (own_useful(team,c)or 0)>0
  for _,r in ipairs(rows or {})do if r.you and ((r.damage or 0)>0 or (r.kills or 0)>0)then busy=true end end
  M.left_alone=mine~=nil and mine.left==true and not D.won and seconds==nil and not busy
  -- a teammate who left having done nothing, such as the slot a bot took over, gets no plate; your own stays, as a match you quit keeps you as left
@@ -82,15 +88,15 @@ function X.model(tracker,f,run,D,rows,team,party,seconds,backend,counts)
  -- with no squad rows to hand, your own plate from the debrief's figures; damage or kills the match never saved stay unknown, the dash
  local unsaved
  if #rows==0 then local k,by=D.kills or {},{};for _,row in ipairs(k.rows or {})do by[row[1]]=row[2]end
-  unsaved={dmg=not (D.armour or team),kills=type(src.kills)~="number"and type(src.kill_categories)~="table"}
-  rows={{id=tostring(c.character),you=true,name=clean(c.character_name)or "Your Operative",class=D.class,damage=D.armour and D.armour.total or 0,kills=k.total or 0,
+  unsaved={dmg=not team,kills=type(src.kills)~="number"and type(src.kill_categories)~="table"}
+  rows={{id=tostring(c.character),you=true,name=clean(c.character_name)or "Your Operative",class=D.class,damage=own_useful(team,c)or 0,kills=k.total or 0,
    lesser=by.Horde or 0,elites=by.Elites or 0,specials=by.Specials or 0,monst=by.Bosses or 0,downs=D.you and D.you[1]or 0,deaths=D.you and D.you[2]or 0,share=1}}
  end
  for i,r in ipairs(rows)do if i>4 then break end
   local lo=L[r.id]or (r.you and (L[tostring(c.character)]or L[c.character_name]))or {}
   local inc=r.you and counts.personal or counts.members and counts.members[r.id]and counts.members[r.id].counts or {}
   local ro=roster[r.id]or roster[tonumber(r.id)or false]or {}
-  local op={id=r.id,own=r.you==true,lvl=tonumber(ro.level),name=txt(r.name),acct=(ro.friend_name or ro.steam_name)and txt(ro.friend_name or ro.steam_name)or nil,cls=r.class or "",arch=r.arch,dmg=r.damage or 0,boss=r.boss or 0,ws=r.weak or 0,crit=r.crit or 0,lesser=r.lesser or 0,elites=r.elites or 0,
+  local op={id=r.id,own=r.you==true,lvl=tonumber(ro.level),name=txt(r.name),acct=(ro.friend_name or ro.steam_name)and txt(ro.friend_name or ro.steam_name)or nil,cls=r.class or "",arch=r.arch,dmg=r.damage or 0,boss=r.boss,ws=r.weak,crit=r.crit,lesser=r.lesser or 0,elites=r.elites or 0,
    specials=r.specials or 0,monst=r.monst or 0,ranged=r.ranged or 0,melee=r.melee or 0,kills=r.kills or 0,downs=r.downs or 0,deaths=r.deaths or 0,share=r.share or 0,
    weapons={melee=type(lo.melee)=="string"and lo.melee~=""and txt(lo.melee)or nil,ranged=type(lo.ranged)=="string"and lo.ranged~=""and txt(lo.ranged)or nil},
    icons={melee=type(lo.melee)=="string"and Icons.of(lo.melee)or nil,ranged=type(lo.ranged)=="string"and Icons.of(lo.ranged)or nil},
@@ -99,6 +105,9 @@ function X.model(tracker,f,run,D,rows,team,party,seconds,backend,counts)
   op.kinds={{"Horde",op.lesser},{"Elites",op.elites},{"Specials",op.specials},{"Bosses",op.monst}}
   if op.kills>typed then op.kinds[5]={"No Type",op.kills-typed}end
   op.armour,op.split=armour(team,r.id)
+ -- useful damage, for Minute By Minute and Boss Damage against your average, whatever Includes Overkill shows; boss damage only from a
+  -- match that kept the void shield apart, as the average's matches did
+  if team then op.useful=Team.summary(team,r.id,"total").useful or 0;if team.shield_partition then op.boss_useful=Team.summary(team,r.id,"boss").useful or 0 end end
   op.most=most(party,r.id);op.hits=hits(party,r.id)
   local kd=team and Team.kinds(team,r.id,"useful")
   op.kindDmg=kd and {horde=kd.lesser,elite=kd.elites,special=kd.specials,boss=kd.monst}or nil
@@ -114,30 +123,47 @@ function X.model(tracker,f,run,D,rows,team,party,seconds,backend,counts)
   for _,row in ipairs(D.kills.rows)do by[row[1]]=row[3]end
   for _,k in ipairs(me.kinds)do k[3]=by[k[1]]end
  end
- -- your averages: the debrief's rows, Boss Damage among them with no average, as no saved match keeps it in memory
+ -- your averages from the debrief's figures, worded as every average row is; damage and kills by how far off, the rest by how many
  local rows_avg={};local n=0
- for _,r in ipairs(D.avg or {})do local t={l=r.l,text=r.text,off=r.off,good=r.good,delta=r.delta}
-  if r.n then n=math.max(n,r.n)end
-  if r.mean then t.v,t.mean=r.v,r.mean end
-  rows_avg[#rows_avg+1]=t
-  if r.l=="Mission Time"and me then rows_avg[#rows_avg+1]={l="Boss Damage",text=commas(me.boss)}end
+ for _,r in ipairs(D.avg or {})do local pct=r.l=="Damage"or r.l=="Kills"
+  if r.mean then local a=E.avgRow(r.l,r.v,r.mean,pct,not pct);a.rate=r.rate;rows_avg[#rows_avg+1]=a;n=math.max(n,r.n or 0)else rows_avg[#rows_avg+1]={l=r.l,text=E.commas(r.v)}end
  end
- M.avg={n=n,rows=rows_avg,mins=D.avg_mins}
+ M.avg={n=n,rows=rows_avg}
+ -- Boss Damage goes before the downs, its average put in by X.boss_average from the matches before this one
+ if me and #rows_avg>0 then local at=#rows_avg+1
+  for i,r in ipairs(rows_avg)do if r.l=="Downs"or r.l=="Deaths"or r.l=="Disabled"then at=i;break end end
+  local v=me.boss_useful or me.boss
+  table.insert(rows_avg,at,{l="Boss Damage",text=E.commas(v)})
+  if type(v)=="number"then M.boss={list=D.before or {},i=1,sum=0,n=0,at=at,v=v}end
+ end
  for _,e in ipairs(D.records or {})do M.records[#M.records+1]=entry(tracker,e)end
  for _,e in ipairs(D.class_records or {})do M.classBests[#M.classBests+1]=entry(tracker,e)end
- -- downs and deaths: whose, as a squad index from 1, a left player's 0 and named, on the others' lane
- -- a down that ended in death sits at its down with its death after it, where both times were saved
- local o=type(src.timing_origin)=="number"and src.timing_origin*1000 or 0
- -- an event the debrief could not place keeps no time, so the card shows it in order untimed rather than at 0:00
+ -- downs and deaths: whose, as a squad index from 1, a left player's 0 and named, on the others' lane, at the times the debrief placed them;
+ -- an event it could not place keeps no time, so the card shows it in order untimed rather than at 0:00
  for n,e in ipairs(D.events or {})do
-  local who=e.you and 1 or (e.id and idx[e.id])or 0;local t,died=type(e.t)=="number"and e.t or nil,nil
-  if D.everyone and e.outcome=="down_to_death"and type(e.down_at)=="number"and type(e.died_at)=="number"then t,died=math.max(0,(e.down_at-o)/1000),math.max(0,(e.died_at-o)/1000)end
-  M.events[#M.events+1]={who=who,name=who<1 and txt(e.name or "Teammate")or nil,outcome=e.outcome,t=t,diedT=died,n=n,cause=e.what and txt(e.what)or nil}
+  local who=e.you and 1 or (e.id and idx[e.id])or 0;local t=type(e.t)=="number"and e.t or nil
+  M.events[#M.events+1]={who=who,name=who<1 and txt(e.name or "Teammate")or nil,outcome=e.outcome,t=t,diedT=t and type(e.died_t)=="number"and e.died_t or nil,n=n,cause=e.what and txt(e.what)or nil}
  end
  table.sort(M.events,function(a,b)if (a.t==nil)~=(b.t==nil)then return b.t==nil end;if a.t and a.t~=b.t then return a.t<b.t end;return a.n<b.n end)
  for _,e in ipairs(M.events)do e.n=nil end
- for id,p in pairs(roster)do if p.left and not idx[tostring(id)]and type(p.name)=="string"then M.roster[#M.roster+1]=txt(clean(p.name)or "Teammate")end end
- M.clock_known=D.clock~=nil
  return M
+end
+-- Boss Damage against your average: what each earlier match at this difficulty keeps on its line or the Mourningstar read ahead, and only for
+-- one it has not reached, what its file holds, at most budget files a call (nil for no limit); true once every one is in, or one failed, and a
+-- second true on the call that finished it, so the card is laid out again once
+local function boss_step(b,budget)
+ Warm=Warm or mod:io_dofile(base.."warm_parts")
+ local read=0
+ while b.i<=#b.list do local run=b.list[b.i];local w=Warm.boss_of(run)
+  if not w then if budget and read>=budget then return true end;read=read+1;w=Warm.read_boss(run)end
+  if type(w.mine)=="number"then b.sum,b.n=b.sum+w.mine,b.n+1 end;b.i=b.i+1
+ end
+end
+function X.boss_average(M,budget)
+ local b=M.boss;if not b or b.done then return true end
+ local ok,more=pcall(boss_step,b,budget);if ok and more then return false end
+ b.done=true
+ if ok and b.n>0 then M.avg.rows[b.at]=card().avgRow("Boss Damage",b.v,b.sum/b.n,true,false)end
+ return true,true
 end
 return X

@@ -8,13 +8,23 @@ local Intro=mod:io_dofile(base.."io_intro")
 local C,F=D.c,D.font
 local P={};P.__index=P
 local W,BW,BH,CX=640,380,46,660
+-- a line cut at spaces to fit width; a blank line stays one blank line
+local function wrap(view,text,width)
+ local out,cur={},""
+ for word in tostring(text):gmatch("%S+")do local try=cur==""and word or cur.." "..word
+  if cur~=""and view:_w(try,18,F.medium)>width then out[#out+1]=cur;cur=word else cur=try end
+ end
+ out[#out+1]=cur;return out
+end
 -- o: title, lines, buttons {{label,fn},...} with the first gold, and cancel, run by Back, Esc and right click
 function P.new(view,o)
  local self=setmetatable({o=o,view=view},P)
- local n=#o.lines;local h=40+44+16+n*28+28+#o.buttons*(BH+10)+30
+ -- each line wraps inside the box, which grows to hold them
+ local wrapped={};for _,l in ipairs(o.lines)do for _,x in ipairs(wrap(view,l,W-60))do wrapped[#wrapped+1]=x end end
+ local n=#wrapped;local h=40+44+16+n*28+28+#o.buttons*(BH+10)+30
  local y=math.floor((D.panel_size[2]-h)/2);self.box={CX-W/2,y,W,h}
  local lines,sizes,fonts,lhs,ys={o.title:upper()},{30},{F.title},{44},{y+40}
- for i,l in ipairs(o.lines)do lines[#lines+1]=l;sizes[#sizes+1]=18;fonts[#fonts+1]=F.medium;lhs[#lhs+1]=28;ys[#ys+1]=y+40+44+16+(i-1)*28 end
+ for i,l in ipairs(wrapped)do lines[#lines+1]=l;sizes[#sizes+1]=18;fonts[#fonts+1]=F.medium;lhs[#lhs+1]=28;ys[#ys+1]=y+40+44+16+(i-1)*28 end
  self.buttons={};local by=y+40+44+16+n*28+28
  for i,b in ipairs(o.buttons)do self.buttons[i]={x=CX-BW/2,y=by+(i-1)*(BH+10),w=BW,h=BH,label=b[1],fn=b[2],main=i==1}end
  self:frame()

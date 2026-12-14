@@ -7,10 +7,12 @@ local Tip=mod:io_dofile(base.."io_game_tip")
 local C=D.c
 local T={}
 local ICON="content/ui/materials/frames/talents/talent_icon_container"
-local FRAME,MASK="content/ui/textures/frames/talents/circular_frame","content/ui/textures/frames/talents/circular_frame_mask"
-local SMALL_SELECTED,ROUND_SELECTED="content/ui/materials/frames/talents/circular_small_frame_selected","content/ui/materials/frames/talents/circular_frame_selected"
--- a stat boost is its own small disc, as the talent screen draws it, not an icon in a frame
-local SMALL_BG="content/ui/materials/frames/talents/circular_small_bg"
+-- the node art as talent_builder_view_settings and _node_definitions name it since 7 December 2026, under frames/talents/nodes/
+local FRAME,MASK="content/ui/textures/frames/talents/nodes/circular_frame","content/ui/textures/frames/talents/nodes/circular_frame_mask"
+local SMALL_SELECTED,ROUND_SELECTED="content/ui/materials/frames/talents/nodes/circular_small_frame_selected","content/ui/materials/frames/talents/nodes/circular_frame_selected"
+-- a stat boost is its own small disc, as the talent screen draws it, not an icon in a frame; the game draws an iconic node with the stat node's definition
+local SMALL_BG="content/ui/materials/frames/talents/nodes/circular_small_bg"
+local SMALL={stat=true,iconic=true}
 -- the talent screen's paths: a picked one pale with a glow round it, the rest dark
 local WHITE,LINE,LIT,GLOW=D.rgba(255,255,255),D.rgba(42,55,59),D.rgba(224,250,255),D.rgba(99,167,176,.7)
 local trees={}
@@ -18,7 +20,8 @@ local trees={}
 local VIEW_PACKAGE="packages/ui/views/talent_builder_view/talent_builder_view"
 -- each tree's layout file and the package holding its icons, as the class names them; the Stimm Lab's centre frame is in its own screen's package
 local PATHS={main={"talent_layout_file_path","talents_package_path"},stimm={"specialization_talent_layout_file_path","specialization_talent_package_path","packages/ui/views/broker_stimm_builder_view/broker_stimm_builder_view"}}
-local held={}
+-- shared by every copy io_dofile runs and kept over a mods reload, so one release frees every package any copy loaded
+local held=mod.persistent_table and mod:persistent_table("io_talent_held")or {}
 local function art_ready(tree)
  local pm=Managers and Managers.package;if not pm then return true end
  local ready,list=true,{VIEW_PACKAGE,tree.arch[PATHS[tree.which][2]],PATHS[tree.which][3]}
@@ -69,7 +72,7 @@ function T.class_of(snapshot,hint)
 end
 -- the nodes a saved build picked and the points they cost; a node the layout no longer has, or a build saved before nodes were named, is matched by talent, stat boosts left out as they repeat
 -- a build saved before talents were kept at all has only its blitz, ability, aura and keystone by name; those nodes are lit, points left unknown, and the count of them comes back third
-local NAMED={tactical="blitz",ability="ability",aura="aura",keystone="keystone"}
+local NAMED={tactical="blitz",ability="ability",ability_choice="ability",aura="aura",keystone="keystone",keystone_small="keystone"}
 function T.picked(tree,snapshot)
  local set,points,by_talent={},0,{}
  for _,n in ipairs(tree.nodes)do if n.type=="start"then set[n.name]=true elseif n.type~="stat"and n.talent then by_talent[n.talent]=by_talent[n.talent]or n end end
@@ -78,7 +81,8 @@ function T.picked(tree,snapshot)
   if tree.which~="main"then return set,0 end
   local named,found={},0
   for field in pairs({blitz=1,ability=1,aura=1,keystone=1})do for label in (tostring(snapshot[field]or "")..","):gmatch("(.-),")do label=label:match("^%s*(.-)%s*$");if label~=""then named[field.."|"..label]=true end end end
-  for _,n in ipairs(tree.nodes)do local field=NAMED[n.type];if field and named[field.."|"..T.name(tree,n)]then set[n.name]=true;found=found+1 end end
+  -- an Act of Faith is saved under the slot it filled, the ability or the blitz
+  for _,n in ipairs(tree.nodes)do local field=NAMED[n.type];if field and (named[field.."|"..T.name(tree,n)]or n.type=="ability_choice"and named["blitz|"..T.name(tree,n)])then set[n.name]=true;found=found+1 end end
   return set,nil,found
  end
  for _,t in ipairs(talents)do
@@ -100,19 +104,82 @@ function T.card(tree,n,on,extra)
  end
  return {kind=kind,name=name or kind,text=text,more=extra and {{"In This Match",extra}}or nil,status=n.type=="start"and "Start"or on and "Picked"or "Not Picked",lit=on}
 end
+-- the slot an Act of Faith filled, "ability" or "blitz", for an ability_choice node or a modifier under one, else nil; the build keeps it in its saved names,
+-- a choice named among its blitzes the blitz and any other the ability, the node's own target_slot; a modifier goes with the choice above it, as the talent screen ties them
+function T.slot(tree,n,snapshot)
+ if n.type~="ability_choice"and n.type~="ability_choice_modifier"then return end
+ local up=tree.up
+ if not up then up={};for _,p in ipairs(tree.nodes)do for _,c in ipairs(p.children or {})do up[c]=up[c]or {};up[c][#up[c]+1]=p end end;tree.up=up end
+ local seen={}
+ while n and n.type=="ability_choice_modifier"and not seen[n.name]do seen[n.name]=true
+  local above;for _,p in ipairs(up[n.name]or {})do if p.type=="ability_choice"or p.type=="ability_choice_modifier"and not above then above=p end end;n=above end
+ if not n or n.type~="ability_choice"then return "ability"end
+ local name=T.name(tree,n)
+ for label in (tostring(snapshot.blitz or "")..","):gmatch("(.-),")do if label:match("^%s*(.-)%s*$")==name then return "blitz"end end
+ return "ability"
+end
 -- a node's name alone, kept once read
 function T.name(tree,n)
  tree.names=tree.names or {};local s=tree.names[n.name]
  if not s then s=T.card(tree,n,true).name;tree.names[n.name]=s end
  return s
 end
-local function hl_material(n)if n.type=="stat"then return SMALL_SELECTED end;return n.s.selected_material or ROUND_SELECTED end
--- the whole tree fitted into the box; opt.hl names a node drawn ringed, opt.extra(node) gives a node's In This Match line
+local function hl_material(n)if SMALL[n.type]then return SMALL_SELECTED end;return n.s.selected_material or ROUND_SELECTED end
+-- the tree's bounds in layout units and its smallest node, worked out once
+function T.extent(tree)
+ local e=tree.ext
+ if not e then local x0,y0,x1,y1,m=math.huge,math.huge,-math.huge,-math.huge,math.huge
+  for _,n in ipairs(tree.nodes)do local r=n.size/2;x0=math.min(x0,n.x-r);x1=math.max(x1,n.x+r);y0=math.min(y0,n.y-r);y1=math.max(y1,n.y+r);m=math.min(m,n.size)end
+  e={x0,y0,x1,y1,m};tree.ext=e end
+ return e[1],e[2],e[3],e[4],e[5]
+end
+-- the room a node has at scale k for its click, half the nearest centre, worked out once per scale
+local function room(tree,k)
+ local f=tree.room
+ if not f or f.k~=k then
+  local near,ns=math.huge,tree.nodes
+  for i=1,#ns do local a=ns[i];for j=i+1,#ns do local b=ns[j];near=math.min(near,math.max(math.abs(a.x-b.x),math.abs(a.y-b.y))*k)end end
+  f={k=k,r=near/2};tree.room=f
+ end
+ return f
+end
+-- a node's rate: a pie under its art, a dim disc in the links' colour and over it a gold wedge from the top clockwise to the rate; the art hides the middle, so only a thin rim shows
+-- the art's edge as a share of its square, the innermost of each frame's outline as the 7 December 2026 textures draw it; a small stat disc, and the plain dot drawn while art loads
+T.ART={circular_frame=.385,hex_frame=.38,square_frame=.383,quatrefoil_frame=.38,diamond_frame=.27,small=.196,dot=.38}
+-- the rim shows T.RIM past the art's edge and its gold runs T.TUCK in under it; the canvas has no arc, so the gold is short turned rects about four units long, worked out once per node, size and rate
+T.GOLD,T.TRACK=D.rgba(216,180,106),LINE
+T.RIM,T.TUCK,T.TRACK_Z,T.ARC_Z=2,1,5.5,5.6
+local TAU=2*math.pi
+local function art_of(n)local a=n.art;if not a then a=T.ART[(n.s.frame or FRAME):match("[^/]+$")]or T.ART.circular_frame;n.art=a end;return a end
+local function segs(out,a0,a1,r,n,t)
+ local d=(a1-a0)/n;local len,rm=2*r*math.sin(d/2)+t*math.tan(d/2),r*(1+math.cos(d/2))/2
+ for i=0,n-1 do local m=a0+(i+.5)*d;out[#out+1]={rm*math.sin(m),-rm*math.cos(m),len,m}end
+end
+local function ring_of(n,s,rate,a)
+ local g=n.ring
+ if not g or g.s~=s or g.rate~=rate or g.a~=a then
+  local R,t=a*s+T.RIM,T.RIM+T.TUCK;local r=R-t/2;local full=math.max(12,math.min(48,math.ceil(TAU*r/4)))
+  local cut=TAU*math.max(0,math.min(1,rate));g={s=s,rate=rate,a=a,R=R,t=t,arc={}}
+  if cut>0 then segs(g.arc,0,cut,r,math.max(1,math.ceil(full*cut/TAU-1e-9)),t)end
+  n.ring=g
+ end
+ return g
+end
+local function rim(cv,cx,cy,g)
+ cv.z=T.TRACK_Z;cv:circle(cx,cy,g.R,T.TRACK,nil,true)
+ local t,out=g.t,cv.under
+ for _,p in ipairs(g.arc)do local len=p[3];out[#out+1]={pass_type="rotated_rect",style={color=D.copy(T.GOLD),offset={cx+p[1]-len/2,cy+p[2]-t/2,T.ARC_Z},size={len,t},angle=D.angle_sign*p[4],pivot={len/2,t/2}}}end
+end
+-- the whole tree fitted into the box; opt.hl names a node drawn ringed and opt.rings a set of them, opt.extra(node) gives a node's In This Match line,
+-- opt.rate(node) the share its rim fills, a pick or win rate, or nil for none, the box kept clear of whatever a small node's rim shows past its square, opt.status(node) the card's status line
 function T.draw(view,cv,tree,picked,x,y,w,h,opt)
  opt=opt or {}
- local x0,y0,x1,y1=math.huge,math.huge,-math.huge,-math.huge
- for _,n in ipairs(tree.nodes)do local r=n.size/2;x0=math.min(x0,n.x-r);x1=math.max(x1,n.x+r);y0=math.min(y0,n.y-r);y1=math.max(y1,n.y+r)end
- local k=math.min(w/(x1-x0),h/(y1-y0));local ox,oy=x+(w-(x1-x0)*k)/2-x0*k,y+(h-(y1-y0)*k)/2-y0*k
+ local x0,y0,x1,y1,m=T.extent(tree)
+ local k=math.min(w/(x1-x0),h/(y1-y0))
+ local pad=opt.rate and math.max(0,T.RIM+.5-(.5-T.ART.circular_frame)*m*k)or 0
+ if pad>0 then k=math.min((w-2*pad)/(x1-x0),(h-2*pad)/(y1-y0))end
+ local ox,oy=x+(w-(x1-x0)*k)/2-x0*k,y+(h-(y1-y0)*k)/2-y0*k
+ local fit=room(tree,k)
  local ready=art_ready(tree);if not ready then view.redraw_at=(view.now or 0)+.5 end
  local z=cv.z;cv.z=5
  local lit={}
@@ -123,19 +190,34 @@ function T.draw(view,cv,tree,picked,x,y,w,h,opt)
  for _,n in ipairs(tree.nodes)do
   local cx,cy,s,on=ox+n.x*k,oy+n.y*k,n.size*k,picked[n.name]==true
   cv.z=6
-  local frame,mask=n.s.frame or FRAME,n.s.icon_mask or MASK
-  -- art not loaded yet is a plain dot until it is, never a texture the game can't find
-  if not ready then cv:circle(cx,cy,s*.38,on and C.gold_hi or C.frame)
-  elseif n.type=="start"then if n.icon and loaded("material",n.icon)then cv:texture(n.icon,cx-s/2,cy-s/2,s,s,WHITE)else cv:circle(cx,cy,s*.38,C.gold_hi)end
-  elseif n.type=="stat"then if loaded("material",SMALL_BG)then cv:texture(SMALL_BG,cx-s/2,cy-s/2,s,s,WHITE,nil,nil,{saturation=1,intensity=on and 0 or -.8,frame_intensity=on and 1 or .45})else cv:circle(cx,cy,s*.38,on and C.gold_hi or C.frame)end
+  local frame,mask,a=n.s.frame or FRAME,n.s.icon_mask or MASK,T.ART.dot
+  -- the art drawn is the art the card shows, lit; none while it loads
+  local art
+  -- while the art loads only the lines show: no dot and no rim, never a texture the game can't find
+  if not ready then
+  elseif n.type=="start"then if n.icon and loaded("material",n.icon)then cv:texture(n.icon,cx-s/2,cy-s/2,s,s,WHITE)else cv:circle(cx,cy,s*a,C.gold_hi)end
+  elseif SMALL[n.type]then if loaded("material",SMALL_BG)then a=T.ART.small;art="small";cv:texture(SMALL_BG,cx-s/2,cy-s/2,s,s,WHITE,nil,nil,{saturation=1,intensity=on and 0 or -.8,frame_intensity=on and 1 or .45})else cv:circle(cx,cy,s*a,on and C.gold_hi or C.frame)end
   elseif loaded("material",ICON)and loaded("texture",n.icon)and loaded("texture",frame)and loaded("texture",mask)and loaded("texture",n.s.gradient_map)then
-   cv:texture(ICON,cx-s/2,cy-s/2,s,s,WHITE,nil,nil,{icon=n.icon,frame=frame,icon_mask=mask,gradient_map=n.s.gradient_map,saturation=1,intensity=on and 0 or -.8,frame_intensity=on and 1 or .45})
-  else cv:circle(cx,cy,s*.38,on and C.gold_hi or C.frame)end
+   a=art_of(n);art="icon";cv:texture(ICON,cx-s/2,cy-s/2,s,s,WHITE,nil,nil,{icon=n.icon,frame=frame,icon_mask=mask,gradient_map=n.s.gradient_map,saturation=1,intensity=on and 0 or -.8,frame_intensity=on and 1 or .45})
+  else cv:circle(cx,cy,s*a,on and C.gold_hi or C.frame)end
+  local t=ready and opt.rate and n.type~="start"and opt.rate(n);if t then rim(cv,cx,cy,ring_of(n,s,t,a))end
   -- every pick wears the talent screen's selected ring in gold, so a build reads at a glance; the node named by opt.hl rings white over it
-  if on and n.type~="start"and ready and loaded("material",hl_material(n))then cv.z=7;cv:texture(hl_material(n),cx-s/2,cy-s/2,s,s,C.gold_hi)end
-  if opt.hl==n.name and ready and loaded("material",hl_material(n))then cv.z=7;cv:texture(hl_material(n),cx-s/2,cy-s/2,s,s,C.value)end
-  local r=math.max(s/2,9);local extra=opt.extra and opt.extra(n)
-  view:_hit("base",cx-r,cy-r,2*r,2*r,nil,nil,nil,Tip.lines("talent|"..tree.key.."|"..n.name.."|"..tostring(on).."|"..tostring(extra),function()return T.card(tree,n,on,extra)end),"io_tn:"..n.name)
+  -- the build's own picks wear the game's selected ring, but not over Build History's gold pick-rate rims
+  if on and not opt.rate and n.type~="start"and ready and loaded("material",hl_material(n))then cv.z=7;cv:texture(hl_material(n),cx-s/2,cy-s/2,s,s,C.gold_hi)end
+  if (opt.hl==n.name or opt.rings and opt.rings[n.name])and ready and loaded("material",hl_material(n))then cv.z=7;cv:texture(hl_material(n),cx-s/2,cy-s/2,s,s,C.value)end
+  local r=math.min(math.max(s/2,9),fit.r);local extra=opt.extra and opt.extra(n)
+  local stats=opt.stats and opt.stats(n)
+  local status=opt.status and opt.status(n)
+  local key="talent|"..tree.key.."|"..n.name.."|"..tostring(on).."|"..tostring(extra).."|"..tostring(status).."|"..tostring(art)
+  for _,row in ipairs(stats or {})do key=key.."|"..row[2]end
+  view:_hit("base",cx-r,cy-r,2*r,2*r,opt.pick and opt.pick(n),nil,nil,Tip.lines(key,function()
+   local card=T.card(tree,n,on,extra)
+   if stats then card.more=stats end
+   if opt.status and n.type~="start"then card.status=status end
+   if art=="small"then card.art={SMALL_BG,{saturation=1,intensity=0,frame_intensity=1}}
+   elseif art=="icon"then card.art={ICON,{icon=n.icon,frame=frame,icon_mask=mask,gradient_map=n.s.gradient_map,saturation=1,intensity=0,frame_intensity=1}}end
+   return card
+  end),"io_tn:"..n.name)
  end
  cv.z=z
 end

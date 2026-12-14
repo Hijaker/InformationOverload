@@ -1,6 +1,14 @@
 local B={}
 B.captains={renegade_captain=true,cultist_captain=true}
 B.monsters={chaos_spawn=true,chaos_beast_of_nurgle=true,chaos_plague_ogryn=true}
+-- a breed the mod counts as a boss: flagged by the game, a monster or a captain
+function B.is_boss(breed)local tags=breed and breed.tags;return breed~=nil and (breed.is_boss or tags~=nil and (tags.monster or tags.captain))and true or false end
+-- the Hexbound daemonhost is split by how it ended: a "default" killing profile is the ritual stopped
+B.hexbound_labels={hexbound_ritual="Hexbound Daemonhost - Ritual stopped",hexbound_daemonhost="Hexbound Daemonhost - Defeated"}
+function B.hexbound(breed_name,profile_name)
+ if breed_name~="chaos_mutator_daemonhost"then return end
+ local id=profile_name=="default"and "hexbound_ritual"or "hexbound_daemonhost";return id,B.hexbound_labels[id]
+end
 local function weakened_monster(unit,breed,extension)
  if breed.ignore_weakened_boss_name then return false end
  local boss=extension(unit,"boss_system")
@@ -31,7 +39,7 @@ function B.captain_weapon(slots,wielded)
  if wielded=="slot_powermaul" then return "hammer_captain","Hammer-captain" end
  if wielded=="slot_power_sword" then return "sword_captain","Sword-captain" end
 end
-function B.identify(unit,breed,extension)
+function B.identify(unit,breed,extension,profile_name)
  if not breed then return end
  local id=breed.name
  if B.captains[id] then
@@ -40,6 +48,8 @@ function B.identify(unit,breed,extension)
   local wielded=loadout and type(loadout.wielded_slot_name)=="function" and loadout:wielded_slot_name()
   return B.captain_weapon(slots,wielded)
  end
+ -- boss records pass the killing profile (false for none) to split the daemonhost; nil keeps the breed id
+ if profile_name~=nil then local hex,hex_label=B.hexbound(id,profile_name);if hex then return hex,hex_label,false end end
  local weakened=B.monsters[id] and weakened_monster(unit,breed,extension) or false
  return id,nil,weakened
 end

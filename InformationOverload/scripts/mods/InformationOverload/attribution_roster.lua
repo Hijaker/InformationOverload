@@ -22,9 +22,7 @@ return function(Buffs,Traits,Sources,Effects,Overrides,StimmSettings,Scope)
   end
   return true
  end
- local blitz_ids={psyker_brain_burst_improved='brain_burst',psyker_smite_on_hit='brain_burst',psyker_grenade_chain_lightning='smite',psyker_grenade_throwing_knives='assail',zealot_shock_grenade='stun',zealot_improved_stun_grenade='stun',zealot_flame_grenade='fire',zealot_throwing_knives='knives',veteran_frag_grenade='frag',veteran_grenade_apply_bleed='frag',veteran_krak_grenade='krak',veteran_smoke_grenade='smoke',ogryn_grenade_frag='ogryn_frag',ogryn_box_explodes='ogryn_box',ogryn_grenade_friend_rock='rock',adamant_grenade_improved='adamant_grenade',adamant_shock_mine='shock_mine',adamant_whistle='whistle',cryptic_grenade_ability_arc_grenade='arc',cryptic_chordclaw='chordclaw',broker_blitz_missile_launcher='missile',broker_blitz_tox_grenade='tox_grenade',broker_blitz_flash_grenade_improved='flash'}
- local excluded={['Between the Eyes']=true,['Hit & Run']=true,["Hit 'n' Run"]=true,['Rev it Up']=true,['Roaring Advance']=true,['Focused Channelling']=true,['Telescopic Sight']=true,['Bug Out']=true}
- local deferred={Falter=true,['Fan the Flames']=true}
+ local blitz_ids={psyker_brain_burst_improved='brain_burst',psyker_smite_on_hit='brain_burst',psyker_grenade_chain_lightning='smite',psyker_grenade_throwing_knives='assail',zealot_shock_grenade='stun',zealot_improved_stun_grenade='stun',zealot_flame_grenade='fire',zealot_throwing_knives='knives',veteran_frag_grenade='frag',veteran_grenade_apply_bleed='frag',veteran_krak_grenade='krak',veteran_smoke_grenade='smoke',ogryn_grenade_frag='ogryn_frag',ogryn_box_explodes='ogryn_box',ogryn_grenade_friend_rock='rock',adamant_grenade_improved='adamant_grenade',adamant_shock_mine='shock_mine',adamant_whistle='whistle',cryptic_grenade_ability_arc_grenade='arc',cryptic_chordclaw='chordclaw',broker_blitz_missile_launcher='missile',broker_blitz_tox_grenade='tox_grenade',broker_blitz_flash_grenade_improved='flash',dauntless_ability_whip='whip',dauntless_ability_holy_grenade='holy_grenade',dauntless_ability_holy_grenade_condemning='holy_grenade'}
  local function strings(value,out,seen)
   if type(value)=="string"then if Buffs[value]then out[value]=true end;return end
   if type(value)~="table"or seen[value]then return end;seen[value]=true
@@ -56,7 +54,8 @@ return function(Buffs,Traits,Sources,Effects,Overrides,StimmSettings,Scope)
   local bindings,audit={},{}
   local function bind(id,name,group,definition,slot,trait)
    local override=Overrides and Overrides[id]or {}
-   local stimm=StimmSettings and StimmSettings[id]
+   local function Kind(stat)if stat=='movement_speed'and not override.movement then return 'excluded'end;return Effects.kind(stat)end
+   local stimm=StimmSettings and StimmSettings[id]and StimmSettings[id].buff_data
    local roots={};add_roots(definition,roots)
    for _,buff in ipairs(override.roots or {})do if Buffs[buff]then roots[buff]=true end end
    if stimm then roots.syringe_broker_buff=true;if stimm.buff_target then roots[stimm.buff_target]=true end end
@@ -72,13 +71,13 @@ return function(Buffs,Traits,Sources,Effects,Overrides,StimmSettings,Scope)
    if not direct then special(definition.special_rule)end
    local templates,stats,enemy=expand(roots,override.only_templates);local kinds={};local non_toughness=false;local only_toughness=true
    for name in pairs(override.enemy_templates or {})do if templates[name]then enemy[name]=true end end
-   for stat in pairs(stats)do if not stat:find('toughness',1,true)then only_toughness=false end;local kind=Effects.kind(stat);if kind~="excluded"then non_toughness=true;kinds[kind]=true end end
+   for stat in pairs(stats)do if not stat:find('toughness',1,true)then only_toughness=false end;local kind=Kind(stat);if kind~="excluded"then non_toughness=true;kinds[kind]=true end end
    if stimm then
     stats={};for stat in pairs(stimm.stat_buffs or {})do stats[stat]=true end
     local target=stimm.buff_target and Buffs[stimm.buff_target]
     if stimm.buff_target then local _,target_stats=expand({[stimm.buff_target]=true});for stat in pairs(target_stats)do stats[stat]=true end end
     if target then for stat in pairs(target.stat_buffs or {})do stats[stat]=true end end
-    non_toughness=false;for stat in pairs(stats)do if Effects.kind(stat)~='excluded'then non_toughness=true end end
+    non_toughness=false;for stat in pairs(stats)do if Kind(stat)~='excluded'then non_toughness=true end end
    end
    local ability=definition.player_ability and definition.player_ability.ability
    local ability_name=override.ability or ability and ability.name or definition.ability_name
@@ -87,28 +86,27 @@ return function(Buffs,Traits,Sources,Effects,Overrides,StimmSettings,Scope)
     constant_guarantee_ok=false
     for n in pairs(templates)do for _,keyword in ipairs(Buffs[n].keywords or {})do if keyword=='guaranteed_melee_critical_strike'then constant_guarantee_ok=true end end end
    end
-   local status=not constant_guarantee_ok and 'unmapped'or override.status or excluded[name]and "excluded"or deferred[name]and "deferred"or not next(templates)and not ability_name and not override.metric and not blitz_ids[id]and "unmapped"or not non_toughness and next(stats)and (only_toughness and "excluded_toughness"or "excluded_scope")or "experimental"
+   local status=not constant_guarantee_ok and 'unmapped'or override.status or not next(templates)and not ability_name and not override.metric and not blitz_ids[id]and "unmapped"or not non_toughness and next(stats)and (only_toughness and "excluded_toughness"or "excluded_scope")or "experimental"
    if Scope and (Scope.excluded[id]or Scope.applications[id])then status='excluded_scope'end
    if Scope and Scope.context[id]then status='loadout_context'end
-   if id=='zealot_additional_wounds'then status="loadout_context"end
    audit[#audit+1]={id=id,name=name,group=group,status=status,slot=slot,trait_id=trait,reason=override.reason}
    if status~="experimental"then return end
-   for stat in pairs(stats)do if Effects.kind(stat)=='excluded'then stats[stat]=nil end end
+   for stat in pairs(stats)do if Kind(stat)=='excluded'then stats[stat]=nil end end
    local enemy_stats,own_stats={},{};local actions={}
    kinds={}
    for n in pairs(templates)do
     for _,method in ipairs((Sources[n]or {}).actions or {})do actions[method]=true end
     local destination=enemy[n]and enemy_stats or own_stats
-    for _,stat in ipairs((Sources[n]or {}).stats or {})do if Effects.kind(stat)~='excluded'then destination[stat]=true end end
-    local fields={};stat_fields(Buffs[n],fields);for stat in pairs(fields)do if Effects.kind(stat)~='excluded'then destination[stat]=true end end
+    for _,stat in ipairs((Sources[n]or {}).stats or {})do if Kind(stat)~='excluded'then destination[stat]=true end end
+    local fields={};stat_fields(Buffs[n],fields);for stat in pairs(fields)do if Kind(stat)~='excluded'then destination[stat]=true end end
    end
-   if stimm then own_stats={};enemy_stats={};for stat in pairs(stats)do if Effects.kind(stat)~='excluded'then own_stats[stat]=true end end end
+   if stimm then own_stats={};enemy_stats={};for stat in pairs(stats)do if Kind(stat)~='excluded'then own_stats[stat]=true end end end
    if override.owned_stats then
-    for stat in pairs(stats)do if not override.owned_stats[stat]then stats[stat]=nil end end
-    for stat in pairs(own_stats)do if not override.owned_stats[stat]then own_stats[stat]=nil end end
-    for stat in pairs(enemy_stats)do if not override.owned_stats[stat]then enemy_stats[stat]=nil end end
+    for stat in pairs(stats)do if not override.owned_stats[stat]and not(override.movement and stat=='movement_speed')then stats[stat]=nil end end
+    for stat in pairs(own_stats)do if not override.owned_stats[stat]and not(override.movement and stat=='movement_speed')then own_stats[stat]=nil end end
+    for stat in pairs(enemy_stats)do if not override.owned_stats[stat]and not(override.movement and stat=='movement_speed')then enemy_stats[stat]=nil end end
    end
-   for stat in pairs(own_stats)do kinds[Effects.kind(stat)]=true end
+   for stat in pairs(own_stats)do kinds[Kind(stat)]=true end
    if override.resource or override.window then stats={};own_stats={};enemy_stats={};kinds={}end
    local has_resources=false
    for method in pairs(actions)do if method:find('^Stamina%.add')or method:find('^WarpCharge%.decrease')or method:find('^Health%.add')or method:find('^Ammo%.')or method:find('^restore_ability_')or method=='reduce_permanent_damage'then has_resources=true end end
@@ -126,37 +124,42 @@ return function(Buffs,Traits,Sources,Effects,Overrides,StimmSettings,Scope)
       -- override.transient: buffs a proximity job adds and removes, which carry no duration (Inspiring Recitation, Nuncio-Aquila, 158).
       if fields[stat]then found=true;if enemy[n]or override.transient and override.transient[n]or not constant(Buffs[n],n,stat)then fixed_stat=false end end
      end
-     local kind=Effects.kind(stat)
+     local kind=Kind(stat)
      -- Reload/support retain the measured time saved, rather than displaying their fixed rate.
      if found and fixed_stat and kind~='reload'and kind~='support'and kind~='swap'then
-      local mode=Effects.relevance and Effects.relevance(stat)
+      local mode=Effects.relevance(stat)
       if mode then relevance[kind=='in'and 'in'or 'out'][stat]=mode end
-      if mode or Effects.fixed_unconditional and Effects.fixed_unconditional(stat)then fixed[stat]=true;own_stats[stat]=nil;stats[stat]=nil end
+      if mode or Effects.fixed_unconditional(stat)then fixed[stat]=true;own_stats[stat]=nil;stats[stat]=nil end
      end
     end
-    kinds={};for stat in pairs(own_stats)do kinds[Effects.kind(stat)]=true end
+    kinds={};for stat in pairs(own_stats)do kinds[Kind(stat)]=true end
     if next(relevance.out)then kinds.out=true end;if next(relevance['in'])then kinds['in']=true end
     if next(fixed)and not next(own_stats)and not next(enemy_stats)and not next(relevance.out)and not next(relevance['in'])and not ability_name and not override.perfect_blocks and not blitz_ids[id]and not has_resources then
      audit[#audit].status='loadout_context';return
     end
    end
    -- A no-stat proc is observed as a trigger, never as permanent parent-buff benefit.
-   bindings[#bindings+1]={id=id,name=name,group=group,slot=slot,trait_id=trait,templates=templates,enemy_coverage=override.enemy_coverage,health_damage_coverage=override.health_damage_coverage,connected_strength=override.connected_strength,connected_stat=override.connected_stat,impact_bonus=override.impact_bonus,own_stack=override.own_stack,hit_strength=override.hit_strength,heat_bonus=override.heat_bonus,penetration=override.penetration,penetration_infinite=override.penetration_infinite,stack_time=override.stack_time,charge_bonus=override.charge_bonus,activation_bonus=override.activation_bonus,wind_slash=override.wind_slash,ammo_saved=override.ammo_saved,special_reach=override.special_reach,cleave_bonus=override.cleave_bonus,cleave_consumption=override.cleave_consumption,cleave_bypass=override.cleave_bypass,cleave_unstoppable=override.cleave_unstoppable,cleave_refund=override.cleave_refund,reload_bonus=override.reload_bonus,block_coverage=override.block_coverage,strength_attack_type=override.strength_attack_type,crit_bonus=override.crit_bonus,lucky_bonus=override.lucky_bonus,crit_any_melee=override.crit_any_melee,relevance=relevance,relevance_only=not next(own_stats)and not next(enemy_stats)and (next(relevance.out)~=nil or next(relevance['in'])~=nil)and not ability_name and not has_resources and not override.metric and not override.perfect_blocks,stats=stats,kinds=kinds,enemy=enemy,enemy_stats=enemy_stats,own_stats=own_stats,observation=override.observation or not override.owned_stats and not direct and next(templates)and 'linked_state'or nil,ability_name=ability_name,metric=override.metric,out_of_melee=override.out_of_melee,blitz=blitz_ids[id],uptime=override.uptime,perfect_blocks=override.perfect_blocks,guaranteed=override.guaranteed,constant_guarantee=override.constant_guarantee,window=override.window,resource=override.resource,proc_resource=override.proc_resource,resource_update=override.resource_update,actions=actions,has_resources=has_resources,stimm=stimm,warp=override.warp,stack_changes=override.stack_changes}
+   bindings[#bindings+1]={id=id,name=name,group=group,slot=slot,trait_id=trait,templates=templates,enemy_coverage=override.enemy_coverage,health_damage_coverage=override.health_damage_coverage,connected_strength=override.connected_strength,ability_attacks=override.ability_attacks,claw_stacks=override.claw_stacks,connected_stat=override.connected_stat,impact_bonus=override.impact_bonus,own_stack=override.own_stack,hit_strength=override.hit_strength,heat_bonus=override.heat_bonus,penetration=override.penetration,penetration_infinite=override.penetration_infinite,stack_time=override.stack_time,charge_bonus=override.charge_bonus,activation_bonus=override.activation_bonus,wind_slash=override.wind_slash,ammo_saved=override.ammo_saved,special_reach=override.special_reach,cleave_bonus=override.cleave_bonus,cleave_consumption=override.cleave_consumption,cleave_bypass=override.cleave_bypass,cleave_unstoppable=override.cleave_unstoppable,cleave_refund=override.cleave_refund,reload_bonus=override.reload_bonus,block_coverage=override.block_coverage,strength_attack_type=override.strength_attack_type,crit_bonus=override.crit_bonus,lucky_bonus=override.lucky_bonus,crit_any_melee=override.crit_any_melee,relevance=relevance,relevance_only=not next(own_stats)and not next(enemy_stats)and (next(relevance.out)~=nil or next(relevance['in'])~=nil)and not ability_name and not has_resources and not override.metric and not override.perfect_blocks,stats=stats,kinds=kinds,enemy=enemy,enemy_stats=enemy_stats,own_stats=own_stats,observation=override.observation or not override.owned_stats and not direct and next(templates)and 'linked_state'or nil,ability_name=ability_name,metric=override.metric,out_of_melee=override.out_of_melee,blitz=blitz_ids[id],uptime=override.uptime,perfect_blocks=override.perfect_blocks,guaranteed=override.guaranteed,constant_guarantee=override.constant_guarantee,window=override.window,resource=override.resource,proc_resource=override.proc_resource,resource_update=override.resource_update,actions=actions,has_resources=has_resources,stimm=stimm,warp=override.warp,stack_changes=override.stack_changes,next_attack=override.next_attack,next_attack_trigger=override.next_attack_trigger,gain_share=override.gain_share}
+   if override.movement then
+    -- Movement speed (182): the buff's own ceiling, for the longest-at-max figure
+    local nb=bindings[#bindings];nb.movement=true
+    for tname in pairs(templates)do local v=Buffs[tname]and Buffs[tname].max_stacks;if type(v)=='number'and v>(nb.max_stacks or 0)then nb.max_stacks=v end end
+   end
    if override.components then
     local whole=table.remove(bindings);local parts={};local complete=true
     for _,component in ipairs(override.components)do
      local part={};for k,v in pairs(whole)do part[k]=v end
-     part.strength_attack_type=component.strength_attack_type or whole.strength_attack_type;part.component=component.id;part.crit_bonus=component.crit_bonus;part.critical_damage=component.critical_damage;part.ammo_return=component.ammo_return;part.connected_stat=component.connected_stat or whole.connected_stat;part.cleave_bonus=component.cleave_bonus or whole.cleave_bonus;if component.templates then local t={};for k in pairs(component.templates)do if whole.templates[k]then t[k]=true end end;part.templates=t end
+     part.strength_attack_type=component.strength_attack_type or whole.strength_attack_type;part.component=component.id;part.crit_bonus=component.crit_bonus;part.critical_damage=component.critical_damage;part.ammo_return=component.ammo_return;part.connected_stat=component.connected_stat or whole.connected_stat;part.cleave_bonus=component.cleave_bonus;if component.templates then local t={};for k in pairs(component.templates)do if whole.templates[k]then t[k]=true end end;part.templates=t end
      if component.connected_strength~=nil then part.connected_strength=component.connected_strength;if not component.connected_strength then part.connected_stat=component.connected_stat end elseif part.crit_bonus or part.critical_damage or component.cleave_bonus or component.window then part.connected_strength=nil;part.connected_stat=nil end;part.window=component.window
      -- A component may carry its own enemy coverage or penetration reference (158); false clears the whole binding's.
      if component.enemy_coverage~=nil then part.enemy_coverage=component.enemy_coverage or nil end
      if component.penetration~=nil then part.penetration=component.penetration or nil end
      -- Malefic Momentum (168): warp=true counts a component on warp hits only, warp=false on non-warp hits only.
      if component.warp~=nil then part.warp=component.warp end
-     -- Backstabber (163): backstab melee and flanking ranged coverage, each its own impact_bonus.
-     if component.impact_bonus~=nil then part.impact_bonus=component.impact_bonus or nil end
+     -- a component's impact_bonus and cleave_bonus are its own (Backstabber's backstab and flanking coverage, 163); the whole binding's never pass down
+     part.impact_bonus=component.impact_bonus or nil
      part.stats={};part.own_stats={};part.enemy_stats={};part.kinds={}
-     for stat in pairs(component.stats or {})do if whole.own_stats[stat]then part.stats[stat]=true;part.own_stats[stat]=true;part.kinds[Effects.kind(stat)]=true else complete=false end end
+     for stat in pairs(component.stats or {})do if whole.own_stats[stat]then part.stats[stat]=true;part.own_stats[stat]=true;part.kinds[Kind(stat)]=true else complete=false end end
      if next(part.stats)or (component.window or component.enemy_coverage)and not next(component.stats or {})then parts[#parts+1]=part else complete=false end
     end
     if complete then for _,part in ipairs(parts)do bindings[#bindings+1]=part end

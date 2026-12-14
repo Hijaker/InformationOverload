@@ -3,7 +3,7 @@ return function(observer,settings)
  local R={};local enabled=false;local watched={};local own_unit
  local own_templates,enemy_templates,resource_templates,reducer_only,context_only,stack_reads={},{},{},{},{},{}
  local function weak()return setmetatable({},{__mode='k'})end
- local instances,attached,cache=weak(),weak(),weak()
+ local instances,attached,cache,inputs=weak(),weak(),weak(),weak()
  local active_buff;local errors={}
  local function fault(kind,err)if not errors[kind]then errors[kind]=true;observer:error('Attribution %s: %s',kind,tostring(err))end end
  local function pack(...)return {n=select('#',...),...}end
@@ -18,14 +18,16 @@ return function(observer,settings)
  local function safe(kind,fn,...)
   local ok,value=pcall(fn,...);if ok then return value end;fault(kind,value)
  end
+ -- the reducer runs every frame, so each buff keeps one input table and one cache entry, overwritten in place
  local function before(buff,stats)
   local keys=watched[name(buff)];if not keys or not next(keys)then return end
-  local previous={}
+  local previous=inputs[buff];if not previous then previous={};inputs[buff]=previous end
   for stat in pairs(keys)do previous[stat]=stats[stat]or settings.stat_buff_type_base_values[stat]or 0 end
   return previous
  end
  local function after(buff,stats,previous)
-  local values={};local unknown=false
+  local entry=cache[buff];if not entry then entry={values={}};cache[buff]=entry end
+  local values=entry.values;local unknown=false
   for stat,old in pairs(previous)do
    local new=stats[stat]or settings.stat_buff_type_base_values[stat]or 0
    if settings.stat_buff_types[stat]=='multiplicative_multiplier'then values[stat]=old~=0 and new/old-1 or nil;if old==0 then unknown=true end
@@ -33,7 +35,7 @@ return function(observer,settings)
   end
   local stacks
   if (not reducer_only[name(buff)]or stack_reads[name(buff)])and type(buff.stat_buff_stacking_count)=='function'then stacks=safe('stack read',buff.stat_buff_stacking_count,buff)end
-  cache[buff]={values=values,stacks=stacks,unknown=unknown}
+  entry.stacks=stacks;entry.unknown=unknown
  end
  local attach
  local function detach()
@@ -49,12 +51,15 @@ return function(observer,settings)
   local methods=attached[buff]or {};attached[buff]=methods
   methods[method]={original=rawget(buff,method),wrapper=wrapper};rawset(buff,method,wrapper)
  end
+ -- the results pass straight through, so a frame's reduce builds no table
+ local function reduced(buff,stats,previous,...)
+  if previous then safe('buff read',after,buff,stats,previous)end
+  return ...
+ end
  local function reduce(func,buff,stats,t,...)
   if not enabled or not wanted(buff)then return func(buff,stats,t,...)end
   local previous=safe('buff input',before,buff,stats)
-  local result=pack(func(buff,stats,t,...))
-  if previous then safe('buff read',after,buff,stats,previous)end
-  return unpack(result,1,result.n)
+  return reduced(buff,stats,previous,func(buff,stats,t,...))
  end
  local function update(func,buff,...)
   if not enabled or not wanted(buff)then return func(buff,...)end
@@ -97,24 +102,33 @@ return function(observer,settings)
   end
   if resource_templates[name(buff)]then install(buff,'update',update)end
  end
+ -- Buffs made while attribution was off never reached the init hook, so take every unit's live buffs.
  local function populate()
-  if own_unit and ScriptUnit then
-   local ext=ScriptUnit.has_extension(own_unit,'buff_system')
-   for _,buff in pairs(ext and (ext._buffs_by_index or ext._buffs)or {})do instances[buff]=true end
-  end
+  local manager=Managers and Managers.state and Managers.state.extension
+  local system=manager and manager:system('buff_system')
+  local extensions=system and system:unit_to_extension_map()
+  if not extensions and own_unit and ScriptUnit then extensions={ScriptUnit.has_extension(own_unit,'buff_system')}end
+  for _,ext in pairs(extensions or {})do if type(ext)=='table'then
+   for _,buff in pairs(ext._buffs_by_index or {})do instances[buff]=true end
+   for _,buff in pairs(ext._buffs or {})do instances[buff]=true end
+  end end
   for buff in pairs(instances)do attach(buff)end
  end
  function R.context()return active_buff end
  function R.read(buff)attach(buff);return cache[buff]end
+ -- bindings read only through the stat reducer, never through procs, refreshes or stacks
+ local function reducer_binding(b)
+  return b.penetration==true or b.stack_time~=nil or b.charge_bonus==true or b.activation_bonus==true or b.cleave_bonus==true or b.heat_bonus~=nil or b.connected_strength==true or b.crit_bonus==true or b.critical_damage==true or b.impact_bonus~=nil or b.reload_bonus==true
+ end
  function R.configure(bindings,unit)
-  detach();own_unit=unit;own_templates={};enemy_templates={};resource_templates={};reducer_only={};context_only={};stack_reads={};watched={};cache=weak()
+  detach();own_unit=unit;own_templates={};enemy_templates={};resource_templates={};reducer_only={};context_only={};stack_reads={};watched={};cache=weak();inputs=weak()
   for _,b in ipairs(bindings)do for template in pairs(b.templates)do
    if b.enemy and b.enemy[template]then enemy_templates[template]=true else own_templates[template]=true end
    if b.resource_update or (b.resource or b.has_resources)and not b.reload_bonus and not b.proc_resource then resource_templates[template]=true end
-   if context_only[template]==nil then context_only[template]=b.proc_resource==true else context_only[template]=context_only[template]and b.proc_resource==true end
+   -- a template shared by several bindings keeps a flag only when every binding has it
+   context_only[template]=context_only[template]~=false and b.proc_resource==true
    if b.stack_time then stack_reads[template]=true end
-   if reducer_only[template]==nil then reducer_only[template]=(b.penetration==true or b.stack_time~=nil or b.charge_bonus==true or b.activation_bonus==true or b.cleave_bonus==true or b.heat_bonus~=nil or b.connected_strength==true or b.crit_bonus==true or b.critical_damage==true or b.impact_bonus~=nil or b.reload_bonus==true)
-   else reducer_only[template]=reducer_only[template]and (b.penetration==true or b.stack_time~=nil or b.charge_bonus==true or b.activation_bonus==true or b.cleave_bonus==true or b.heat_bonus~=nil or b.connected_strength==true or b.crit_bonus==true or b.critical_damage==true or b.impact_bonus~=nil or b.reload_bonus==true) end
+   reducer_only[template]=reducer_only[template]~=false and reducer_binding(b)
    local keys=watched[template]or {};watched[template]=keys
    for stat in pairs(b.stats)do keys[stat]=true end
   end end
@@ -128,6 +142,7 @@ return function(observer,settings)
  local classes=require('scripts/settings/buff/buff_classes')
  for _,class in pairs(classes)do if type(class)=='table'and rawget(class,'init')then
   observer:wrap(class,'init',function(func,buff,context,template,...)
+   if not enabled then instances[buff]=true;return func(buff,context,template,...)end
    local previous=active_buff
    if enabled and template and resource_templates[template.name]and (not own_unit or context.unit==own_unit)then active_buff=buff end
    local result=pack(func(buff,context,template,...));active_buff=previous

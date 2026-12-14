@@ -57,6 +57,13 @@ M.profiles={
     chordclaw_main="chordclaw",
     chordclaw_horizontal="chordclaw",
     chordclaw_stab_bleed="chordclaw",
+    dauntless_whip="whip",
+    dauntless_whip_flay="whip",
+    dauntless_whip_electrocution="whip",
+    holy_grenade_explosion="holy_grenade",
+    holy_grenade_explosion_close="holy_grenade",
+    holy_grenade_condemning_damage="holy_grenade",
+    holy_grenade_condemning_impact="holy_grenade",
 }
 M.templates={
     frag_grenade=true,
@@ -76,8 +83,10 @@ M.templates={
     tox_grenade=true,
     missile_launcher=true,
     arc_grenade=true,
+    holy_grenade=true,
     cryptic_servo_skull_order_point=true,
     cryptic_transonic_claw=true,
+    dauntless_whip=true,
 }
 function M.context(c,templates)
     if not c then return false end

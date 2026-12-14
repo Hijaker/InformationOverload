@@ -4,6 +4,8 @@ local D=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/io_v
 local C,F=D.c,D.font
 local G={}
 local WIDE,TALL,NARROW=620,460,340
+-- a talent's art, card.art={material,values}, sits at the right of its kind and name, which wrap short of it
+local ART,WHITE=55,D.rgba(255,255,255)
 local function visible(s)return (s:gsub("{#[^}]*}",""))~=""end
 -- the game's text in rows no wider than w, measured a tenth wide as the panel's other tips are, since some screens draw text wider than it measures;
 -- a colour still open at a break closes there and opens again on the next row
@@ -22,12 +24,14 @@ function G.rows(view,raw,size,w,font)
  end
  return out
 end
--- card={kind=,name=,text=,more={{label,text}},status=,lit=}; a card taller than TALL is laid out wide instead
+-- card={kind=,name=,text=,more={{label,text}},status=,lit=,art=}; a card taller than TALL is laid out wide instead
 local function lay(view,card,w)
  local cv,cw,y=D.canvas(),w-28,10
- local function put(s,size,c,font,lh)for _,r in ipairs(G.rows(view,s,size,cw,font))do cv:text(r,14,y,cw+200,lh,size,c,"left",font);y=y+lh end end
- if card.kind then cv:text(card.kind,14,y,cw,18,13,C.gold,"left",F.medium);y=y+18 end
- put(card.name or "",22,C.value,F.title,28)
+ local art=card.art;local hw=art and cw-ART-12 or cw
+ local function put(s,size,c,font,lh,pw)pw=pw or cw;for _,r in ipairs(G.rows(view,s,size,pw,font))do cv:text(r,14,y,pw+200,lh,size,c,"left",font);y=y+lh end end
+ if card.kind then cv:text(card.kind,14,y,hw,18,13,C.gold,"left",F.medium);y=y+18 end
+ put(card.name or "",22,C.value,F.title,28,hw)
+ if art then local top=10+math.max(0,(y-10-ART)/2);cv.z=2;cv:texture(art[1],w-14-ART,top,ART,ART,WHITE,nil,nil,art[2]);y=math.max(y,top+ART)end
  if card.text and visible(tostring(card.text))then y=y+4;put(card.text,14,C.label,F.medium,20)end
  for _,m in ipairs(card.more or {})do y=y+6;cv.z=2;cv:rect(14,y,cw,1,C.line);y=y+7
   if m[1]then cv:text(m[1],14,y,cw,18,13,C.muted,"left",F.medium);y=y+18 end;put(m[2],14,C.value,F.body,20)

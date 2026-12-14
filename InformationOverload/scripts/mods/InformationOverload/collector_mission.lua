@@ -4,36 +4,16 @@ return function(mod,api,C,deps)
     local Context,Damage,RunResume=deps.Context,deps.Damage,deps.RunResume
     local DepartureTracking,Attacks,Incidents,Bosses=deps.DepartureTracking,deps.Attacks,deps.Incidents,deps.Bosses
     local SocialNames,Measurements=deps.SocialNames,deps.Experimental
-    local timeline,sample_prophet,sample_controls,drain_attacks,update_dps=deps.timeline,deps.sample_prophet,deps.sample_controls,deps.drain_attacks,deps.update_dps
-    local finish_compact,reset_down_seen,set_control_states=deps.finish_compact,deps.reset_down_seen,deps.set_control_states
+    local timeline,sample_prophet,sample_controls,drain_attacks=deps.timeline,deps.sample_prophet,deps.sample_controls,deps.drain_attacks
+    local finish_compact=deps.finish_compact
     local invoke=deps.invoke
     local Timing=deps.Timing
-    local function stored_set(key,value)if mod.io_data_set then mod.io_data_set(key,value)else mod:set(key,value,false)end end
-    -- the records a mission set, by the key of their rows, which a relaunch builds again, so a mission brought back from its checkpoint names
-    -- its match on them as it would without a crash; only a row's highest value in the mission can still be its best, so that one is kept
-    local function credit_keys(m)
-        -- a checkpoint only ever holds a main-records match, so its keys are on the main records even while a SoloPlay one runs
-        local rows,key_of=(api.dashboard_tracker or api.tracker)().data.rows or {},{}
-        for k in pairs(m.recovery_rows or {})do if rows[k]then key_of[rows[k]]=k end end
-        local function keyed(refs,kept,field)
-            local top,out={},{}
-            local function add(k,id,value)
-                if type(k)~="string"or id==nil or type(value)~="number"then return end
-                top[k]=top[k]or {};local t=top[k][id]
-                if not t then t={key=k,[field]=id,value=value};top[k][id]=t;out[#out+1]=t elseif value>t.value then t.value=value end
-            end
-            for _,u in ipairs(kept or {})do add(u.key,u[field],u.value)end
-            for _,u in ipairs(refs or {})do add(key_of[u.row],u[field],u.value)end
-            return out[1]and out or nil
-        end
-        return keyed(m.record_updates,m.record_update_keys,"name"),keyed(m.enemy_updates,m.enemy_update_keys,"enemy")
-    end
+    local function stored_set(key,value)mod.io_data_set(key,value)end
     local mission_manager, saw_intro, intro_manager, ended, pending_result
-    if mod.get then
-        local recovered=mod.io_data_get and mod.io_data_get("unfinished_run_v1")or mod:get("unfinished_run_v1")
-        -- a checkpoint holding its mission's result is that mission as it ended; any other is a mission left part way
-        if type(recovered)=="table" and recovered.context then if type(recovered.private_review_victory)=="boolean"then recovered.finished_victory=recovered.private_review_victory end;recovered.private_review_victory=nil;local finished=type(recovered.finished_victory)=="boolean";if not finished then recovered.interrupted=true;recovered.full=false end;pending_result={mission=recovered,victory=recovered.finished_victory==true,interrupted=not finished} end
-    end
+    local recovered=mod.io_data_get("unfinished_run_v1")
+    -- a checkpoint holding its mission's result is that mission as it ended; any other is a mission left part way. The released 1.1
+    -- builds wrote a private game's result on its end screen as private_review_victory, and 1.1 and 1.2 kept its records apart by key
+    if type(recovered)=="table" and recovered.context then api.tracker().adopt_update_keys(recovered);if type(recovered.private_review_victory)=="boolean"then recovered.finished_victory=recovered.private_review_victory end;recovered.private_review_victory=nil;local finished=type(recovered.finished_victory)=="boolean";if not finished then recovered.interrupted=true;recovered.full=false end;pending_result={mission=recovered,victory=recovered.finished_victory==true,interrupted=not finished} end
     local completed_timing
     local entry_clock, entry_clock_manager
     local pending_intro
@@ -48,16 +28,23 @@ return function(mod,api,C,deps)
     local function marker(m,key)
         local t=mission_time();if not m or not t then return end
         m.completion_markers=m.completion_markers or {};m.completion_markers[key]=m.completion_markers[key]or t
-        if Timing then invoke(Timing.mark,m,key)end
+    end
+    -- the marker that ends the mission clock: the boss's death when the boss timing option is on, else the first sign of the win
+    local NO_MARKS={}
+    local function end_mark(m)
+        local marks=m.completion_markers or NO_MARKS;local boss=mod.io_display_options and (mod.io_display_options()or NO_MARKS).boss_map_timing
+        return boss and marks.boss_death or marks.victory_request or marks.victory_transition or marks.outro_start
+    end
+    local function elapsed(m,origin)
+        local now=end_mark(m)or mission_time();return now and math.max(0,now-origin)
     end
     -- a match joined late never sees its own start, so its clock is the server's, less the 7 seconds in that a match starts on it when its intro is seen
     C.timer_seconds=function(self)
         local m=api.tracker().mission
         if not m or m.context.difficulty=="psykhanium"then return end
-        local origin=m.timing_origin;if origin==nil and not m.full and m.timing_diagnostics and m.timing_diagnostics.clock_sync then origin=7 end
+        local origin=m.timing_origin;if origin==nil and not m.full and m.server_clock_synced then origin=7 end
         if not origin then return end
-        local marks=m.completion_markers or {};local boss=mod.io_display_options and (mod.io_display_options()or {}).boss_map_timing;local stop=boss and marks.boss_death or marks.victory_request or marks.victory_transition or marks.outro_start
-        local now=stop or mission_time();return now and math.max(0,now-origin)
+        return elapsed(m,origin)
     end
     function Mission:observe_context(c)
         -- Mission identity is the manager instance, not a name that may repeat.
@@ -77,7 +64,7 @@ return function(mod,api,C,deps)
         if not ended and not api.tracker().mission and pending_result and pending_result.interrupted and RunResume.restore(api.tracker(),pending_result.mission,c)then pending_result=nil;stored_set("unfinished_run_v1",nil)end
         -- a match left part way is saved before another begins on the same records, so its counts end where it did
         if not ended and not api.tracker().mission and pending_result and pending_result.interrupted and c.solo~=true and c.difficulty~="psykhanium" then C:count_partial()end
-        if not ended and not api.tracker().mission then completed_timing=nil;api.tracker():begin_mission(c, c.solo==true or saw_intro == true or api.debug()) end
+        if not ended and not api.tracker().mission then completed_timing=nil;api.tracker():begin_mission(c, c.solo==true or saw_intro == true) end
         if Timing then invoke(Timing.observe,api.tracker().mission)end
     end
     function Mission:scene_init(system)
@@ -115,7 +102,8 @@ return function(mod,api,C,deps)
         if not m or m.context.difficulty=="psykhanium" or m.context.difficulty=="TEST ONLY" then return end
         sample_controls()
         m.ended_clock=C.clock;m.ended_wall=os and os.time and os.time()or nil
-        if Timing then invoke(Timing.mark,m,"end_conditions")end
+        -- the clock the mission ended on, for its length; left is only for a match left part way
+        marker(m,"end_conditions");if m.completion_markers then m.completion_markers.left=nil end
         if outcome=="won"then
             m.completion_markers=m.completion_markers or {}
             if not m.completion_markers.victory_request and m.completion_markers.outro_start then
@@ -127,8 +115,7 @@ return function(mod,api,C,deps)
             local seconds=mission_time()
             if type(seconds)=="number"and seconds>0 and seconds<=86400 then
                 m.completion_markers=m.completion_markers or {};m.completion_markers.result_notification=seconds
-                local boss=mod.io_display_options and (mod.io_display_options()or {}).boss_map_timing
-                local chosen=boss and m.completion_markers.boss_death or m.completion_markers.victory_request or m.completion_markers.victory_transition
+                local chosen=end_mark(m)
                 if chosen then m.completion_markers.win_condition=chosen end
                 m.completion_time={seconds=math.max(0,(chosen or seconds)-(m.timing_origin or 0)),source=m.timing_origin~=nil and "mission_clock"or "unverified_clock"}
             end
@@ -136,6 +123,7 @@ return function(mod,api,C,deps)
         if Timing then invoke(Timing.complete,m,outcome=="won")end
         ended = true
         pending_intro=nil
+        if deps.Attribution and deps.Attribution.flush then invoke(deps.Attribution.flush)end
 
         finish_compact(m)
         -- the result goes into the mission's checkpoint, written now in one go, so the save of its match can spread over frames: a crash
@@ -176,32 +164,38 @@ return function(mod,api,C,deps)
         completed_timing=nil
     end
 
+    -- what a checkpoint keeps of a mission, by reference, shared by the co-op checkpoint and the SoloPlay one the main file saves
+    function C.snapshot(m)
+        local snapshot={}
+        for _,name in ipairs({"finished_victory","private_late","roster_initialized","data_only","started_at","started_unix","timing_origin","completion_time","completion_markers","timing_diagnostics","context","full","exploded","failed","damage","barrel_pops","team_damage","party_records","support","psyk_dps","record_values","record_updates","enemy_updates","replay_best","replay_armour","replay_kill_segments","replay_blo_contexts","replay_blo_best","data_before","ammo","ammo_seen","kills","incidents","friendly_fire_pairs","pickup_pairs","pickup_states","team_psykers","field_improvisation","enemy_lethality","hyper_critical","class_events","clutches","clutch_bot_recovered","operative_clutches","kill_categories","leave_hits","departure_snapshot","departure_events","all_departures","segments","resumed","bot_links","bot_candidates","bot_appearances","bot_pickup_events","last_departure","last_observed_clock","ended_clock","ended_wall","boss_seen","boss_credit_seen","boss_operative_seen","boss_operatives","boss_kills","players_left","lethality_events","lethality_active","enemy_kill_counts","recovery_rows","measurements","combat_timeline","trial"}) do snapshot[name]=m[name] end
+        -- talent counts without the run's live state, which a resumed run reads fresh
+        local a=m.attribution;if type(a)=="table"then snapshot.attribution={version=a.version,counts=a.counts,exclusions=a.exclusions,audit=a.audit}end
+        return snapshot
+    end
     function C:checkpoint()
         Damage.checkpoint_party()
-        if not mod.set or api.debug() then return end
         local m=pending_result and pending_result.mission or api.tracker().mission
         Damage.checkpoint_damage(m)
         if not m or m.context.solo or m.context.difficulty=="psykhanium" or m.context.difficulty=="TEST ONLY" or m.history_recorded then
             -- clearing marks the catalog changed, so only clear one that is there or every 15 s hub save builds the catalog again
-            if mod.io_data_get and mod.io_data_get("unfinished_run_v1")~=nil or not mod.io_data_get and mod:get("unfinished_run_v1")~=nil then stored_set("unfinished_run_v1",nil)end;return
+            if mod.io_data_get("unfinished_run_v1")~=nil then stored_set("unfinished_run_v1",nil)end;return
         end
-        local snapshot={}
-        for _,name in ipairs({"finished_victory","private_late","data_only","started_at","timing_origin","completion_time","completion_markers","timing_diagnostics","context","full","exploded","failed","damage","barrel_pops","team_damage","party_records","support","psyk_dps","record_values","replay_best","replay_armour","replay_kill_segments","replay_blo_contexts","replay_blo_best","data_before","ammo","ammo_seen","kills","incidents","friendly_fire_pairs","pickup_pairs","pickup_states","team_psykers","field_improvisation","enemy_lethality","hyper_critical","haymaker","class_events","clutches","clutch_bot_recovered","operative_clutches","kill_categories","leave_hits","departure_snapshot","departure_events","all_departures","segments","resumed","bot_links","bot_candidates","bot_appearances","bot_pickup_events","last_departure","last_observed_clock","ended_clock","ended_wall","boss_seen","boss_credit_seen","boss_operative_seen","boss_operatives","boss_kills","departed_players","players_left","lethality_events","lethality_active","enemy_kill_counts","recovery_rows","experimental","measurements","combat_timeline","trial"}) do snapshot[name]=m[name] end
+        local snapshot=C.snapshot(m)
         if api.recovery_delta and m.data_before then snapshot.progress_delta=api.recovery_delta(m)end
-        snapshot.record_update_keys,snapshot.enemy_update_keys=credit_keys(m)
         stored_set("unfinished_run_v1",snapshot)
     end
     function C:count_partial()
         if not pending_result then return false end
         local tracker = api.tracker()
-        local active = tracker.mission
-        tracker.mission = pending_result.mission
-        finish_compact(pending_result.mission)
-        local partial_mission=pending_result.mission
-        local counted = tracker:finish_mission(true, pending_result.victory, not partial_mission.full)
+        local active,result = tracker.mission,pending_result
+        local partial_mission=result.mission
+        tracker.mission = partial_mission
+        -- a mission that fails to save is let go all the same, so it never holds the next one's place or comes back each launch
+        local ok,counted=pcall(function()finish_compact(partial_mission);return tracker:finish_mission(true, result.victory, not partial_mission.full)end)
         tracker.mission = active
         pending_result = nil
-        if mod.set then stored_set("unfinished_run_v1",nil) end
+        stored_set("unfinished_run_v1",nil)
+        if not ok then mod:error("I/O could not save a mission left part way: %s",tostring(counted));counted=false end
         api.save()
         if api.mission_finished then api.mission_finished() end
         return counted
@@ -213,14 +207,13 @@ return function(mod,api,C,deps)
     function C:settle_pending()
         local result=pending_result;if not result or api.tracker().mission or not api.enabled()then return false end
         if result.interrupted then if api.in_hub and api.in_hub()then return self:count_partial()end;return false end
-        if result.tried then pending_result=nil;if mod.set then stored_set("unfinished_run_v1",nil)end;return false end
+        if result.tried then pending_result=nil;stored_set("unfinished_run_v1",nil);return false end
         result.tried=true;return self:count_partial()
     end
 
     function C:update(dt)
         self.clock = self.clock + dt
         invoke(drain_attacks)
-        if self.modifier_probe.active and self.modifier_probe.started and self.clock-self.modifier_probe.started>=600 then self.modifier_probe:stop("timeout")end
         if dt>=.05 then self.last_busy_frame=self.clock end
         SocialNames.update_clock(self.clock)
         sample_prophet()
@@ -228,7 +221,8 @@ return function(mod,api,C,deps)
         -- inherited transition method before hooks were installed. Timestamp
         -- only once, before any boundary handling can release the mission.
         local timing_mission=api.tracker().mission
-        if Timing then invoke(Timing.tick,timing_mission)end
+        -- the last mission clock seen, which times a match left part way
+        if timing_mission and not ended then local t=mission_time();if t then timing_mission.completion_markers=timing_mission.completion_markers or {};timing_mission.completion_markers.left=t end end
         timeline(true)
         if timing_mission and timing_mission.timing_origin==nil then
             if intro_origin~=nil then timing_mission.timing_origin=intro_origin
@@ -246,7 +240,6 @@ return function(mod,api,C,deps)
         end
 
         if not self.next_context or self.clock>=self.next_context then self.next_context=self.clock+.25;deps.live_context()end
-        if timing_mission and timing_mission.context.difficulty=="psykhanium"then update_dps()end
         if pending_result then C.settle_pending(self)end
         if api.enabled()and api.tracker().mission then sample_controls()end
         if deps.Attribution then invoke(deps.Attribution.update)end
@@ -266,11 +259,12 @@ return function(mod,api,C,deps)
         if m and not ended then
          for _,person in pairs(m.departure_snapshot and m.departure_snapshot.people or {})do if person.personal then m.all_departures=m.all_departures or {};local existing=false;for _,event in ipairs(m.all_departures)do if event.personal and not event.returned then existing=true end end;if not existing then m.all_departures[#m.all_departures+1]={player=person.key,character_id=person.id,name=person.name,class=person.class,personal=true,steam_id=person.steam_id,steam_name=person.steam_name,at=C.clock,wall_at=os and os.time and os.time()or nil}end end end
          local pending=DepartureTracking.capture_self(m,C.clock);if pending then api.tracker().data.self_leave_pending=pending;api.tracker().dirty=true;api.save(true)end end
+        -- a SoloPlay match left part way counts as an early-leave loss, as a private game left part way does
         if m and m.context.solo and not ended then
-            m.interrupted=true;m.data_only=true
-            finish_compact(m);api.tracker():finish_mission(true,false,true);api.save();ended=true;m=nil
+            m.interrupted=true
+            api.tracker():finish_mission(true,false,true);api.save();ended=true;m=nil
         end
-        if m and not ended and not pending_result and not api.debug() and m.context.difficulty~="psykhanium" and m.context.difficulty~="TEST ONLY" then
+        if m and not ended and not pending_result and m.context.difficulty~="psykhanium" and m.context.difficulty~="TEST ONLY" then
 
             m.interrupted=true;m.full=false;m.ended_clock=m.ended_clock or C.clock;m.ended_wall=m.ended_wall or os and os.time and os.time()or nil
             pending_result={mission=m,victory=false,interrupted=true}
@@ -279,19 +273,14 @@ return function(mod,api,C,deps)
         if api.tracker().mission then pending_intro=nil end
         self.attacks, self.expected, self.projectiles = {}, {}, {}
         Attacks.reset();Incidents.reset_dodge()
-        reset_down_seen()
-        set_control_states(Incidents.reset_transients())
+        Incidents.reset_transients()
         Bosses.reset_kills()
         intro_origin=nil;self.last_combat=nil;self.last_busy_frame=nil;Incidents.reset_sampling()
         saw_intro, intro_manager, mission_manager, ended = false, nil, nil, false
-        -- Keep a completed partial result available in the hub. Switching test
-        -- databases must not move a test result into the lifetime database.
-        if self.pending_debug ~= api.debug() then pending_result = nil end
-        self.pending_debug = api.debug()
         api.tracker():boundary()
         api.save()
     end
 
-    Mission.mission_time,Mission.marker,Mission.update=mission_time,marker,C.update
+    Mission.mission_time,Mission.marker,Mission.update,Mission.end_mark,Mission.elapsed=mission_time,marker,C.update,end_mark,elapsed
     return Mission
 end

@@ -5,7 +5,7 @@ local B={}
 -- Kept on mod because io_dofile reruns this file for every page.
 mod.io_bench_live=mod.io_bench_live or setmetatable({},{__mode="k"})
 mod.io_bench_runs=mod.io_bench_runs or setmetatable({},{__mode="k"})
-local function shield(e)return math.floor(e[7]/4)%2==1 end
+local shield=Timeline.shield
 local function last(tl)local segs=tl and tl.segments;return segs and segs[#segs]end
 -- a segment's hits, as the mission keeps them or as a saved match packs them
 local function hits(s)return Timeline.events(s)or {}end
@@ -23,36 +23,36 @@ function B.last_hit(tl)
   for i=#ev,1,-1 do local e=ev[i];if not shield(e)then return e[2]end;seen=seen+1;if seen>=2000 then return nil end end
  end
 end
+-- the w second window's damage per second at each of the rising times, from hit lo on; a time outside the observed intervals breaks the run,
+-- and so does a step into the next interval. point(t,dps) makes each point
+local function slide(ev,iv,lo,times,w,point)
+ local wm,runs,cur,a,b,sum,k=w*1000,{},nil,lo,lo,0,1
+ for _,t in ipairs(times)do
+  while b<=#ev and ev[b][1]<=t do local e=ev[b];if not shield(e)then sum=sum+e[2]end;b=b+1 end
+  while a<b and ev[a][1]<=t-wm do local e=ev[a];if not shield(e)then sum=sum-e[2]end;a=a+1 end
+  while k<#iv and iv[k][2]<t do k=k+1 end
+  if t>=iv[k][1]and t<=iv[k][2]then if not cur or cur.k~=k then cur={k=k};runs[#runs+1]=cur end;cur[#cur+1]=point(t,sum/w)else cur=nil end
+ end
+ return runs
+end
 -- the w second window every step over the last span seconds, one run per observed stretch, never before the segment began
 function B.live(tl,span,w,step)
  local s=last(tl);if not s then return {}end
  local now,wm,sm=s.last_ms,w*1000,step*1000;local t0=now-span*1000
  local ev=hits(s);local lo=#ev+1
  while lo>1 and ev[lo-1][1]>t0-wm do lo=lo-1 end
- local iv=s.intervals or {{s.start_ms,now}};local k=#iv
- while k>1 and iv[k-1][2]>=t0 do k=k-1 end
  local times,t={},math.ceil(math.max(t0,s.start_ms)/sm)*sm
  while t<now do times[#times+1]=t;t=t+sm end;times[#times+1]=now
- local runs,cur,a,b,sum={},nil,lo,lo,0
- for _,t in ipairs(times)do
-  while b<=#ev and ev[b][1]<=t do local e=ev[b];if not shield(e)then sum=sum+e[2]end;b=b+1 end
-  while a<b and ev[a][1]<=t-wm do local e=ev[a];if not shield(e)then sum=sum-e[2]end;a=a+1 end
-  while k<#iv and iv[k][2]<t do k=k+1 end
-  if t>=iv[k][1]and t<=iv[k][2]then if not cur or cur.k~=k then cur={k=k};runs[#runs+1]=cur end;cur[#cur+1]={t,sum/w}else cur=nil end
- end
- return runs,t0,now
+ return slide(ev,s.intervals or {{s.start_ms,now}},lo,times,w,function(at,v)return {at,v}end),t0,now
 end
 -- one point a second over a 6 second window, the whole session from its first hit; a later segment follows on from the one before, and a gap in observation breaks the run
 function B.series(tl,w,step)
  w,step=w or 6,step or 1;local wm,sm,runs,off=w*1000,step*1000,{},0
  for _,s in ipairs(tl and tl.segments or {})do local ev=hits(s)
-  if #ev>0 then local from,to=ev[1][1],math.min(s.last_ms,ev[#ev][1]+wm);local run,a,b,sum=nil,1,1,0;local iv=s.intervals or {{s.start_ms,s.last_ms}};local k=1
-   for t=from+sm,to,sm do
-    while b<=#ev and ev[b][1]<=t do local e=ev[b];if not shield(e)then sum=sum+e[2]end;b=b+1 end
-    while a<b and ev[a][1]<=t-wm do local e=ev[a];if not shield(e)then sum=sum-e[2]end;a=a+1 end
-    while k<#iv and iv[k][2]<t do k=k+1 end
-    if t>=iv[k][1]and t<=iv[k][2]then if not run then run={};runs[#runs+1]=run end;run[#run+1]={off+(t-from)/1000,sum/w}else run=nil end
-   end
+  if #ev>0 then local from,to=ev[1][1],math.min(s.last_ms,ev[#ev][1]+wm);local times={}
+   for t=from+sm,to,sm do times[#times+1]=t end
+   local base=off
+   for _,run in ipairs(slide(ev,s.intervals or {{s.start_ms,s.last_ms}},1,times,w,function(t,v)return {base+(t-from)/1000,v}end))do runs[#runs+1]=run end
    off=off+(to-from)/1000
   end
  end

@@ -8,15 +8,30 @@ end
 local function counts(a,b)
  local out=copy(a or {});for k,v in pairs(b or {})do
   if type(v)=="table"then out[k]=counts(type(out[k])=="table"and out[k]or {},v)
+  elseif type(v)=="number"and (k=="tick_low"or k=="tick_high")then out[k]=type(out[k])=="number"and (k=="tick_low"and math.min or math.max)(out[k],v)or v
   elseif type(v)=="number"then if k=="version"then out[k]=math.max(type(out[k])=="number"and out[k]or 0,v)else out[k]=(type(out[k])=="number"and out[k]or 0)+v end
   else out[k]=v end
  end;return out
 end
 local function append(a,b)local out=copy(a or {});for _,v in ipairs(b or {})do out[#out+1]=copy(v)end;return out end
+-- talent rows add their counts but keep their constants, the later part's when both have one; the run's own state is the later part's
+local row_constants={"stack_level","baseline"}
+local function attribution(a,b)
+ local out=copy(a or {});for k,v in pairs(b or {})do out[k]=copy(v)end
+ out.version=math.max(tonumber(a and a.version)or 0,tonumber(b and b.version)or 0)
+ -- assists had no writer; an old save's empty list is dropped
+ out.exclusions=counts(a and a.exclusions,b and b.exclusions);out.assists=nil
+ local rows=copy(a and a.counts or {})
+ for k,r in pairs(b and b.counts or {})do local x=rows[k]
+  if type(x)~="table"or type(r)~="table"then rows[k]=copy(r)
+  else rows[k]=counts(x,r);for _,c in ipairs(row_constants)do if r[c]~=nil then rows[k][c]=r[c]else rows[k][c]=x[c]end end end
+ end
+ out.counts=rows;return out
+end
 local function maximum(a,b)local out=copy(a or {});for k,v in pairs(b or {})do if type(v)=="number"then out[k]=math.max(type(out[k])=="number"and out[k]or 0,v)else out[k]=copy(v)end end;return out end
 function M.merge(first,last)
  assert(same(first,last),"Mission identity mismatch")
- local out=copy(last);out.started_at=first.started_at or last.started_at;out.resumed=true;out.interrupted=last.interrupted or nil;out.data_only=nil;out.full=false;out.run_kind=last.interrupted and "early_leave"or "rejoined";out.segments=(first.segments or 1)+(last.segments or 1)
+ local out=copy(last);out.started_at=first.started_at or last.started_at;if first.started_at then out.started_unix=first.started_unix end;out.resumed=true;out.interrupted=last.interrupted or nil;out.data_only=nil;out.full=false;out.run_kind=last.interrupted and "early_leave"or "rejoined";out.segments=(first.segments or 1)+(last.segments or 1)
  -- the rejoined part saw no start, and the mission's clock runs on across the rejoin, so it keeps the first part's 0:00
  if out.timing_origin==nil and type(first.timing_origin)=="number"then out.timing_origin=first.timing_origin end
  out.timing_diagnostics=copy(last.timing_diagnostics or first.timing_diagnostics)
@@ -27,16 +42,18 @@ function M.merge(first,last)
   if type(v)~="number"then if marks[k]==nil then marks[k]=v end
   elseif type(marks[k])~="number"or v<marks[k]then marks[k]=v;marks[k.."_basis"]=last.completion_markers[k.."_basis"]end
  end
+ -- the last clock seen is the later part's, and none once that part finished
+ marks.left=(last.completion_markers or {}).left
  out.completion_markers=next(marks)and marks or nil
  if M.timeline_merge then out.combat_timeline=copy(M.timeline_merge(first.combat_timeline,last.combat_timeline))end
- if first.attribution or last.attribution then out.attribution=counts(first.attribution,last.attribution);out.attribution.assists=append(first.attribution and first.attribution.assists,last.attribution and last.attribution.assists)end
+ if first.attribution or last.attribution then out.attribution=attribution(first.attribution,last.attribution)end
  if M.measurements_merge then out.measurements=M.measurements_merge(first.measurements,last.measurements)end
  if M.trial_merge and (first.trial or last.trial)then out.trial=M.trial_merge(copy(first.trial or {}),copy(last.trial))end
  out.merged_segment_ids=append(first.merged_segment_ids or {first.id},last.merged_segment_ids or {last.id})
  if (first.context and first.context.detail_capture or {}).friendly_fire_sources~=1 or (last.context and last.context.detail_capture or {}).friendly_fire_sources~=1 then
   if out.context.detail_capture then out.context.detail_capture.friendly_fire_sources=nil end
  end
- for _,field in ipairs({"damage","incidents","friendly_fire_pairs","pickup_pairs","pickup_states","hyper_critical","haymaker","class_events","boss_kills","boss_operatives","enemy_lethality","operative_clutches","clutches","field_improvisation","leave_abuse","failed_leave_abuse"})do if first[field]or last[field]then out[field]=counts(first[field],last[field])end end
+ for _,field in ipairs({"damage","incidents","friendly_fire_pairs","pickup_pairs","pickup_states","hyper_critical","class_events","boss_kills","boss_operatives","enemy_lethality","operative_clutches","clutches","field_improvisation","leave_abuse","failed_leave_abuse"})do if first[field]or last[field]then out[field]=counts(first[field],last[field])end end
  -- the order teammates reached their counts in runs on across the rejoin rather than being added up
  local function reached(a,b,people)
   local top=0;for _,p in pairs(a or {})do if type(p)=="table"and type(p.reached)=="table"then for _,v in pairs(p.reached)do if type(v)=="number"and v>top then top=v end end end end
@@ -63,7 +80,10 @@ function M.merge(first,last)
  end end
  -- The player's own leave in the first part ends in this rejoin, so it is not a departure.
  local own=0;for i=1,#(first.all_departures or {})do local e=out.all_departures[i];if e.personal and not e.returned then e.returned=true;own=1 end end
- out.kill_categories=counts(first.kill_categories,last.kill_categories);out.support=(first.support or last.support)and counts(first.support,last.support)or nil;out.kills=(first.kills or 0)+(last.kills or 0);out.players_left=math.max(0,(first.players_left or 0)-own)+(last.players_left or 0)
+ out.kill_categories=counts(first.kill_categories,last.kill_categories);out.support=(first.support or last.support)and counts(first.support,last.support)or nil
+ -- health lost is whole only when every part with the player's figures recorded it
+ for _,part in ipairs({first,last})do for id,r in pairs(part.support or {})do if not r.hp_lost then out.support[id].hp_lost=nil end end end
+ out.kills=(first.kills or 0)+(last.kills or 0);out.players_left=math.max(0,(first.players_left or 0)-own)+(last.players_left or 0)
  out.failed=copy(first.failed or {});for k,v in pairs(last.failed or {})do if v then out.failed[k]=v end end;out.exploded=first.exploded or last.exploded
  -- An interrupted active clutch is not a verified successful episode.
  local function closed(clutch)if clutch then clutch.active=nil;clutch.active_kind=nil;clutch.standing=false;clutch.seen=last.victory and (clutch.episodes or 0)>0 or false end end
@@ -72,9 +92,6 @@ function M.merge(first,last)
  -- Per-mission incident totals are not maxima; the merged incidents hold them.
  for k in pairs(out.records)do if type(k)=="string"and k:find("_mission$")and (k:find("^personal_")or k:find("^team_")or k:find("^teammate_")or k=="players_left_mission"or k=="mutant_charges_mission"or k=="clutch_episodes_mission")then out.records[k]=nil end end
  if first.records and first.records.pbb_ammo_mission or last.records and last.records.pbb_ammo_mission then out.records.pbb_ammo_mission=(first.records and first.records.pbb_ammo_mission or 0)+(last.records and last.records.pbb_ammo_mission or 0)end
- out.records.kills_mission=out.kills
- local all=out.damage and out.damage.total and out.damage.total.all;local shield=out.damage and out.damage.total and out.damage.total.void_shield
- if all then out.records.total_damage_mission=math.max(0,(all.total or 0)-(shield and shield.total or 0))end
  if first.contributions or last.contributions then
   -- a saved part may keep its record entries packed; they are read back before the two are joined
   local function part(c,field)if not c then return nil end;if M.entries and (field=="best"or field=="armour")then return M.entries(c,field)end;return c[field]end

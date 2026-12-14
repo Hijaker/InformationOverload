@@ -8,6 +8,7 @@ local E=mod:io_dofile(base.."enemy_catalog")
 local Times=mod:io_dofile(base.."mission_times")
 local Imported=mod:io_dofile(base.."imported_records")
 local C,KC,DASH,CN=D.c,K.c,K.dash,K.class_names
+local function cname(c)return CN[c]or "Unknown Class"end
 local TABS={{"results","Results"},{"damage","Damage"},{"kills","Kills"},{"deaths","Deaths"},{"times","Clear Times"},{"share","Team Share"},{"classes","Classes"}}
 local X,W,CX,CW=D.left,D.width,D.left+25,D.width-50
 local function name_of(tracker,r)return tracker:run_mission_name(r.context)end
@@ -66,7 +67,7 @@ local function results(view,cv,ms,y,tracker)
  local n=#ms;local roll=view.io_trend_roll or 5;local won,pts=0,{}
  for i,r in ipairs(ms)do local win=K.info(r).win;if win then won=won+1 end
   local a=roll>0 and math.max(1,i-roll+1)or 1;local w2=0;if roll>0 then for k=a,i do if K.info(ms[k]).win then w2=w2+1 end end else w2=won end;pts[i]={rate=w2/(i-a+1),win=win}end
- local first,last=K.info(ms[1]).day,K.info(ms[n]).day;local days=K.days(first,last);local per={};for _,d in ipairs(days)do per[d]={w=0,l=0}end
+ local days=K.days(K.day_span(ms));local per={};for _,d in ipairs(days)do per[d]={w=0,l=0}end
  for _,r in ipairs(ms)do local f=K.info(r);local d=per[f.day];if d then if f.win then d.w=d.w+1 else d.l=d.l+1 end end end
  -- Missions Per Day first, then Win Rate Over Time
  y=vcard(view,cv,y,"perday","Missions Per Day",nil,236,function(cy)
@@ -104,7 +105,7 @@ local function results(view,cv,ms,y,tracker)
   for i,p in ipairs(pts)do K.dot(cv,x0+sw*(i-.5),yy(p.rate),i==hk and 7 or 4,i==hk and C.gold_hi or C.gold)end
   cv:text(K.pc(pts[n].rate,0),x0+sw*(n-.5)+10,yy(pts[n].rate)-9,60,18,14,C.value)
   for i,r in ipairs(ms)do local a=roll>0 and math.max(1,i-roll+1)or 1;local k=i-a+1
-   local tip={i==a and "Mission "..i or "Missions "..a.." To "..i,math.floor(pts[i].rate*k+.5).." Of "..k.." Won · "..K.pc(pts[i].rate,0),"","Click to open the mission"}
+   local tip={i==a and "Mission "..i or "Missions "..a.." To "..i,math.floor(pts[i].rate*k+.5).." Of "..k.." Won · "..K.pc(pts[i].rate,0),"","Click to open the mission."}
    view:_hit("base",x0+sw*(i-1),yT-8,sw,yChip+18-yT+8,K.open_run(view,r.id),{bg=C.row_h},nil,tip,"winrate|"..i)
   end
  end,function()
@@ -152,11 +153,12 @@ local function damage(view,cv,ms,y,tracker)
   return {{"Armour",10,"l"},{"Share",500},{"Useful Damage",800},{"Overkill %",W-48}},rows
  end)
 end
-local KT={{"mh","Melee Horde","k1"},{"rh","Ranged Horde","k2"},{"el","Elites","k3"},{"sp","Specials","k4"},{"bo","Bosses","k5"},{"no","No Type","untyped"}}
+-- Horde is a DOPAMINE match's horde count, which has no melee and ranged split; it and No Type show only where a match has some
+local KT={{"ho","Horde","k0"},{"mh","Melee Horde","k1"},{"rh","Ranged Horde","k2"},{"el","Elites","k3"},{"sp","Specials","k4"},{"bo","Bosses","k5"},{"no","No Type","untyped"}}
 local function kills(view,cv,ms,y,tracker)
- local with={};local untyped=false;for _,r in ipairs(ms)do local t=K.info(r).types;if t then with[#with+1]=r;if t.no>0 then untyped=true end end end
+ local with={};local some={};for _,r in ipairs(ms)do local t=K.info(r).types;if t then with[#with+1]=r;if t.no>0 then some.no=true end;if t.ho>0 then some.ho=true end end end
  if #with==0 then return K.empty(view,cv,y,"No Kills By Type Yet")end
- local kt={};for _,k in ipairs(KT)do if k[1]~="no"or untyped then kt[#kt+1]=k end end;local s=strip(view,"kills",#with,CX+52,CX+CW-12)
+ local kt={};for _,k in ipairs(KT)do if (k[1]~="no"and k[1]~="ho")or some[k[1]]then kt[#kt+1]=k end end;local s=strip(view,"kills",#with,CX+52,CX+CW-12)
  y=vcard(view,cv,y,"kills","Kills By Enemy Type",#with==#ms and "Every Mission"or #with.." Of "..#ms.." Missions Have Types",312+(s.max>0 and 14 or 0),function(cy)
   local items={};for _,k in ipairs(kt)do items[#items+1]={"sq",KC[k[3]],k[2]}end;K.legend(view,cv,X+25,cy+46,items)
   local top=cy+70;local max,bi=0,1;for i,r in ipairs(with)do local a=K.info(r).types.all;if a>max then max=a;bi=i end end
@@ -211,12 +213,17 @@ local function times(view,cv,ms,y,tracker)
  local function shown(r,t,backend)if Times.estimate(r)then return Times.estimate_text(t)end;return (backend and Times.format or K.mmss)(t)end
  -- a time counts here only where Speedrunning counts it, so a late join or an unverified clock adds none
  local function counted(r)local t=r.victory and Times.completion(r);return t and t.source=="backend"and Times.counts(r,t)end
- for _,r in ipairs(ms)do if counted(r)then backend_maps[r.context.mission_name]=true end end
- for _,r in ipairs(ms)do local t=K.clear_time(r);local b=t and Times.completion(r).source=="backend";if t and Times.counts(r,Times.completion(r))and (not backend_maps[r.context.mission_name]or b)then tm[r]=t;done[#done+1]=r;local name=name_of(tracker,r);local m=by[name];if not m then m={map=name,runs={},fast=t,fast_run=r,backend=b};by[name]=m;maps[#maps+1]=m end;m.runs[#m.runs+1]=r;if t<m.fast then m.fast,m.fast_run=t,r end end end
+ -- as Speedrunning keeps them, a server time drops the mission-clock ones of its own map and difficulty only
+ local function where(r)return Times.dkey(r.context)..":"..tostring(r.context.mission_name)end
+ for _,r in ipairs(ms)do if counted(r)then backend_maps[where(r)]=true end end
+ for _,r in ipairs(ms)do local t=Times.clear_time(r,Times.basis(mod));local b=t~=nil and Times.completion(r).source=="backend";if t and Times.counts(r,Times.completion(r))and (not backend_maps[where(r)]or b)then tm[r]=t;done[#done+1]=r;local name=name_of(tracker,r);local m=by[name];if not m then m={map=name,runs={},fast=t,fast_run=r,backend=b};by[name]=m;maps[#maps+1]=m end;m.runs[#m.runs+1]=r;if (b and not m.backend)or (b==m.backend and t<m.fast)then m.fast,m.fast_run,m.backend=t,r,b end end end
  if #done==0 then return K.empty(view,cv,y,"No Clear Times Yet")end
- -- different maps are ranked by their seconds, as map lengths differ far more than the server's times and the mission clock's do
+ -- within a map a server time ranks ahead of a clock one, as Speedrunning ranks them; across maps by seconds, as map lengths differ far more
  table.sort(maps,function(a,b)return a.fast<b.fast end)
- local best=maps[1].fast;local fast;for _,r in ipairs(done)do if tm[r]==best then fast=r end end
+ -- a server clear ranked over a faster clock clear of its map is marked as one, so the faster dot beside it reads as meant
+ for _,m in ipairs(maps)do if m.backend then for _,r in ipairs(m.runs)do if tm[r]<m.fast then m.ahead=true end end end end
+ local best,fast=maps[1].fast,maps[1].fast_run
+ local function own(r)return shown(r,tm[r],Times.completion(r).source=="backend")end
  local ch=#maps*35+6+30;local bm=(mod.io_display_options and mod.io_display_options()or {}).boss_map_timing
  y=vcard(view,cv,y,"times","Clear Time By Map",next(backend_maps)and "Wins Only, Backend Times Where Recorded"or bm and "Wins Only, To The Boss Death On Boss Maps"or "Wins Only, To The Victory Sequence",70+ch+10,function(cy)
   K.legend(view,cv,X+25,cy+46,{{"dot",C.gold,"Fastest On The Map"},{"dot",KC.bar_h,"Slower Clears"}})
@@ -226,19 +233,20 @@ local function times(view,cv,ms,y,tracker)
   for s=0,span,step do cv:rect(sx(s),top,1,#maps*35,s==0 and C.axis or KC.grid,true);cv:text(s==0 and "0"or (s/60).." min",sx(s)-40,top+#maps*35+8,80,18,14,C.muted,"center")end
   for i,m in ipairs(maps)do local yc=top+(i-1)*35+17
    cv:text(m.map,CX,yc-13,240,26,16,C.value);cv:rect(x0,yc,sx(m.fast)-x0,1,KC.grid,true)
-   for _,r in ipairs(m.runs)do local t=tm[r];local cx=sx(t);local isf=t==m.fast
+   for _,r in ipairs(m.runs)do local t=tm[r];local cx=sx(t);local isf=r==m.fast_run
     K.dot(cv,cx,yc,isf and 6 or 4,isf and C.gold or KC.bar_h);view:_hit("base",cx-12,yc-12,24,24,K.open_run(view,r.id),{bg=C.row_h})end
-   cv:text(shown(m.fast_run,m.fast,m.backend),sx(m.fast)-114,yc-9,100,18,14,m.fast==best and C.gold or C.value,"right")
+   cv:text(own(m.fast_run),sx(m.fast)-114,yc-9,100,18,14,m.fast==best and C.gold or C.value,"right")
    if m.fast==best and #m.runs==1 then cv:text("Fastest Of All",sx(m.fast)+14,yc-9,160,18,14,C.muted)end
+   if m.ahead then cv:text("Backend Time, Ranked First",sx(m.fast)+14,yc-9,240,18,14,C.muted)end
   end
  end,function()
   local rows={};for _,m in ipairs(maps)do local rs={};for _,r in ipairs(m.runs)do rs[#rs+1]=r end;table.sort(rs,function(a,b)return tm[a]<tm[b]end)
-   for _,r in ipairs(rs)do local t=tm[r];rows[#rows+1]={m.map,K.date(r),CN[r.context.class]or DASH,t==m.fast and {shown(r,t,m.backend),"Fastest"}or shown(r,t,m.backend),act=K.open_run(view,r.id)}end end
+   for _,r in ipairs(rs)do rows[#rows+1]={m.map,K.date(r),CN[r.context.class]or DASH,r==m.fast_run and {own(r),m.ahead and "Fastest, Backend Time"or "Fastest"}or own(r),act=K.open_run(view,r.id)}end end
   return {{"Map",10,"l"},{"Date",400,"l"},{"Class",650,"l"},{"Clear Time",W-48}},rows
  end)
- local t=tm[fast];local backend=Times.completion(fast).source=="backend"
+ local backend=Times.completion(fast).source=="backend"
  view:_card(cv,X,y,W,100,backend and "Your Fastest Backend Mission Time"or "Your Fastest Clear",name_of(tracker,fast).." · "..K.date(fast),K.open_run(view,fast.id))
- cv:text(shown(fast,t,backend),CX+12,y+48,CW-24,32,22,C.gold_hi)
+ cv:text(own(fast),CX+12,y+48,CW-24,32,22,C.gold_hi)
  return y+110
 end
 
@@ -279,22 +287,22 @@ local function share(view,cv,ms,y,tracker)
   local top=cy+46
   for i,c in ipairs(order)do local yc=top+(i-1)*28+14
    view:_hit("base",X+12,yc-14,W-24,28,to_class(view,c.c),{bg=C.row_h})
-   cv:text(CN[c.c]or c.c,CX,yc-13,128,26,16,C.label);cv:rect(x0,yc-8,sx(c.avg)-x0,16,C.gold,true);cv:rect(sx(c.even)-1,yc-12,2,24,KC.ref,true)
+   cv:text(cname(c.c),CX,yc-13,128,26,16,C.label);cv:rect(x0,yc-8,sx(c.avg)-x0,16,C.gold,true);cv:rect(sx(c.even)-1,yc-12,2,24,KC.ref,true)
    local pw=view:_w(K.pc(c.avg),14);cv:text(K.pc(c.avg),sx(c.avg)+10,yc-9,pw+4,18,14,C.value);cv:text(K.plural(#c.rs,"Mission"),sx(c.avg)+18+pw,yc-9,120,18,14,C.muted)
   end
  end,function()
-  local rows={};for _,c in ipairs(order)do rows[#rows+1]={CN[c.c]or c.c,tostring(#c.rs),K.pc(c.avg),c.best and K.pc(c.best.share,0).." Of "..#c.best.ops.." Players"or DASH,act=to_class(view,c.c)}end
+  local rows={};for _,c in ipairs(order)do rows[#rows+1]={cname(c.c),tostring(#c.rs),K.pc(c.avg),c.best and K.pc(c.best.share,0).." Of "..size(c.best).." Players"or DASH,act=to_class(view,c.c)}end
   return {{"Class",10,"l"},{"Missions",500},{"Share",800},{"Best Mission",W-48}},rows
  end)
 end
-local ORDER={veteran=1,zealot=2,psyker=3,ogryn=4,adamant=5,broker=6,cryptic=7}
+local ORDER={veteran=1,zealot=2,psyker=3,ogryn=4,adamant=5,broker=6,cryptic=7,dauntless=8}
 local function classes(view,cv,ms,y,tracker)
  local by,rows={},{}
  for _,r in ipairs(ms)do local c=r.context.class;local x=by[c];if not x then x={c=c,runs={},g=0,w=0,ds={},ks={}};by[c]=x;rows[#rows+1]=x end
   local f=K.info(r);x.runs[#x.runs+1]=r;x.g=x.g+1;if f.win then x.w=x.w+1 end;if f.dmg and not f.fb then x.ds[#x.ds+1]=f.dmg end;if f.kills then x.ks[#x.ks+1]=f.kills end end
  local function avg(t)if #t==0 then return nil end;local s=0;for _,v in ipairs(t)do s=s+v end;return s/#t end
  for _,x in ipairs(rows)do x.avgD=avg(x.ds);x.avgK=avg(x.ks)end
- table.sort(rows,function(a,b)if a.g~=b.g then return a.g>b.g end;return (ORDER[a.c]or 9)<(ORDER[b.c]or 9)end)
+ table.sort(rows,function(a,b)if a.g~=b.g then return a.g>b.g end;return (ORDER[a.c]or 99)<(ORDER[b.c]or 99)end)
  local maxD,maxK=0,0;for _,x in ipairs(rows)do maxD=math.max(maxD,x.avgD or 0);maxK=math.max(maxK,x.avgK or 0)end
  y=vcard(view,cv,y,"classes","Class Comparison",K.mode_names[view.scope.mode]or DASH,46+26+#rows*32+2+12,function(cy,left)
   local kw=view:_w("Win",14)+view:_w("Loss",14)+58;K.legend(view,cv,left-kw-12,cy+16,{{"sq",KC.win,"Win"},{"sq",KC.loss,"Loss"}})
@@ -308,7 +316,7 @@ local function classes(view,cv,ms,y,tracker)
    local lw=view:_w(label,14);cv:text(label,x+bw+8,yc-9,lw+4,18,14,C.value);if n then cv:text("Over "..n,x+bw+16+lw,yc-9,80,18,14,C.muted)end end
   for i,x in ipairs(rows)do local yy=top+26+(i-1)*32;local yc=yy+16
    view:_hit("base",CX-6,yy,CW+12,32,to_class(view,x.c),{bg=C.row_h})
-   cv:text(CN[x.c]or x.c,CX,yy,140,32,16,C.value);cv:text(tostring(x.g),cols.g-60,yy,60,32,16,C.value,"right")
+   cv:text(cname(x.c),CX,yy,140,32,16,C.value);cv:text(tostring(x.g),cols.g-60,yy,60,32,16,C.value,"right")
    cell(cols.wr,wid(148),x.w/x.g,1,K.pc(x.w/x.g,0),nil,yc)
    if x.avgD then cell(cols.d,wid(172),x.avgD,maxD,K.mod(x.avgD),#x.ds,yc)end
    if x.avgK then cell(cols.k,wid(130),x.avgK,maxK,tostring(math.floor(x.avgK+.5)),#x.ks,yc)end
@@ -317,7 +325,7 @@ local function classes(view,cv,ms,y,tracker)
    cv:rect(CX,yy+31,CW,1,KC.grid,true)
   end
  end,function()
-  local out={};for _,x in ipairs(rows)do out[#out+1]={CN[x.c]or x.c,tostring(x.g),tostring(x.w),K.pc(x.w/x.g),x.avgD and {K.exact(x.avgD),"Over "..#x.ds}or DASH,x.avgK and {string.format("%.1f",x.avgK),"Over "..#x.ks}or DASH,act=to_class(view,x.c)}end
+  local out={};for _,x in ipairs(rows)do out[#out+1]={cname(x.c),tostring(x.g),tostring(x.w),K.pc(x.w/x.g),x.avgD and {K.exact(x.avgD),"Over "..#x.ds}or DASH,x.avgK and {string.format("%.1f",x.avgK),"Over "..#x.ks}or DASH,act=to_class(view,x.c)}end
   return {{"Class",10,"l"},{"Games",300},{"Wins",450},{"Win Rate",600},{"Average Damage",900},{"Average Kills",W-48}},out
  end)
  local any=false;for _,x in ipairs(rows)do for _,r in ipairs(x.runs)do if K.info(r).dmg then any=true end end end
@@ -328,13 +336,13 @@ local function classes(view,cv,ms,y,tracker)
   local nt,ticks=K.nice(mx*1.02,5);local function sx(v)return x0+(x1-x0)*v/nt end
   for _,v in ipairs(ticks)do cv:rect(sx(v),top,1,#rows*26,v==0 and C.axis or KC.grid,true);cv:text(K.tick(v),sx(v)-40,top+#rows*26+8,80,18,14,C.muted,"center")end
   for i,x in ipairs(rows)do local yc=top+(i-1)*26+13
-   cv:text(CN[x.c]or x.c,CX,yc-13,110,26,16,C.value)
+   cv:text(cname(x.c),CX,yc-13,116,26,16,C.value)
    if x.avgD then cv:rect(sx(x.avgD)-1,yc-9,2,18,C.value,true);cv:text("Avg "..K.mod(x.avgD),x1+16,yc-9,100,18,14,C.muted)end
    for _,r in ipairs(x.runs)do local f=K.info(r);if f.dmg then local cx=sx(f.dmg);K.dot(cv,cx,yc,4,f.win and KC.win or KC.loss);view:_hit("base",cx-10,yc-10,20,20,K.open_run(view,r.id),{bg=C.row_h})end end
   end
  end,function()
   local out={};for _,x in ipairs(rows)do local rs={};for _,r in ipairs(x.runs)do if K.info(r).dmg then rs[#rs+1]=r end end;table.sort(rs,function(a,b)return K.info(a).dmg>K.info(b).dmg end)
-   for _,r in ipairs(rs)do local f=K.info(r);out[#out+1]={CN[x.c]or x.c,K.dm(f.day),name_of(tracker,r),result(r),f.fb and {K.exact(f.dmg),"Weapon Hits"}or K.exact(f.dmg),act=K.open_run(view,r.id)}end end
+   for _,r in ipairs(rs)do local f=K.info(r);out[#out+1]={cname(x.c),K.dm(f.day),name_of(tracker,r),result(r),f.fb and {K.exact(f.dmg),"Weapon Hits"}or K.exact(f.dmg),act=K.open_run(view,r.id)}end end
   return {{"Class",10,"l"},{"Date",200,"l"},{"Map",320,"l"},{"Result",750,"l"},{"Damage",W-48}},out
  end)
 end

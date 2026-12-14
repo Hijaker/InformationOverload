@@ -25,10 +25,11 @@ return function(mod, api, ports)
                 records = mod:io_dofile(base .. "records"),
                 times = mod:io_dofile(base .. "mission_times"),
                 identity = mod:io_dofile(base .. "player_identity"),
+                imported = mod:io_dofile(base .. "imported_records"),
             }
         end
         local Overview, Records = history_modules.overview, history_modules.records
-        local Times, Identity = history_modules.times, history_modules.identity
+        local Times, Identity, Imported = history_modules.times, history_modules.identity, history_modules.imported
         Identity.learn(tracker.data)
         local result = {runs = 0, wins = 0, losses = 0, teammates = {}, scope = {mode = "havoc", map = map, ranks = "all", modifiers = "all"}}
         for id in pairs(state.members) do
@@ -42,7 +43,8 @@ return function(mod, api, ports)
                 result.runs = result.runs + 1
                 local outcome = run.victory and "wins" or "losses"
                 result[outcome] = result[outcome] + 1
-                local damage = Records.run_useful(run)
+                -- an imported match holds no best unless Imported Matches Count For Records is on
+                local damage = Imported.ranked(run) and Records.run_useful(run)
                 if damage and (not result.best_damage or damage > result.best_damage) then result.best_damage = damage end
                 local seen = {}
                 -- The oldest matches name teammates by account only, as the rest of the mod counts them.

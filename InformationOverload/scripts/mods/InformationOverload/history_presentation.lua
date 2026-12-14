@@ -14,7 +14,8 @@ function H.parameters(c)
         elseif value:find("high intensity",1,true) or value:find("high_intensity",1,true) or value:find("more_resistance",1,true) then add("HI")
         elseif type(label)=="string" and label~="" and not label:find("<unlocalized",1,true) then add(label) end
     end
-    if seen.HI and seen.STG then results={};add=function()end;seen.HI=nil;seen.STG=nil;results[1]="HI-STG";for s in pairs(seen) do if s~="HI-STG" then results[#results+1]=s end end end
+    if seen.HI and seen.STG then seen.HI,seen.STG=nil,nil;seen["HI-STG"]=true end
+    results={};for s in pairs(seen) do results[#results+1]=s end
     table.sort(results);return table.concat(results," / ")
 end
 function H.timestamp(value)

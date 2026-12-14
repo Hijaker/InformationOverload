@@ -4,29 +4,25 @@ local function copy(v)if type(v)~="table"then return v end;local t={};for k,x in
 local function member(data,id,class,personal)
  local p=data.members[id];if not p then p={class=class,personal=personal,kills={total=0,boss=0,elite=0,special=0,horde_melee=0,horde_ranged=0},best={}};data.members[id]=p end;p.class=class or p.class;p.personal=personal==true or p.personal==true;return p
 end
--- A saved match keeps its enemies once, as {enemy, subgroup, group, label}, and each operative's kills by enemy as rows {enemy, count}
--- under by_enemy, a name older builds never read, so they find no kills by enemy rather than kills read wrong. Older saves, and a match
--- the next part of its mission may yet join, keep rows {enemy, subgroup, group, count, label}, as an older build joins them. false
+-- Every saved match keeps its enemies once, as {enemy, subgroup, group, label}, and each operative's kills by enemy as rows
+-- {enemy index, count} under by_enemy, a name older builds never read, so they find no kills by enemy rather than kills read wrong.
+-- Saves made before that keep rows {enemy, subgroup, group, count, label}, which are only read, and the tidy packs them again. false
 -- stands in for a part not known; the mission under way keeps them by key, as kills add to them.
 local function known(v)if v==false then return nil end;return v end
 local function key_of(k)return tostring(k.enemy)..":"..tostring(k.subgroup or k.group)end
-function P.pack_counts(counts,joinable)
+function P.pack_counts(counts)
  if type(counts)~="table"or type(counts.members)~="table"then return counts end
  local out,all,names={members={}},{},{}
  for id,p in pairs(counts.members)do local rows={}
-  if joinable and p.rows and not p.enemy_kills and not p.by_enemy then rows=p.rows
-  else
-   for key,k in pairs(p.enemy_kills or P.kills(p,counts))do
-    if joinable then rows[#rows+1]={k.enemy or false,k.subgroup or false,k.group or false,k.count or 0,k.label or false,key=key}
-    else local e={k.enemy or false,k.subgroup or false,k.group or false,k.label or false};local name=table.concat({tostring(e[1]),tostring(e[2]),tostring(e[3]),tostring(e[4])},"\0")
-     if not all[name]then all[name]=e;names[#names+1]=name end;rows[#rows+1]={name,k.count or 0,key=key}end
-   end
-   table.sort(rows,function(a,b)return a.key<b.key end);for _,r in ipairs(rows)do r.key=nil end
+  for key,k in pairs(p.enemy_kills or P.kills(p,counts))do
+   local e={k.enemy or false,k.subgroup or false,k.group or false,k.label or false};local name=table.concat({tostring(e[1]),tostring(e[2]),tostring(e[3]),tostring(e[4])},"\0")
+   if not all[name]then all[name]=e;names[#names+1]=name end;rows[#rows+1]={name,k.count or 0,key=key}
   end
-  out.members[id]=joinable and {personal=p.personal,rows=rows}or {personal=p.personal,by_enemy=rows}
+  table.sort(rows,function(a,b)return a.key<b.key end);for _,r in ipairs(rows)do r.key=nil end
+  out.members[id]={personal=p.personal,by_enemy=rows}
  end
  table.sort(names);local index={};if names[1]then out.enemies={}end;for i,name in ipairs(names)do index[name]=i;out.enemies[i]=all[name]end
- if not joinable then for _,p in pairs(out.members)do for _,r in ipairs(p.by_enemy)do r[1]=index[r[1]]end end end
+ for _,p in pairs(out.members)do for _,r in ipairs(p.by_enemy)do r[1]=index[r[1]]end end
  return out
 end
 -- an operative's kills by enemy, keyed as the mission keeps them, from either shape; counts is the table holding the operative

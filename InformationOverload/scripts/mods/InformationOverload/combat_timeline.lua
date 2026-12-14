@@ -70,7 +70,7 @@ function T.kill(data,t)
  local s=segment(data);HealthStreak.kill(s);HitStreak.kill(s);streak_event(data,t,"kill")
 end
 function T.reset_health(data,t,cause)
- if HealthStreak.reset(segment(data))then streak_event(data,t,"health_reset",cause)end
+ HealthStreak.reset(segment(data));streak_event(data,t,"health_reset",cause)
 end
 function T.reset(data,t,cause)
  if HealthStreak.resets_with_hit(cause)then T.reset_health(data,t,cause)end
@@ -86,10 +86,8 @@ end
 -- A saved segment keeps its hits as columns: the gap in ms since the hit before (the first from start_ms), reported damage, and which
 -- profile, attack type, result and flags, kept together in one list of the kinds the segment saw; useful damage only where it differs
 -- from reported, as the gap since the last such hit then the value, and which hits had it unknown, as runs of a first hit and a count.
--- Only the running sequence goes. The gaps go under a name the older columns never had, so a build that knows only those finds no hits
--- rather than hits read wrong. A segment of a match the next part of its mission may yet join keeps the older columns, the gaps as t,
--- useful damage as {hit, value} and the unknown hits listed, as an older build joins them. The mission under way and its checkpoint
--- keep the tuples.
+-- Only the running sequence goes. A segment saved with the older columns (t, useful, unknown) is read back and packed once by T.pack.
+-- The mission under way and its checkpoint keep the tuples.
 local function marks(ev)
  local useful,unknown,last={},{},0
  for i,e in ipairs(ev)do
@@ -98,8 +96,8 @@ local function marks(ev)
  end
  return useful,unknown
 end
-function T.pack(s,joinable)
- if type(s)~="table"or joinable and type(s.events)~="table"then return s end
+function T.pack(s)
+ if type(s)~="table"then return s end
  -- a segment saved with the older columns has them written again from its hits
  if type(s.events)~="table"then local h=s.hits
   if type(h)=="table"and type(h.t)=="table"then local ev=T.events(s);h.gaps,h.t=h.t,nil;h.useful_gaps,h.unknown_runs=marks(ev);h.useful,h.unknown=nil,nil end
@@ -112,10 +110,7 @@ function T.pack(s,joinable)
   local key=tostring(e[4]).."|"..tostring(e[5]).."|"..tostring(e[6]).."|"..tostring(e[7])
   local id=ids[key];if not id then kinds[#kinds+1]={e[4],e[5],e[6],e[7]};id=#kinds;ids[key]=id end;k[i]=id
  end
- if joinable then local useful,unknown={},{}
-  for i,e in ipairs(s.events)do if e[3]==false then unknown[#unknown+1]=i elseif e[3]~=e[2]then useful[#useful+1]={i,e[3]}end end
-  s.hits={t=t,d=d,k=k,kinds=kinds,useful=useful,unknown=unknown}
- else local useful,unknown=marks(s.events);s.hits={gaps=t,d=d,k=k,kinds=kinds,useful_gaps=useful,unknown_runs=unknown}end
+ local useful,unknown=marks(s.events);s.hits={gaps=t,d=d,k=k,kinds=kinds,useful_gaps=useful,unknown_runs=unknown}
  s.events,s.sequence=nil,nil;s.version=3
  return s
 end
@@ -134,6 +129,8 @@ function T.events(s)
  else for _,i in ipairs(h.unknown or {})do local e=ev[i];if e then e[3]=false end end end
  unpacked[s]=ev;return ev
 end
+-- a hit on a shield, read off the event's flags; the windows and buckets leave these out
+function T.shield(e)return math.floor(e[7]/4)%2==1 end
 -- Derive compact graph rows on demand, never store a duplicate bucket truth.
 -- keep, when given, picks which hits count, and shift, in milliseconds, moves where the buckets start
 function T.buckets(data,width,keep,shift)
@@ -142,7 +139,7 @@ function T.buckets(data,width,keep,shift)
  for si,s in ipairs(data.segments or {})do
   local rows={};local origin=(s.mission_origin_ms or s.start_ms)+(shift or 0)
   for _,e in ipairs(T.events(s)or {})do
-   if math.floor(e[7]/4)%2==0 and (not keep or keep(e,s))then
+   if not T.shield(e) and (not keep or keep(e,s))then
     local index=math.floor((e[1]-origin)/(width*1000))
     local row=rows[index]or {index=index,reported=0,useful=0,useful_unknown_reports=0,reports=0};rows[index]=row
     row.reported=row.reported+e[2];row.reports=row.reports+1
@@ -160,7 +157,7 @@ function T.best_window(data,seconds,keep)
  local best={damage=0,seconds=seconds,dps=0,complete=true,completeness_basis="tracked_capture_errors_only; inspect observation intervals"}
  for si,s in ipairs(data.segments or {})do
   if s.coverage.dropped>0 or s.coverage.clock_errors>0 or (s.coverage.unresolved_target_reports or 0)>0 or (s.coverage.observation_gaps or 0)>0 then best.complete=false end
-  local events={};for _,e in ipairs(T.events(s)or {})do if math.floor(e[7]/4)%2==0 and (not keep or keep(e,s))then events[#events+1]=e end end
+  local events={};for _,e in ipairs(T.events(s)or {})do if not T.shield(e) and (not keep or keep(e,s))then events[#events+1]=e end end
   local first,sum=1,0
   for i,e in ipairs(events)do
    sum=sum+e[2]
@@ -170,9 +167,6 @@ function T.best_window(data,seconds,keep)
  end
  return best
 end
--- Existing query API retained for mission pages, exports and integrations.
-function T.best_by_map(runs)return HitStreak.best_by_map(runs,T.best_streak)end
-function T.replay_streak(s)return HitStreak.replay(s)end
 function T.best_health_streak(run)return HealthStreak.best(run)end
 function T.best_streak(run)return HitStreak.best(run)end
 return T

@@ -5,15 +5,6 @@ function Records:survival_event(event)
     local m, definition = self.mission, survival_events[event]
     if not m or not definition then return false end
     m.failed[event] = true -- the streaks reset when the run is counted, so a data-only run leaves them
-    local row = self:mission_row(m.context)
-    if event == "mutant_charged" then
-        m.mutant_catches = (m.mutant_catches or 0) + 1
-        row.best.mutant_charges_mission = math.max(row.best.mutant_charges_mission or 0, m.mutant_catches)
-    end
-    if event == "knocked_down" then
-        m.personal_downs = (m.personal_downs or 0) + 1
-        row.best.personal_downs_mission = math.max(row.best.personal_downs_mission or 0, m.personal_downs)
-    end
     self.dirty = true
     return true
 end
@@ -64,8 +55,7 @@ function Records:incident_record(name,value,class,identity)
         row.best[name]=value;row.best_weapons=row.best_weapons or {};row.best_weapons[name]={class=class or (name:find("teammate_",1,true)==1 and "unknown-class") or m.context.class}
         if identity and identity.friend_name then row.best_weapons[name].friend_name=identity.friend_name end
         m.record_values=m.record_values or {};m.record_values[name]=value
-        m.record_updates=m.record_updates or {};row.best_runs=row.best_runs or {}
-        m.record_updates[#m.record_updates+1]={row=row,name=name,value=value}
+        row.best_runs=row.best_runs or {};row.best_runs[name]=nil;Records.credit(m,"record_updates",key(m.context,true),"name",name,value)
         self.dirty=true
     end
 end
@@ -109,17 +99,30 @@ function Records.incident_counts(run)
  return stats
 end
 
+local downs_records={personal_downs_mission=true,team_downs_mission=true,teammate_downs_mission=true}
+local function incident_record_name(name)return name=="mutant_charges_mission"or name:find("personal_",1,true)==1 or name:find("team_",1,true)==1 or name:find("teammate_",1,true)==1 end
+-- puts the records this mission set back as they were before it, on the rows it set them on: the names given, else every incident record
+function Records:rewind_records(m,names)
+ local before=m.data_before and m.data_before.rows;if m.recalculating or not before then return end
+ local kept={}
+ for _,u in ipairs(m.record_updates or {})do local row=self.data.rows[u.key];local name=u.name
+  if row and (names and names[name] or not names and incident_record_name(name))then local old=before[u.key]
+   row.best[name]=old and old.best and old.best[name]or nil
+   row.best_weapons=row.best_weapons or {};row.best_weapons[name]=old and old.best_weapons and deep_copy(old.best_weapons[name])or nil
+   row.best_runs=row.best_runs or {};row.best_runs[name]=old and old.best_runs and old.best_runs[name]or nil
+   if m.record_values then m.record_values[name]=nil end;self.dirty=true
+  else kept[#kept+1]=u end
+ end
+ m.record_updates=kept
+end
 function Records:finalize_distinct_incidents(m)
- if not m or not m.incidents then return end;local converted=false;for _,e in ipairs(m.lethality_events or {})do if e.outcome=="down_to_death"then converted=true;break end end;if not converted then return end;local previous=self.mission;self.mission=m
- local fields={"personal_downs_mission","team_downs_mission","teammate_downs_mission"}
- if not m.recalculating and m.data_before then for _,row in ipairs(self:rows_for(m.context))do local before=m.data_before and m.data_before.rows and m.data_before.rows[key(row.context,row.aggregate)]
-  for _,field in ipairs(fields)do row.best[field]=before and before.best[field]or nil;row.best_weapons=row.best_weapons or {};row.best_weapons[field]=before and before.best_weapons and deep_copy(before.best_weapons[field])or nil;row.best_runs=row.best_runs or {};row.best_runs[field]=before and before.best_runs and before.best_runs[field]or nil end
- end end
+ -- only the mission being counted, as its records are set through it
+ if not m or m~=self.mission or not m.incidents then return end;local converted=false;for _,e in ipairs(m.lethality_events or {})do if e.outcome=="down_to_death"then converted=true;break end end;if not converted then return end
+ self:rewind_records(m,downs_records)
  if not m.data_only then local counts=Records.incident_counts(m);self:incident_record("personal_downs_mission",counts.personal and counts.personal.downs or 0);self:incident_record("team_downs_mission",counts.team and counts.team.downs or 0)
   local who=m.context.operative_identities
   for _,id in ipairs(Records.reach_order(counts.members,"downs",m.record_credits and m.record_credits.teammate_downs_mission,who))do local p=counts.members[id];self:incident_record("teammate_downs_mission",p.counts and p.counts.downs or 0,p.class,who and who[id])end
  end
- self.mission=previous
 end
 
 function Records:pickup_pair(actor,victim,state)
@@ -170,12 +173,6 @@ function Records:complete_incidents(m)
 end
 
 -- at, the mission's gameplay clock in milliseconds: kept for the down, and for the death
--- a Daemonhost that downed, killed outright or Warp Grabbed someone takes the down or death alone: no other cause
-function Records:lethality_sole(victim,source)
- local m=self.mission;local index=m and m.lethality_active and m.lethality_active[victim];local e=index and m.lethality_events[index]
- if not e or type(source)~="table"then return end
- e.sources={deep_copy(source)};self.dirty=true
-end
 function Records:lethality_state(victim,class,personal,state,sources,replace,at)
  local m=self.mission;if not m then return end;m.lethality_events=m.lethality_events or {};m.lethality_active=m.lethality_active or {}
  local index=m.lethality_active[victim];local e=index and m.lethality_events[index]

@@ -11,14 +11,11 @@ local Grouping=mod:io_dofile(base.."enemy_grouping")
 local Catalog=mod:io_dofile(base.."enemy_catalog")
 local Times=mod:io_dofile(base.."mission_times")
 local BossIdentity=mod:io_dofile(base.."boss_identity")
+local Names=mod:io_dofile(base.."import_names")
+local Records=mod:io_dofile(base.."records")
 local Convert={}
 
-local function load(path)local ok,v=pcall(require,path);if ok and type(v)=="table"then return v end end
-local function localized(key)
- if type(key)~="string"or type(Localize)~="function"then return end
- local ok,label=pcall(Localize,key)
- if ok and type(label)=="string"and label~=""and label~=key and not label:find("<unlocalized",1,true)then return label end
-end
+local load,localized,danger_name,modifiers,MODES=Names.load,Names.localized,Names.danger_name,Names.modifiers,Names.MODES
 local function copy(v)if type(v)~="table"then return v end;local t={};for k,x in pairs(v)do t[k]=copy(x)end;return t end
 
 function Convert.file_name(session_id)return (tostring(session_id):lower():gsub("[%p%c%s]","_"))end
@@ -32,7 +29,7 @@ function Convert.scan(index)
  for _,id in ipairs(list)do if type(id)=="string"and id~="local"and not seen[id]then seen[id]=true
   -- Expeditions, Survival and the shooting range are no missions I/O records, so they count in neither number
   local s=sessions[id];local m=type(s)=="table"and type(s.mission)=="table"and s.mission.game_mode_name
-  if m and m~="coop_complete_objective"and m~="coop"and m~="havoc"then elseif type(s)=="table"and FINISHED[s.outcome]then ids[#ids+1]=id
+  if m and not MODES[m]then elseif type(s)=="table"and FINISHED[s.outcome]then ids[#ids+1]=id
    local md=type(s.mission_data)=="table"and s.mission_data;if md and tonumber(md.resistance)then danger[id]={challenge=tonumber(md.challenge),resistance=tonumber(md.resistance)}end
   else incomplete=incomplete+1;unfinished[#unfinished+1]=id end
  end end
@@ -44,35 +41,7 @@ function Convert.drop_heavy(data)
  data.datasets,data.reports,data.dataset_template_hash_lookup,data.report_template_hash_lookup=nil,nil,nil,nil
 end
 
--- the game's names for a challenge and resistance, from its own table where it loads, else the pairs its missions use
-local DANGER={[1]="sedition",[2]="uprising",[3]="malice",[4]="heresy",[5]="damnation"}
-local function danger_name(challenge,resistance)
- local Danger=load("scripts/utilities/danger")
- if Danger and type(Danger.danger_by_difficulty)=="function"then
-  local ok,d=pcall(Danger.danger_by_difficulty,challenge,resistance)
-  if ok and type(d)=="table"and type(d.name)=="string"and d.name~="undefined"then return d.name end
- end
- if challenge==5 and resistance==5 then return "auric"end
- return DANGER[challenge]
-end
--- the mission's modifiers as a match names them while played: each circumstance and its mutators by their game label, a name the game
--- cannot say left out
-local function modifiers(chosen)
- local templates=load("scripts/settings/circumstance/circumstance_templates")or {}
- local mutators=load("scripts/settings/mutator/mutator_templates")or {}
- local out,maelstrom={},false
- for _,id in ipairs(chosen)do
-  local t=templates[id];local ui=type(t)=="table"and t.ui or {}
-  if type(ui.icon)=="string"and ui.icon:find("maelstrom",1,true)then maelstrom=true end
-  local label=localized(type(t)=="table"and t.display_name or ui.display_name);if label then out[id]=label end
-  for _,m in ipairs(type(t)=="table"and type(t.mutators)=="table"and t.mutators or {})do
-   local mt=mutators[m];local l=type(mt)=="table"and localized(mt.display_name or mt.name);if l then out[m]=l end
-  end
- end
- return out,maelstrom
-end
-
-local DOT={bleeding="Bleed",burning="Burn",phosphor_burning="Burn",warpfire="Soulblaze",toxin_variant_1="Toxin",toxin_variant_2="Toxin",toxin_variant_3="Toxin"}
+local DOT={bleeding="Bleed",burning="Burn",phosphor_burning="Burn",warpfire="Soulblaze",toxin_variant_1="Toxin",toxin_variant_2="Toxin",toxin_variant_3="Toxin",dauntless_holy_damage="Sanctification"}
 local STATE_EVENT={knocked_down="knocked_down",pounced="dog_pounced",netted="trapper_netted",mutant_charged="mutant_charged",dead="died",hogtied="died"}
 local INCIDENT={knocked_down="downs",dog_pounced="pounces",trapper_netted="nets",mutant_charged="mutant_charges",died="deaths",pickup="pickups",suicides="suicides",murders="murders"}
 local STANDING={walking=true,jumping=true,dodging=true,sliding=true,sprinting=true,idle=true}
@@ -91,11 +60,12 @@ local CAPTAINS=BossIdentity.captains
 local PINNER={chaos_hound="pounced",chaos_hound_mutator="pounced",chaos_armored_hound="pounced",cultist_mutant="mutant_charged",chaos_spawn="grabbed",
  chaos_beast_of_nurgle="consumed",chaos_daemonhost="warp_grabbed",chaos_daemonhost_torment="warp_grabbed",chaos_mutator_daemonhost="warp_grabbed"}
 local PINNED={pounced=true,mutant_charged=true,grabbed=true,consumed=true,warp_grabbed=true}
-local NO_TAGS={}
-local function kind_of(b)local tags=b.tags or NO_TAGS;return (b.is_boss or tags.monster or tags.captain)and "boss"or tags.special and "special"or tags.elite and "elite"or "horde"end
-local function group_of(b)local k=kind_of(b);return k=="horde"and "normal"or k end
+local function group_of(b)return Catalog.group(b)end
+local function kind_of(b)local g=Catalog.group(b);return g=="normal"and "horde"or g end
 local function ms(t)return type(t)=="number"and math.floor(t*1000+.5)or nil end
 local function list(v)return type(v)=="table"and v or {}end
+-- a profile's class, from the archetype table or its name
+local function arch(a)return type(a)=="table"and type(a.name)=="string"and a.name or type(a)=="string"and a or nil end
 -- a datasource's rows in order, one that is no table skipped, so a malformed row costs itself and not the mission
 local function rows(v)local t,i=list(v),0;return function()while true do i=i+1;local e=t[i];if e==nil then return nil end;if type(e)=="table"then return i,e end end end end
 -- Power DI's rows run on the gameplay clock until the result reaches the client, which I/O's own matches put 7 seconds after the victory on most maps
@@ -107,11 +77,8 @@ local AWAY=30
 -- the fields a row names a player's unit in, for the first and last row of each unit
 local UNIT_FIELDS={"player_unit_uuid","attacking_unit_uuid","attacked_unit_uuid","interactor_unit_uuid","interactee_unit_uuid","unit_uuid","coherency_player_unit_uuid"}
 
--- each operative's rise in a count numbered, so a tie goes to whoever reached it first, as Records.mark_reached numbers them
-local function mark_reached(people,person,field)
- local n=0;for _,p in pairs(people)do if type(p)=="table"and type(p.reached)=="table"then for _,v in pairs(p.reached)do if type(v)=="number"and v>n then n=v end end end end
- person.reached=type(person.reached)=="table"and person.reached or {};person.reached[field]=n+1
-end
+-- each operative's rise in a count numbered, so a tie goes to whoever reached it first
+local mark_reached=Records.mark_reached
 
 -- a stored profile's item, read as the live item reads, its traits and perks from the gear it was rolled with
 local function item(slot)
@@ -134,7 +101,7 @@ local function loadout(profile,Loadouts)
  out.ranged_template=out.ranged_template or secondary and type(secondary.weapon_template)=="string"and secondary.weapon_template or nil
  out.melee=out.melee or primary and localized(primary.display_name)or nil
  out.ranged=out.ranged or secondary and localized(secondary.display_name)or nil
- local a=profile.archetype;out.archetype=out.archetype or type(a)=="table"and a.name or nil
+ out.archetype=out.archetype or arch(profile.archetype)
  return out
 end
 
@@ -151,7 +118,7 @@ function Convert.run(data,opts,pause)
  local mission=type(info.mission)=="table"and info.mission or {}
  local md=type(info.mission_data)=="table"and info.mission_data or {}
  local game_mode=mission.game_mode_name
- if game_mode and game_mode~="coop_complete_objective"and game_mode~="coop"and game_mode~="havoc"then return nil,"not a mission"end
+ if game_mode and not MODES[game_mode]then return nil,"not a mission"end
  local mission_name=mission.name or md.map
  if type(mission_name)~="string"or mission_name:find("prologue",1,true)then return nil,"no mission"end
  local dated,started_at=pcall(os.date,"%Y-%m-%d %H:%M:%S",info.start_time)
@@ -170,7 +137,7 @@ function Convert.run(data,opts,pause)
  local own_id=tostring(own_profile.character_id)
  local function member(u)
   local p=u and profiles[u];if type(p)~="table"or p.character_id==nil then return nil end
-  local a=p.archetype;return tostring(p.character_id),type(a)=="table"and a.name or a,tostring(p.character_id)==own_id
+  return tostring(p.character_id),arch(p.archetype),tostring(p.character_id)==own_id
  end
  local function is_player(u)local s=u and spawns[u];return type(s)=="table"and s.unit_template_name=="player_character"end
  -- an enemy is a minion with a breed; a report naming no unit is an enemy unknown, as I/O treats one, but a unit Power DI never saw spawn is a barrel or prop ("lu_"), no enemy
@@ -233,7 +200,7 @@ function Convert.run(data,opts,pause)
  if type(patch)~="string"then return nil,"no patch"end
  local mods,maelstrom=modifiers(chosen)
 
- local own_class=type(own_profile.archetype)=="table"and own_profile.archetype.name or "unknown-class"
+ local own_class=arch(own_profile.archetype)or "unknown-class"
  local Loadouts;do local ok,v=pcall(mod.io_dofile,mod,base.."operative_loadout");if ok and type(v)=="table"then Loadouts=v end end
  local context={mission_instance=info.session_id,mission_name=mission_name,
   mission_display_name=localized(mission.mission_name)or mission_name,
@@ -263,6 +230,7 @@ function Convert.run(data,opts,pause)
   imported={from="power_di",session=info.session_id,version=info.power_di_version},
   kills=0,exploded=false,failed={},players_left=0,context=context,
   incidents={personal={},team={},members={}}}
+ if from_start then run.timing_origin=INTRO end
  -- a win's clear time, estimated: from I/O's 0:00 to the victory, found back from the last row Power DI kept
  if victory then
   local stop=0
@@ -274,7 +242,8 @@ function Convert.run(data,opts,pause)
  end
 
  -- the squad tally, party kills and the player's own kill credit, report by report in stored order
- local team=Team.new();team.data.minutes.origin_ms=0
+ -- minute 0 starts as the intro ends, as live I/O counts it, where the start was seen
+ local team=Team.new();team.data.minutes.origin_ms=from_start and ms(INTRO)or 0
  local party=Party.new();for id,p in pairs(context.operative_roster)do Party.register(party,id,p.class,p.personal)end
  local seeded,credited,last_attack,boss_credit={},{},{},{}
  local damage={dot_version=1}
@@ -286,13 +255,10 @@ function Convert.run(data,opts,pause)
  local boss_kills,boss_operatives,boss_blow={},{},{}
  local function boss_id(b,profile)
   if CAPTAINS[b.name]then return nil end
-  if b.name=="chaos_mutator_daemonhost"then return profile=="default"and "hexbound_ritual"or "hexbound_daemonhost"end
-  return b.name
+  return (BossIdentity.hexbound(b.name,profile))or b.name
  end
  local function boss_label(id)
-  if id=="hexbound_ritual"then return "Hexbound Daemonhost - Ritual stopped"end
-  if id=="hexbound_daemonhost"then return "Hexbound Daemonhost - Defeated"end
-  return label(id)
+  return BossIdentity.hexbound_labels[id]or label(id)
  end
  local function personal_boss(id,token,weak)
   if id=="hexbound_ritual"or boss_credit[token]then return end;boss_credit[token]=true
@@ -308,13 +274,13 @@ function Convert.run(data,opts,pause)
   local s,b,unknown=enemy(target)
   local unit=s and target or nil
   local id,class,personal=member(attacker)
+  local group,sort_kind,fixed_kind,subgroup;if result=="died"and b then group=group_of(b);sort_kind,fixed_kind,subgroup=Grouping.kill_kinds(b.name,group,b.ranged,last_attack[unit])end
   -- the player's own kill credit: every kill reported, damage or not, once a target
   if result=="died"and mine[attacker]and (s or unknown)and not (unit and credited[unit])then
    if unit then credited[unit]=true end
    run.kills=run.kills+1
-   if b then local k=kind_of(b);local cat=k=="horde"and (Grouping.trash_ranged(b.name,b.ranged,last_attack[unit])and "horde_ranged"or "horde_melee")or k
-    run.kill_categories=run.kill_categories or {};run.kill_categories[cat]=(run.kill_categories[cat]or 0)+1
-    if k=="boss"then local bid=boss_id(b,profile);if bid and bid~="hexbound_ritual"then personal_boss(bid,unit,weakened(s,b))end end
+   if b then run.kill_categories=run.kill_categories or {};run.kill_categories[sort_kind]=(run.kill_categories[sort_kind]or 0)+1
+    if group=="boss"then local bid=boss_id(b,profile);if bid then personal_boss(bid,unit,weakened(s,b))end end
    end
    Team.kill(team,own_id,at)
   end
@@ -329,12 +295,8 @@ function Convert.run(data,opts,pause)
      if not unit then
       if Party.kill(party,{actor=id,class=class,personal=personal,target={}})and not personal then Team.kill(team,id,at)end
      elseif b then
-      local k=kind;if k=="horde"then k=Grouping.trash_ranged(b.name,b.ranged,last_attack[unit])and "horde_ranged"or "horde_melee"end
-      local group=group_of(b);local enemy_id,enemy_label=b.name,label(b.name)
-      if group=="boss"then local bid=boss_id(b,profile);if bid and bid~="hexbound_ritual"and bid~="hexbound_daemonhost"then enemy_id,enemy_label=bid,boss_label(bid)end end
-      if Party.kill(party,{actor=id,class=class,personal=personal,target=unit,kind=k,
-       fixed_kind=group=="normal"and (b.ranged and "trash_fixed_ranged"or "trash_fixed_melee")or group=="elite"and (b.ranged and "elite_ranged"or "elite_melee")or nil,
-       enemy=enemy_id,label=enemy_label,group=group,subgroup=Grouping.classify(enemy_id,group,b.ranged,last_attack[unit])})and not personal then Team.kill(team,id,at)end
+      if Party.kill(party,{actor=id,class=class,personal=personal,target=unit,kind=sort_kind,fixed_kind=fixed_kind,
+       enemy=b.name,label=label(b.name),group=group,subgroup=subgroup})and not personal then Team.kill(team,id,at)end
      end
     end
     Party.hit(party,{actor=id,class=class,personal=personal,target=unit,damage=amount,category=category,armour=armour,enemy=b and label(b.name)or "Unknown Enemy"})
@@ -357,7 +319,7 @@ function Convert.run(data,opts,pause)
   -- who dealt a boss its killing blow
   if result=="died"and id and b and kind_of(b)=="boss"and unit and not boss_blow[unit]then
    local bid=boss_id(b,profile)
-   if bid and bid~="hexbound_ritual"and not (b.name=="chaos_mutator_daemonhost"and profile=="default")then
+   if bid and bid~="hexbound_ritual"then
     boss_blow[unit]=true
     local weak=weakened(s,b);local kind=weak and "weakened"or "real"
     local row=boss_operatives[id]or {class=class,personal=personal,total=0,real=0,weakened=0};boss_operatives[id]=row
@@ -387,13 +349,13 @@ function Convert.run(data,opts,pause)
 
  -- downs, deaths, pickups and friendly fire: player states, interactions and the hits on players, in time order
  local events={}
- for i,e in rows(ds.PlayerUnitStatus)do if type(e.time)=="number"then events[#events+1]={e.time,0,i,e}end end
+ for i,e in rows(ds.PlayerUnitStatus)do step();if type(e.time)=="number"then events[#events+1]={e.time,0,i,e}end end
  local function pinner(u)local s=u and spawns[u];return type(s)=="table"and s.unit_template_name=="minion"and PINNER[s.unit_name]or nil end
- for i,e in rows(ds.AttackReportManager)do local t=e.attacked_unit_uuid
+ for i,e in rows(ds.AttackReportManager)do step();local t=e.attacked_unit_uuid
   if type(e.time)=="number"and (profiles[t]or e.attack_result=="died"and (t==nil or pinner(t)))then events[#events+1]={e.time,1,i,e}end
  end
- for i,e in rows(ds.InteracteeSystem)do if type(e.time)=="number"and (e.event=="interaction_started"or e.event=="interaction_stopped")then events[#events+1]={e.time,2,i,e}end end
- for i,e in rows(ds.MinionDeathManager)do if type(e.time)=="number"and pinner(e.unit_uuid)then events[#events+1]={e.time,3,i,e}end end
+ for i,e in rows(ds.InteracteeSystem)do step();if type(e.time)=="number"and (e.event=="interaction_started"or e.event=="interaction_stopped")then events[#events+1]={e.time,2,i,e}end end
+ for i,e in rows(ds.MinionDeathManager)do step();if type(e.time)=="number"and pinner(e.unit_uuid)then events[#events+1]={e.time,3,i,e}end end
  table.sort(events,function(a,b)if a[1]~=b[1]then return a[1]<b[1]end;if a[2]~=b[2]then return a[2]<b[2]end;return a[3]<b[3]end)
  local stats=run.incidents
  local states,transitions,sources,env,fatal_hits,helpers,picked={},{},{},{},{},{},{}
@@ -422,7 +384,7 @@ function Convert.run(data,opts,pause)
   if source and (source.counted or source.deadline>=clock)then source.counted=true
    out[#out+1]={enemy=source.enemy,label=source.label,group=source.group,horde_type=source.horde_type,attack_type=source.attack_type,subgroup=source.subgroup,attack_inferred=source.attack_inferred}end
   local en=env[id];if en and (en.counted or en.deadline>=clock)then en.counted=true;out[#out+1]={enemy=en.enemy,label=en.label,group="environment"}end
-  if #out==0 then out={{enemy="unknown_cause",label="Unknown cause",group="unknown"}}end
+  if #out==0 then out={{enemy="unknown_cause",label="Unknown Cause",group="unknown"}}end
   lethality_state(id,class,personal,state or "knocked_down",out,false,ms(clock))
  end
  local function just_down(id)
@@ -592,8 +554,8 @@ function Convert.run(data,opts,pause)
   end
  end
  local last=0
- for _,e in rows(ds.PlayerUnitStatus)do if type(e.time)=="number"and e.time>last then last=e.time end end
- for _,e in rows(ds.AttackReportManager)do if type(e.time)=="number"and e.time>last then last=e.time end end
+ for _,e in rows(ds.PlayerUnitStatus)do step();if type(e.time)=="number"and e.time>last then last=e.time end end
+ for _,e in rows(ds.AttackReportManager)do step();if type(e.time)=="number"and e.time>last then last=e.time end end
  -- a unit lives from its spawn to its death or the same character's next spawn; Power DI writes no coherency exit for a unit that dies.
  -- On a late join or a rejoin Power DI gives every teammate already there spawn time 0, a unit a rejoin left behind included, so a unit is
  -- counted from its own first row in any datasource, the player's own spawn at the earliest, and one with no rows not at all.
@@ -610,7 +572,7 @@ function Convert.run(data,opts,pause)
  for u in pairs(profiles)do local s=spawns[u];if member(u)and type(s)=="table"and type(s.time)=="number"then
   if full then born[u]=s.time elseif first[u]then born[u]=math.max(s.time,spawn_at or s.time,first[u])end
  end end
- for _,e in rows(ds.PlayerUnitStatus)do local u=e.player_unit_uuid
+ for _,e in rows(ds.PlayerUnitStatus)do step();local u=e.player_unit_uuid
   if born[u]and e.state_name=="dead"and type(e.time)=="number"and e.time>=born[u]and (ends[u]==nil or e.time<ends[u])then ends[u]=e.time end
  end
  -- two units of one character that still start together: the one whose rows end first ends at its last row
@@ -624,11 +586,12 @@ function Convert.run(data,opts,pause)
   ends[u]=math.max(t,stop);lives[id]=lives[id]or {};lives[id][#lives[id]+1]={t,ends[u]}
  end
  -- a character's time alive is the union of its units' lives, less the time the player was away
- for id,list_ in pairs(lives)do table.sort(list_,function(x,y)return x[1]<y[1]end)
+ local function covered(list_)table.sort(list_,function(x,y)return x[1]<y[1]end)
   local total,a,b=0,nil,nil
   for _,s in ipairs(list_)do if a==nil or s[1]>b then if a then total=total+b-a-gone(a,b)end;a,b=s[1],s[2]else b=math.max(b,s[2])end end
-  if a then total=total+b-a-gone(a,b)end;alive[id]=total
+  if a then total=total+b-a-gone(a,b)end;return total
  end
+ for id,list_ in pairs(lives)do alive[id]=covered(list_)end
  local function close(u,o,t)local a=open[u]and open[u][o];if not a then return end;open[u][o]=nil
   local b=math.min(t,ends[u]or last,ends[o]or last);if b>a then local id=member(u);spans[id]=spans[id]or {};spans[id][#spans[id]+1]={a,b}end
  end
@@ -640,11 +603,7 @@ function Convert.run(data,opts,pause)
  end
  for u,partners in pairs(open)do for o in pairs(partners)do close(u,o,last)end end
  -- a character's time in coherency is the union of its units' spans, so two partners at once count once, less the time the player was away
- for id,list_ in pairs(spans)do table.sort(list_,function(x,y)return x[1]<y[1]end)
-  local total,a,b=0,nil,nil
-  for _,s in ipairs(list_)do if a==nil or s[1]>b then if a then total=total+b-a-gone(a,b)end;a,b=s[1],s[2]else b=math.max(b,s[2])end end
-  if a then total=total+b-a-gone(a,b)end;supporter(id).coherency=total
- end
+ for id,list_ in pairs(spans)do supporter(id).coherency=covered(list_)end
  for id,r in pairs(support)do r.tracked=alive[id]or 0;r.coherency=math.min(r.coherency,r.tracked)end
  if next(support)then run.support=support end
  return run

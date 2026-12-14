@@ -25,11 +25,11 @@ return function(mod,api,C,WeaponTemplate,Loadouts,SocialNames,BossIdentity,cryst
         return b
     end
     local function enemy_display(b,unit)
-        if b and BossIdentity.captains[b.name] then local _,label=BossIdentity.identify(unit,b,extension);return label or "Unknown enemy" end
-        if not b then return "Unknown enemy" end
+        if b and BossIdentity.captains[b.name] then local _,label=BossIdentity.identify(unit,b,extension);return label or "Unknown Enemy" end
+        if not b then return "Unknown Enemy" end
         local key=b.display_name or b.name and "loc_breed_display_name_"..b.name
         if type(key)=="string" then local label=Localize(key);if type(label)=="string" and label~=key and not label:find("<unlocalized",1,true) then return label end end
-        return "Unknown enemy"
+        return "Unknown Enemy"
     end
     local function is_enemy(unit)
         local b = breed(unit)
@@ -71,6 +71,16 @@ return function(mod,api,C,WeaponTemplate,Loadouts,SocialNames,BossIdentity,cryst
         end
         return out
     end
+    -- the player whose unit this is: the spawn manager's owner while it still holds the unit, else whichever player does
+    local function player_of(unit)
+        if not unit then return end
+        local spawn=Managers.state and Managers.state.player_unit_spawn
+        local player=spawn and spawn.owner and spawn:owner(unit)
+        if player and player.player_unit==unit then return player end
+        for _,p in pairs(Managers.player and Managers.player.players and Managers.player:players()or {})do
+            if p.player_unit==unit then return p end
+        end
+    end
     local function human(player)
         if player and type(player.is_human_controlled)=="function" then return player:is_human_controlled()==true end
         return player~=nil
@@ -87,15 +97,7 @@ return function(mod,api,C,WeaponTemplate,Loadouts,SocialNames,BossIdentity,cryst
         end
         
         identity_cache[unit]=nil
-        local spawn=Managers.state and Managers.state.player_unit_spawn
-        local player=spawn and spawn.owner and spawn:owner(unit)
-        if player and player.player_unit~=unit then player=nil end
-        if not player then
-            
-            for _,p in pairs(Managers.player and Managers.player.players and Managers.player:players()or {})do
-                if p.player_unit==unit then player=p;break end
-            end
-        end
+        local player=player_of(unit)
         if not player or not human(player)then return end
         local id=tostring(unit)
         if type(player.character_id)=="function"then local value=player:character_id();if value then id=tostring(value)end end
@@ -132,8 +134,9 @@ return function(mod,api,C,WeaponTemplate,Loadouts,SocialNames,BossIdentity,cryst
                             local profile=player:profile()
                             if profile and type(profile.name)=="string" then local archetype=profile.archetype
                             local class=type(archetype)=="table" and archetype.name or archetype
-                            m.context.teammates[profile.name]=type(class)=="string" and class or true
+                            -- bots stay out of a saved match
                             if type(player.is_human_controlled)~="function" or player:is_human_controlled() then
+                            m.context.teammates[profile.name]=type(class)=="string" and class or true
                             local id=type(player.character_id)=="function" and player:character_id() or profile.character_id;id=id and tostring(id) or profile.name
                             m.context.operative_loadouts=m.context.operative_loadouts or {}
                             local key=Loadouts.input_key and Loadouts.input_key(profile)
@@ -149,9 +152,10 @@ return function(mod,api,C,WeaponTemplate,Loadouts,SocialNames,BossIdentity,cryst
     end
     return {local_unit=local_unit,extension=extension,field=field,breed=breed,
         enemy_display=enemy_display,is_enemy=is_enemy,human=human,identity=identity,
-        member=member,peril_players=peril_players,observe_context=observe_context,
+        member=member,peril_players=peril_players,observe_context=observe_context,player_of=player_of,
         sample_loadout=sample_loadout,
         cached_identity=function(unit)return identity_cache[unit]end,
+        forget=function(unit)if unit then breed_cache[unit]=nil;identity_cache[unit]=nil end end,
         reset=function()
             loadout_mission=nil;loadout_keys={}
             identity_cache=setmetatable({},{__mode="k"})

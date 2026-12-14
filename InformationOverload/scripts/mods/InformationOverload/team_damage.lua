@@ -1,8 +1,11 @@
 local T={}
+-- the armour types in the order the pages list them, and each one's name
+T.ARMOUR={{"unarmored","Unarmoured"},{"armored","Flak"},{"berserker","Maniac"},{"super_armor","Carapace"},{"resistant","Unyielding"},{"disgustingly_resilient","Infested"}}
+T.ARMOUR_NAME={unknown="Unknown"};for _,a in ipairs(T.ARMOUR)do T.ARMOUR_NAME[a[1]]=a[2]end
 local function copy(v)if type(v)~="table"then return v end;local out={};for k,x in pairs(v)do out[k]=copy(x)end;return out end
 local function valid(n)return type(n)=="number"and n==n and n>=0 and n<math.huge end
 local function bucket()return {reported=0,useful=0,overkill=0,unknown=0}end
-local dots={Bleed="dot_bleed",Burn="dot_burn",Soulblaze="dot_soulblaze",Toxin="dot_toxin",bleeding="dot_bleed",burning="dot_burn",phosphor_burning="dot_burn",warpfire="dot_soulblaze",toxin_variant_1="dot_toxin",toxin_variant_2="dot_toxin",toxin_variant_3="dot_toxin"}
+local dots={Sanctification="dot_sanctification",dauntless_holy_damage="dot_sanctification",Bleed="dot_bleed",Burn="dot_burn",Soulblaze="dot_soulblaze",Toxin="dot_toxin",bleeding="dot_bleed",burning="dot_burn",phosphor_burning="dot_burn",warpfire="dot_soulblaze",toxin_variant_1="dot_toxin",toxin_variant_2="dot_toxin",toxin_variant_3="dot_toxin"}
 local companions={default_companion_servo_skull_lasgun_killshot=true,improved_companion_servo_skull_lasgun_killshot=true,companion_servo_skull_flamer=true}
 function T.category(e)
  return dots[e.profile]or dots[e.category]or ((e.category=="companion_dog"or companions[e.profile])and "companion")or (e.category=="melee"and "melee")or ((e.category=="ranged"or e.category=="explosion")and "ranged")or "other"
@@ -55,8 +58,9 @@ local function tally(s,id,at,field,n)
  p[field][i+1]=(p[field][i+1]or 0)+n
 end
 function T.new(saved)return {data=saved and copy(saved)or {version=1,members={},boss_recorded=true,shield_partition=true,hit_counts=true,kinds=true,basis="scoreboard_health_cache",minutes={version=1,members={}}},health=setmetatable({},{__mode="k"}),shield_health=setmetatable({},{__mode="k"}),observed_health=setmetatable({},{__mode="k"}),replicated_health=setmetatable({},{__mode="k"})}end
--- a seed comes from a unit's health init, so anything cached under its handle was a destroyed enemy whose slot the engine reused
-function T.seed(s,unit,hp,maximum)if unit and valid(maximum)and maximum>0 then s.health[unit]=maximum;s.shield_health[unit]=nil;s.observed_health[unit]=nil;s.replicated_health[unit]=nil end end
+-- a seed comes from a unit's health init, so anything cached under its handle was a destroyed enemy whose slot the engine reused; an enemy
+-- already hurt when it reaches a late joiner starts from the health it has
+function T.seed(s,unit,hp,maximum)if unit and valid(maximum)and maximum>0 then s.health[unit]=valid(hp)and hp>0 and math.min(hp,maximum)or maximum;s.shield_health[unit]=nil;s.observed_health[unit]=nil;s.replicated_health[unit]=nil end end
 -- A native heal observes the new balance before the next attack report.
 function T.health_restored(s,unit,hp)
  if unit and s.health[unit]~=nil and valid(hp)then
@@ -96,8 +100,7 @@ function T.hit(s,e)
   s.observed_health[e.target]=e.result~="died"or nil
   s.replicated_health[e.target]=e.result~="died"and observed or nil
  end
- local category=T.category(e)
- add(s.data,e.actor or "unknown_operative",e.class,e.personal,category,e.armour or "unknown",e.damage,useful,overkill,unknown,capped)
+ add(s.data,e.actor or "unknown_operative",e.class,e.personal,T.category(e),e.armour or "unknown",e.damage,useful,overkill,unknown,capped)
  if e.actor and not shield then tally(s,e.actor,e.at,"useful",useful)end
  -- weakspots and crits are counted per hit report on an enemy, as the server sends one for every hit
  if e.actor and (e.weakspot or e.critical)then local p=s.data.members[e.actor];local n=p.hits or {weakspot=0,critical=0};p.hits=n;if e.weakspot then n.weakspot=n.weakspot+1 end;if e.critical then n.critical=n.critical+1 end end
@@ -117,12 +120,6 @@ end
 function T.results(s)return copy(s.data)end
 function T.from_run(run)
  if run.team_damage then return run.team_damage end
- local test=run.compact_damage_test
- if test and test.version==2 then
-  local data={version=1,members={},basis="scoreboard_health_cache",from_test=true}
-  for _,r in ipairs(test.concurrent or {})do add(data,r.actor or "unknown_operative",r.class,r.personal,T.category({category=r.category,profile=r.profile}),r.armour or "unknown",r.total or 0,(r.verified_useful or 0)+(r.estimated_useful or 0),(r.verified_overkill or 0)+(r.estimated_overkill or 0),r.unknown or 0)end
-  return data
- end
  -- Adapt the personal source to the same display schema. No save is modified.
  if not run.damage then return end
  local c=run.context or {};local id=tostring(c.character);local data={version=1,members={},basis="local_attack_snapshots"}
@@ -135,7 +132,7 @@ function T.from_run(run)
  for _,groups in pairs(run.damage)do if type(groups)=="table"then for key in pairs(groups)do if key~="all"then keys[key]=true end end end end
  for key in pairs(keys)do
   local assigned=bucket();local dots=bucket()
-  for _,kind in ipairs({"melee","ranged","dot_bleed","dot_burn","dot_soulblaze","dot_toxin","dot_other"})do
+  for _,kind in ipairs({"melee","ranged","dot_bleed","dot_burn","dot_soulblaze","dot_toxin","dot_sanctification","dot_other"})do
    local v=saved(kind,key);if v.reported>0 then add(data,id,c.class,true,kind,key,v.reported,v.useful,v.overkill,v.unknown)end
    for field in pairs(assigned)do assigned[field]=assigned[field]+v[field];if kind:sub(1,4)=="dot_"then dots[field]=dots[field]+v[field]end end
   end
@@ -146,9 +143,11 @@ function T.from_run(run)
  end
  return data
 end
+-- whether an entry counts for player: every entry for nil, one id, or a set of ids
+function T.picks(player,id)return not player or player==id or type(player)=="table"and player[id]==true end
 function T.summary(data,player,category,armour)
  local out=bucket();out.capped=0;if not data then return out end
- for id,p in pairs(data.members or {})do if (not player or player==id)and id~="unknown_operative"then
+ for id,p in pairs(data.members or {})do if T.picks(player,id)and id~="unknown_operative"then
   if category=="boss"and data.shield_partition then for field in pairs(out)do out[field]=out[field]+math.max(0,(p.boss and p.boss[field]or 0)-(p.boss_void_shield and p.boss_void_shield[field]or 0))end end
   for kind,groups in pairs(p.groups or {})do if not category or category=="total"or kind==category or category=="dot"and kind:sub(1,4)=="dot_"then
    for key,b in pairs(groups)do if key~="void_shield"and (not armour or key==armour)then for field in pairs(out)do out[field]=out[field]+(b[field]or 0)end end end

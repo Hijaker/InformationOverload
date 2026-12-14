@@ -32,18 +32,23 @@ local function localized(key)
     local label=Localize(key)
     if type(label)=="string" and label~="" and label~=key and not label:find("<unlocalized",1,true) then return label end
 end
-local fallback_class_name=Records.class_name
-Records.class_name=function(id) return localized("loc_class_"..tostring(id).."_name") or fallback_class_name(id) end
 Records.mission_display_name=function(id)
     local template=Missions[id]
-    return template and localized(template.mission_name) or "Unknown mission"
+    return template and localized(template.mission_name) or "Unknown Mission"
 end
 local RecoveryDelta=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/recovery_delta")
 local saved = mod.io_data_get("lifetime_records_v1")
 local recovery=mod.io_data_get("unfinished_run_v1")
+local solo_recovered=mod.io_data_get("solo_unfinished_v1")
+if type(solo_recovered)~="table" or not solo_recovered.context or not solo_recovered.context.solo then solo_recovered=nil end
 if recovery and recovery.progress_delta and recovery.data_before then
  saved=RecoveryDelta.apply(recovery.data_before,recovery.progress_delta,saved and saved.run_history)
  mod.io_data_set("lifetime_records_v1",saved)
+elseif solo_recovered and type(solo_recovered.data_before)=="table" then
+ -- a SoloPlay match's rows never reach disk in the mission, so it is finished on the records from before it and the changes its checkpoint kept
+ local delta=solo_recovered.progress_delta;if type(delta)~="table"or delta.version~=1 then delta={version=1,set={},remove={}}end
+ local disk=saved;saved=RecoveryDelta.apply(solo_recovered.data_before,delta,disk and disk.run_history)
+ if disk then saved.run_sequence=math.max(tonumber(saved.run_sequence)or 0,tonumber(disk.run_sequence)or 0);saved.history_cache_rebuild_required=saved.history_cache_rebuild_required or disk.history_cache_rebuild_required end
 end
 local normalized=Patch.normalize_saved(saved)
 local previous
@@ -53,31 +58,23 @@ end
 if not previous then
     for _,row in pairs(saved and saved.rows or {}) do
         local p=Patch.normalize(row.context and row.context.patch)
-        if p then
-            local function order(v)
-                local a,b,c=v:match("^(%d+)%.(%d+)%.(%d+)$")
-                return string.format("%08d%08d%08d",tonumber(a),tonumber(b),tonumber(c))
-            end
-            if not previous or order(p)>order(previous) then previous=p end
-        end
+        if p and (not previous or Patch.older(previous,p)) then previous=p end
     end
 end
 local game_patch, update_patch, patch_control=Patch.bind(mod,previous)
 -- each match keeps the game version it was played on, so Split Patch Records knows a new patch's matches without a date
 Records.game_version=function()return Patch.normalize(APPLICATION_SETTINGS and APPLICATION_SETTINGS.game_version)end
 local tracker = Records.new(saved)
--- a match the main history saves may yet be joined by the next part of its mission; SoloPlay's and the Psykhanium's are never joined
-Records.trim_saved=function(run,t)return Saved.trim(run,t==tracker and Saved.joinable(run))end
+-- a match is cut and packed as it saves; the next part of its mission joins it packed
+Records.trim_saved=Saved.trim
 local history_policy=mod.io_data_get("history_policy_v1")or {late_join=true,rejoined=true,early_leave=true}
 local saved_baseline=mod.io_data_get("history_baseline_v1")
 local history_baseline=saved_baseline or HistoryRecalculation.baseline(tracker.data)
 if storage.release_details then storage:release_details()end
 -- The baseline is frozen; writing it back each launch would replace one that failed to read for good.
 if not saved_baseline then mod.io_data_set("history_baseline_v1",history_baseline)end
-local history_rebuilt_sequence=tracker.data.run_sequence or 0
-local history_policy_dirty=false
 -- a Counting change whose records were not saved before a crash is counted again under the setting
-if (tonumber(history_policy.revision)or 0)>(tracker.data.history_policy_revision or 0)then tracker.data.history_policy_revision=history_policy.revision;tracker.dirty=true;history_policy_dirty=true end
+if (tonumber(history_policy.revision)or 0)>(tracker.data.history_policy_revision or 0)then tracker.data.history_policy_revision=history_policy.revision;tracker.dirty=true end
 local segment_checked_sequence
 function mod.io_apply_patch(old,new,policy)
  tracker:finish_blo_trial();storage:inherit(old,new,policy);Patch.carry(tracker.data,old,new,policy);tracker.data.history_patch_carries=tracker.data.history_patch_carries or {};table.insert(tracker.data.history_patch_carries,{old=old,new=new,policy=HistoryRecalculation.clone(policy),after_run=tracker.data.run_sequence or 0});tracker.dirty=true;mod.io_data_set("lifetime_records_v1",tracker.data);storage:flush()
@@ -103,8 +100,11 @@ if type(unfinished)=="table" and type(unfinished.data_before)=="table" then
     local before=Records.new(unfinished.data_before);migrate_controls(before)
     unfinished.data_before=before.data;mod.io_data_set("unfinished_run_v1",unfinished,false)
 end
+if solo_recovered and type(solo_recovered.data_before)=="table" then
+    Patch.normalize_saved(solo_recovered.data_before)
+    local before=Records.new(solo_recovered.data_before);migrate_controls(before);solo_recovered.data_before=before.data
+end
 tracker.dirty=tracker.dirty or normalized
-local lifetime_tracker = tracker
 local collectors
 local Revision=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/cache_revision")
 local Averages=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/history_averages")
@@ -116,11 +116,19 @@ local cache_signature
 -- it was made from the match file the number names now, and while it is kept as data only or not as it was: a private game an older build
 -- kept as data only keeps its file once it counts, until it is saved again, and a row from before would count it as it was
 local function row_token(run,ref)return ref.desc.file..(run.data_only and ":data_only"or "")end
+-- a row made while its match is still saving is marked false, and takes the match's file once the save gives it one
+local function file_tokens(c)
+ local tokens,all=c.tokens,true;if not tokens then return true end
+ for _,run in ipairs(tracker.data.run_history or {})do local id=tostring(run.id)
+  if tokens[id]==false then local ref=storage.history_refs[run];if ref then tokens[id]=row_token(run,ref)else all=false end end end
+ return all
+end
 -- checked once each time the history changes
 local function fresh_rows()
  local c=overview_cache;if not (c and c.version==Averages.CACHE_VERSION and c.rows)then return nil end
  -- a match still saving has no file yet, so the check waits for it rather than pass its row
  local sig=cache_signature();if c.checked~=sig then local tokens=c.tokens or {};local all=true
+  if not file_tokens(c)then all=false end
   for _,run in ipairs(tracker.data.run_history or {})do local id=tostring(run.id);local ref=storage.history_refs[run]
    if c.rows[id]~=nil and tokens[id]~=nil then if not ref then all=false elseif tokens[id]~=row_token(run,ref)then c.rows[id]=nil;if c.extremes then c.extremes[id]=nil end;c.dropped=true end end end
   if all then c.checked=sig end
@@ -134,6 +142,19 @@ local function hub_ready()
  local name=manager and manager:mission_name()
  return name and Missions[name]and Missions[name].is_hub==true
 end
+-- where the player is, by the mission and game mode: "hub", "unknown" (a mission no template names), "prologue", "training" (the
+-- Psykhanium) or "mission"; SoloPlay uses real mission names and Havoc data, so this comes before difficulty or Havoc metadata
+local function classify()
+    local state=Managers.state or {}
+    local manager=state.mission;local name=manager and manager:mission_name()
+    local mode=state.game_mode and state.game_mode:game_mode_name()
+    local mission=name and Missions[name]
+    if not name or mission and mission.is_hub or mode=="hub" or mode=="prologue_hub" then return "hub",manager end
+    if not mission then return "unknown",manager end
+    if name:find("prologue") then return "prologue",manager end
+    if mode=="training_grounds" or mode=="shooting_range" or name:find("training") or name:find("shooting_range") then return "training",manager end
+    return "mission",manager
+end
 function cache_signature()
  return tostring(tracker.data.run_sequence or 0)..":"..tostring(tracker.data.history_policy_revision or 0)
 end
@@ -146,13 +167,16 @@ local function store_revision()mod.io_data_set("cache_revision_v1",revisions.sta
 local PsykSummary=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/psyk_summary")
 local psyk=PsykSummary.keeper(storage)
 mod.io_psyk_summary=function(data)return psyk.get(data or tracker.data)end
-local solo_tracker=Records.new(mod.io_data_get("solo_records_v1"))
-local solo_recount=HistoryRecalculation.recount_needed(solo_tracker.data)
-local solo_recovered=mod.io_data_get("solo_unfinished_v1")
-if type(solo_recovered)=="table" and solo_recovered.context and solo_recovered.context.solo then
-    solo_recovered.data_only=true;solo_recovered.interrupted=true
-    solo_tracker.mission=solo_recovered;solo_tracker:finish_mission(true,false,true)
-    mod.io_data_set("solo_records_v1",solo_tracker.data,false);mod.io_data_set("solo_unfinished_v1",nil,false)
+-- SoloPlay's matches from before they counted as private games, which Match History lists under Private and nothing counts, until they move
+-- into the main history (the SoloPlay move below)
+local solo_store=Records.new(mod.io_data_get("solo_records_v1"))
+-- a SoloPlay match under way is held apart from the main one, as SoloPlay's session needs, and counts in the main history as a private game
+local solo_tracker=Records.new();solo_tracker.data=nil;solo_tracker.dirty=false
+setmetatable(solo_tracker,{new=Records.new,__index=function(_,k)if k=="data"then return tracker.data end;return Records[k]end,__newindex=function(t,k,v)if k=="data"then tracker.data=v else rawset(t,k,v)end end})
+if solo_recovered then
+    solo_recovered.interrupted=true;Records.adopt_update_keys(solo_recovered)
+    solo_tracker.mission=solo_recovered;solo_tracker:finish_mission(true,false,true);solo_tracker.dirty=false;tracker.dirty=true
+    mod.io_data_set("lifetime_records_v1",tracker.data,false);mod.io_data_set("solo_unfinished_v1",nil,false)
 end
 local psykhanium_logs=Records.new(mod.io_data_get("psykhanium_logs_v1"))
 -- Move earlier explicit training snapshots into the dedicated log history.
@@ -167,20 +191,17 @@ for i=#old_history,1,-1 do
         tracker.dirty=true;psykhanium_logs.dirty=true
     end
 end
--- SoloPlay matches an older build saved here as public Havoc, SoloPlay's session already gone as they began, move to SoloPlay's history once
+-- SoloPlay matches an older build saved here as public Havoc, SoloPlay's session already gone as they began, become SoloPlay matches in place
 local SoloPlayMatches=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/soloplay_matches")
-do local ok,moved=pcall(SoloPlayMatches.repair,tracker.data,solo_tracker.data)
+do local ok,moved=pcall(SoloPlayMatches.repair,tracker.data,solo_store.data)
  if not ok then mod:error("I/O SoloPlay repair: %s",tostring(moved))
- elseif moved>0 then tracker.data.history_policy_revision=(tracker.data.history_policy_revision or 0)+1;tracker.data.history_cache_rebuild_required=true;tracker.dirty=true;solo_tracker.dirty=true end
+ elseif moved>0 then tracker.data.history_policy_revision=(tracker.data.history_policy_revision or 0)+1;tracker.data.history_cache_rebuild_required=true;tracker.dirty=true end
 end
 -- records an older build counted again, without the entries under their newer names, are counted again
 if HistoryRecalculation.recount_needed(tracker.data)then tracker.data.history_cache_rebuild_required=true;tracker.dirty=true end
-if solo_recount then
-    local source={};for k,v in pairs(solo_tracker.data)do source[k]=v end;source.history_policy_revision=(source.history_policy_revision or 0)+1
-    solo_tracker.data=HistoryRecalculation.rebuild(Records,HistoryRecalculation.legacy(Records,nil),source,history_policy,true);solo_tracker.blo_weapon_trackers={};solo_tracker.dirty=true
-end
 local solo_active=false
-mod.io_solo_history=function() return solo_tracker end
+mod.io_solo_history=function() return solo_store end
+mod.io_solo_recorder=function() return solo_tracker end
 mod.io_psykhanium_logs=function() return psykhanium_logs end
 local psykhanium_session, psykhanium_manager
 mod.io_psykhanium = function() return psykhanium_session end
@@ -193,10 +214,20 @@ mod.records = tracker -- Integration API for the next collectors; not a global.
 local function follow_policy(data,pause)for i,run in ipairs(data.run_history or {})do if pause and i%500==0 then pause()end;run.stats_excluded=not HistoryRecalculation.enabled(run,history_policy)or nil end end
 -- private games an older build kept as data only count, once, before anything reads them
 do local fresh=not tracker.data.private_mode_v1;if Private.migrate(tracker.data)>0 then tracker.data.history_cache_rebuild_required=true end;if fresh then tracker.dirty=true end end
+-- Mortis Trials an older build saved under Non-Havoc, in either history, become Trials once, and the statistics count again
+for _,store in ipairs({tracker,solo_store})do local fresh=type(store.data)=="table"and not store.data.mortis_mode_v1
+ local ok,moved=pcall(mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/mortis_trials").repair,store.data)
+ if not ok then mod:error("I/O Mortis Trials repair: %s",tostring(moved))
+ else if moved>0 and store==tracker then tracker.data.history_policy_revision=(tracker.data.history_policy_revision or 0)+1;tracker.data.history_cache_rebuild_required=true end;if fresh then store.dirty=true end end
+end
+-- a DOPAMINE match imported before its horde count was worked out gets it
+do local O;for _,run in ipairs(tracker.data.run_history or {})do local i,k=run.imported,run.kill_categories
+ if type(i)=="table"and i.from=="dopamine"and type(k)=="table"and k.horde==nil and type(run.kills)=="number"then
+  O=O or mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/other_mods_convert");local h=O.horde(run.kills,k);if h then k.horde=h;tracker.dirty=true end end end end
 -- statistics follow the switch as it was at their last count; one flipped while I/O was not loaded counts them again. A count from before
 -- this was noted put a counted private game under its real mode, which only keeping them separate moves
 do local built,on=tracker.data.private_counted_built,Private.on();local stale=built~=nil and built~=on
- if built==nil then for _,run in ipairs(tracker.data.run_history or {})do local c=run.context;if not on and not run.data_only and type(c)=="table"and c.private_game==true and not c.solo then stale=true;break end end;tracker.data.private_counted_built=on;tracker.dirty=true end
+ if built==nil then for _,run in ipairs(tracker.data.run_history or {})do local c=run.context;if not on and not run.data_only and type(c)=="table"and (c.private_game==true or c.solo==true)then stale=true;break end end;tracker.data.private_counted_built=on;tracker.dirty=true end
  if stale then tracker.data.history_policy_revision=(tracker.data.history_policy_revision or 0)+1;tracker.data.history_cache_rebuild_required=true;tracker.dirty=true end end
 follow_policy(tracker.data)
 local FriendStats=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/friend_stats")
@@ -248,61 +279,56 @@ local function saved_ok(ok)
         if why then mod:info("I/O save failed: %s",why)end
     elseif ok then storage.warned=nil end
 end
--- the records a SoloPlay match set, by the key of their rows, so a match brought back from its checkpoint names its match on them as the co-op one does
-local function solo_credit_keys(m)
-    local rows,key_of=solo_tracker.data.rows or {},{}
-    for k in pairs(m.recovery_rows or {})do if rows[k]then key_of[rows[k]]=k end end
-    local function keyed(refs,kept,field)
-        local top,out={},{}
-        local function add(k,id,value)
-            if type(k)~="string"or id==nil or type(value)~="number"then return end
-            top[k]=top[k]or {};local t=top[k][id]
-            if not t then t={key=k,[field]=id,value=value};top[k][id]=t;out[#out+1]=t elseif value>t.value then t.value=value end
-        end
-        for _,u in ipairs(kept or {})do add(u.key,u[field],u.value)end
-        for _,u in ipairs(refs or {})do add(key_of[u.row],u[field],u.value)end
-        return out[1]and out or nil
-    end
-    return keyed(m.record_updates,m.record_update_keys,"name"),keyed(m.enemy_updates,m.enemy_update_keys,"enemy")
+-- a match under way or a result still to settle
+local function busy()
+ return tracker.mission or solo_tracker.mission or collectors and collectors:partial_pending()
 end
-local click_job,click_rest,result_kept
+-- joins a rejoined mission's saved parts; a join edits matches in place, so the revision moves and the records save
+-- counted is the Psykhanium summary's matches before the caller's own change, followed even when nothing joins
+local function coalesce_history(owner,counted,joined)
+ local data=owner.data;local before=counted or PsykSummary.counted(data)
+ local merged=MissionSegments.coalesce(data)
+ segment_checked_sequence=data.run_sequence or 0
+ if merged>0 then data.history_policy_revision=(data.history_policy_revision or 0)+1;owner.dirty=true end
+ if joined then joined(data)end
+ if merged>0 or counted then psyk.follow(before,PsykSummary.counted(data))end
+ return merged
+end
+-- a SoloPlay match ended and not yet in a save written: its checkpoint never holds it as it ended, so that save goes whole and in one go
+local click_job,click_rest,result_kept,solo_ended
 local function save(force,checkpoint_only,sliced)
     if not force and (tracker.mission or solo_tracker.mission) then return end
-    if hub_ready()and not tracker.mission and not (collectors and collectors.partial_pending and collectors:partial_pending())and segment_checked_sequence~=(tracker.data.run_sequence or 0)then
-     segment_checked_sequence=tracker.data.run_sequence or 0
-     local counted=PsykSummary.counted(tracker.data);local merged=MissionSegments.coalesce(tracker.data)
-     if merged>0 then history_policy_dirty=true;tracker.dirty=true;tracker.data.history_policy_revision=(tracker.data.history_policy_revision or 0)+1;friend_signature=nil;psyk.follow(counted,PsykSummary.counted(tracker.data))end
-    end
-    if hub_ready()and HistoryRecalculation and not tracker.mission and not (collectors and collectors.partial_pending and collectors:partial_pending())and (history_policy_dirty or history_rebuilt_sequence~=(tracker.data.run_sequence or 0)and (tracker.data.history_rebuild_version==1 or history_policy.late_join==false or history_policy.rejoined==false or history_policy.early_leave==false))and not tracker.data.history_cache_rebuild_required then
-     tracker.data.history_cache_rebuild_required=true;tracker.dirty=true
-    end
+    if hub_ready()and not busy()and segment_checked_sequence~=(tracker.data.run_sequence or 0)then coalesce_history(tracker)end
     if collectors and collectors.checkpoint then frame("Checkpoint",collectors.checkpoint,collectors) end
     local solo_checkpoint,ok
-    if solo_tracker.mission then
-        local function clone(value) if type(value)~="table" then return value end;local copy={};for k,v in pairs(value) do copy[k]=clone(v) end;return copy end
-        solo_checkpoint={}
-        for _,field in ipairs({"started_at","context","full","exploded","failed","damage","record_values","replay_best","replay_armour","replay_kill_segments","replay_blo_contexts","replay_blo_best","kills","incidents","friendly_fire_pairs","pickup_pairs","pickup_states","team_psykers","field_improvisation","enemy_lethality","hyper_critical","haymaker","class_events","clutches","clutch_bot_recovered","operative_clutches","kill_categories","leave_hits","departure_snapshot","departure_events","all_departures","segments","resumed","bot_links","bot_candidates","bot_appearances","bot_pickup_events","last_departure","last_observed_clock","ended_clock","ended_wall","measurements","boss_seen","boss_credit_seen","boss_operative_seen","boss_operatives","boss_kills","departed_players","players_left","lethality_events","lethality_active","enemy_kill_counts","timing_origin","completion_time","completion_markers","timing_diagnostics","barrel_pops","team_damage","party_records","support","psyk_dps","recovery_rows","experimental","trial"}) do solo_checkpoint[field]=clone(solo_tracker.mission[field]) end
-        solo_checkpoint.record_update_keys,solo_checkpoint.enemy_update_keys=solo_credit_keys(solo_tracker.mission)
+    -- the SoloPlay match's checkpoint keeps what the co-op one does, by reference, as the co-op one does
+    if solo_tracker.mission and collectors and collectors.snapshot then local m=solo_tracker.mission;solo_checkpoint=collectors.snapshot(m)
+     -- the rows it changed, as the co-op checkpoint keeps them, so a match brought back keeps its bests and runs
+     if m.data_before then solo_checkpoint.progress_delta=RecoveryDelta.capture(m.data_before,tracker.data,m.recovery_rows)end
     end
     -- setting it marks the catalog changed, so with no SoloPlay match under way every 15 s hub save would build the catalog again
     if solo_checkpoint or mod.io_data_get("solo_unfinished_v1")~=nil then mod.io_data_set("solo_unfinished_v1",solo_checkpoint,false)end
-    if solo_tracker.dirty then mod.io_data_set("solo_records_v1",solo_tracker.data,false);solo_tracker.dirty=false end
+    if solo_tracker.dirty then tracker.dirty=true;solo_tracker.dirty=false;if not solo_tracker.mission then solo_ended=true end end
+    if solo_store.dirty then mod.io_data_set("solo_records_v1",solo_store.data,false);solo_store.dirty=false end
     if psykhanium_logs.dirty then mod.io_data_set("psykhanium_logs_v1",psykhanium_logs.data,false);psykhanium_logs.dirty=false end
     if tracker.dirty then
         mod.io_data_set("lifetime_records_v1", tracker.data, false)
         tracker.dirty = false
     end
     if force then
-        if tracker.mission then if revisions:prepare()then store_revision()end
+        -- the Averages rows made while a match was saving take its file before they are saved
+        if overview_cache then file_tokens(overview_cache)end
+        if tracker.mission or solo_tracker.mission then if revisions:prepare()then store_revision()end
         elseif not (collectors and collectors:partial_pending())then if revisions:commit(cache_signature())then store_revision()end end
         -- a save away from the Mourningstar leaves the records for the next one, but never while a checkpoint is on disk, as its commit removes
-        -- the checkpoint and a crash before the next save would lose the finished match's wins, records and streaks
-        local mode=checkpoint_only and tracker.mission~=nil and true or not hub_ready()and not storage.journal_active and "history"or false
+        -- the checkpoint and a crash before the next save would lose the finished match's wins, records and streaks, as would one with
+        -- a SoloPlay match that ended
+        local mode=checkpoint_only and (tracker.mission or solo_tracker.mission)~=nil and true or not hub_ready()and not storage.journal_active and not solo_ended and "history"or false
         -- until the save holding a finished match commits, a crash brings back the checkpoint on disk instead, so that save is spread over
         -- frames only once the checkpoint holds the mission as it ended; a SoloPlay checkpoint never does, so a SoloPlay match saves in one go
-        if tracker.mission then result_kept=nil elseif sliced and(storage.journal_active and not result_kept or storage.dirty and storage.dirty.solo_records_v1 and not solo_tracker.mission)then sliced=nil end
+        if tracker.mission then result_kept=nil elseif sliced and(storage.journal_active and not result_kept or solo_ended)then sliced=nil end
         -- a spread save asked for while a click's own save runs goes once that is done
-        if sliced and click_job and storage.job==click_job then click_rest=true else ok=storage:flush(mode,sliced);saved_ok(ok)end
+        if sliced and click_job and storage.job==click_job then click_rest=true else ok=storage:flush(mode,sliced);saved_ok(ok);if ok then solo_ended=nil end end
     end
     -- worked out after the flush, so changed friend stats go with the next save
     if hub_ready()and mod.io_friend_stats then frame("Friends",mod.io_friend_stats) end
@@ -316,7 +342,7 @@ local function save_click(...)
  -- a held import still saving keeps going: the keys stay marked and the save after it takes them, where settling here would restart it
  if storage.job and storage.job.hold then return end
  -- in a mission, or with a reset, restore, import or new stats group still to save, everything is saved at once as before
- local whole=not storage.settle or tracker.mission or solo_tracker.mission or collectors and collectors:partial_pending()or storage.staged_backups or storage.prune
+ local whole=not storage.settle or busy()or storage.staged_backups or storage.prune
  for _ in pairs(storage.inheritances or {})do whole=true end
  if whole then save(true);return end
  -- a mission that ended is let go from its checkpoint only by the save that holds its match, so that goes as one save
@@ -341,7 +367,7 @@ mod.io_set_display_option=function(key,value)display_options[key]=value;mod.io_d
 mod.io_history_policy=function()return history_policy end
 -- what counts changed: statistics are rebuilt in the hub, and the saved revision makes a relaunch before then rebuild too
 local function policy_changed()
- tracker.data.history_policy_revision=(tracker.data.history_policy_revision or 0)+1;tracker.dirty=true;history_policy_dirty=true
+ tracker.data.history_policy_revision=(tracker.data.history_policy_revision or 0)+1;tracker.dirty=true
  history_policy.revision=tracker.data.history_policy_revision;mod.io_data_set("history_policy_v1",history_policy);save_click("history_policy_v1")
 end
 mod.io_toggle_history_policy=function(key)history_policy[key]=history_policy[key]==false;policy_changed()end
@@ -367,7 +393,7 @@ local function context(action, allow_training_blo, global_blo)
     if not solo and not allow_training and game_mode_name ~= "coop" and game_mode_name ~= "coop_complete_objective" and game_mode_name ~= "havoc" and game_mode_name ~= "expedition" and game_mode_name ~= "survival" then
         return nil, "excluded mode: " .. tostring(game_mode_name)
     end
-    if mission_name:find("prologue") or (not allow_training and training) then return nil, "training or prologue" end
+    if classify()=="prologue" or (not allow_training and training) then return nil, "training or prologue" end
     local profile = player:profile()
     local archetype = profile and profile.archetype
     local weapon = action._weapon_template and action._weapon_template.name or "unknown-weapon"
@@ -402,27 +428,16 @@ local function context(action, allow_training_blo, global_blo)
     }
 end
 
--- SoloPlay uses real mission names/Havoc data in an offline singleplay session.
--- Classify the environment before considering difficulty or Havoc metadata.
-mod.io_is_training=function()
-    local state=Managers.state or {}
-    local name=state.mission and state.mission:mission_name()
-    local mode=state.game_mode and state.game_mode:game_mode_name()
-    local mission=name and Missions[name]
-    if not mission or mission.is_hub or mode=="hub" or mode=="prologue_hub" or name:find("prologue") then return false end
-    if mode=="training_grounds" or mode=="shooting_range" or (name and (name:find("training") or name:find("shooting_range"))) then return true end
-    return false
-end
+mod.io_is_training=function()return classify()=="training" end
 local SINGLEPLAY="singleplay"
 do local ok,M=pcall(require,"scripts/settings/network/matchmaking_constants");if ok and type(M)=="table"and type(M.HOST_TYPES)=="table"and M.HOST_TYPES.singleplay then SINGLEPLAY=M.HOST_TYPES.singleplay end end
 -- the mission manager a SoloPlay mission was told under: SoloPlay's session goes before its mission does, so that mission stays SoloPlay's
 local solo_manager
 -- true for SoloPlay, false for anything else, and nil while SoloPlay's session is between hosts and no one can tell
 mod.io_is_solo=function()
-    local state=Managers.state or {};local manager=state.mission;local name=manager and manager:mission_name();local mission=name and Missions[name]
-    if not mission or mission.is_hub or name:find("prologue") then solo_manager=nil;return false end
-    local mode=state.game_mode and state.game_mode:game_mode_name()
-    if mode=="training_grounds" or mode=="shooting_range" or name:find("training") or name:find("shooting_range") then return false end
+    local state=Managers.state or {};local kind,manager=classify()
+    if kind=="hub" or kind=="unknown" or kind=="prologue" then solo_manager=nil;return false end
+    if kind=="training" then return false end
     if manager==solo_manager then return true end
     local solo=get_mod("SoloPlay")
     if not (solo and type(solo.is_soloplay)=="function" and (not solo.is_enabled or solo:is_enabled())) then return false end
@@ -500,20 +515,31 @@ local cache_failed
 -- the Averages rows are made again, each kept row whose match file and data only mark are as they were used as it is
 local function start_prepare()
  prepare_job=Averages.prepare_job(tracker.data.run_history,TeamDamage,Records,overview_cache and overview_cache.version==Averages.CACHE_VERSION and overview_cache or nil,function(run)
-  local ref=storage.history_refs[run];return ref and row_token(run,ref)or tostring(run)
+  local ref=storage.history_refs[run];return ref and row_token(run,ref)or false
  end)
  prepare_job.signature=cache_signature()
 end
 -- checked once a second, as a match still saving leaves the check to be made again
 local drop_wait=0
+-- Rows made while a save is under way wait for it to end, then go with their stamp in the save after it: the save under way goes on,
+-- and could otherwise write the stamp without the rows. Their save is spread over frames, on a loading screen too, where one written
+-- in one go held a frame some 130 ms.
+local cache_waiting
+local function store_cache()
+ file_tokens(overview_cache)
+ if storage.remake then storage:remake("history_overview_cache_v1",overview_cache)else mod.io_data_set("history_overview_cache_v1",overview_cache)end
+ revisions:commit(cache_signature());revisions:stamp();store_revision()
+ friend_signature=nil;save(true,nil,true)
+end
 local function update_derived_cache(dt)
  if storage.job and storage.job.hold then return end
  local hidden=loading_screen()
- if not (hub_ready()or hidden)or tracker.mission or collectors and collectors:partial_pending()then hub_wait=0;rebuild_job=nil;return end
+ if not (hub_ready()or hidden)or busy()then hub_wait=0;rebuild_job=nil;return end
  if not hidden then hub_wait=hub_wait+dt end
  if cache_failed and cache_failed==rebuild_inputs()then return end
  if not hidden and hub_wait<3 then return end
  if revisions:commit(cache_signature())then store_revision()end
+ if cache_waiting then if storage.job then return end;cache_waiting=nil;if overview_cache.signature==cache_signature()then store_cache();return end end
  -- The history replay and the Averages rows run a few milliseconds a frame, so a long history never freezes the hub, and
  -- on a loading screen, where no one sees a frame held, they run thirty a frame, so most of it is done before the hub.
  local os=Mods and Mods.lua and Mods.lua.os;local stop=os and os.clock()+(hidden and .03 or .004)
@@ -521,10 +547,8 @@ local function update_derived_cache(dt)
  if prepare_job then
   if not Averages.prepare_step(prepare_job,stop and function()return os.clock()<stop end)then return end
   overview_cache=prepare_job.out;prepare_job=nil
-  overview_cache.version=Averages.CACHE_VERSION;overview_cache.signature=cache_signature();mod.io_data_set("history_overview_cache_v1",overview_cache)
-  revisions:commit(cache_signature());revisions:stamp();store_revision()
-  -- its save is spread over frames, on a loading screen too, where one written in one go held a frame some 130 ms
-  friend_signature=nil;save(true,nil,true)
+  overview_cache.version=Averages.CACHE_VERSION;overview_cache.signature=cache_signature()
+  if storage.job then cache_waiting=true else store_cache()end
   return
  end
  if rebuild_job and (rebuild_job.signature~=rebuild_inputs()or rebuild_job.data~=tracker.data)then rebuild_job=nil end
@@ -535,11 +559,9 @@ local function update_derived_cache(dt)
    return
   end
   -- Coalesce and rebuild only at rest. History files retain all source facts.
-  local counted=PsykSummary.counted(tracker.data);local coalesced=MissionSegments.coalesce(tracker.data)
-  if coalesced>0 then tracker.data.history_policy_revision=(tracker.data.history_policy_revision or 0)+1 end
-  segment_checked_sequence=tracker.data.run_sequence or 0
+  coalesce_history(tracker)
   -- The replay yields between runs; nothing may pcall between here and that yield, or it cannot leave the coroutine.
-  local job={data=tracker.data,signature=rebuild_inputs(),counted=counted}
+  local job={data=tracker.data,signature=rebuild_inputs(),counted=PsykSummary.counted(tracker.data)}
   job.co=coroutine.create(function()return HistoryRecalculation.rebuild(Records,history_baseline,job.data,history_policy,nil,function()if job.stop and os.clock()>=job.stop then coroutine.yield()end end)end)
   rebuild_job=job
  end
@@ -554,7 +576,6 @@ local function update_derived_cache(dt)
  local dropped;for _,run in ipairs(data.run_history or {})do if run.stats_excluded or run.data_only then local key=tostring(run.id);for id,file in pairs(friend_summaries)do if file.matches and file.matches[key]then friend_summaries[id]=nil;dropped=true end end end end
  if dropped then friend_signature=nil;mod.io_data_set("friend_summaries_v1",friend_summaries)end
  tracker.data.history_cache_rebuild_required=nil;tracker.blo_weapon_trackers={};tracker.dirty=true
- history_rebuilt_sequence=tracker.data.run_sequence or 0;history_policy_dirty=false
  start_prepare()
 end
 -- Opening the Psykhanium tab reads every saved log; read them here a few a second instead. A missing or out of date
@@ -628,21 +649,21 @@ local function update_stats()
     -- a held job, a Power DI import's commit, is stepped by its owner
     if storage.job then if not storage.job.hold then local ok=storage:step();if ok=="baseline"then save(true,true,true)else saved_ok(ok)end end
     elseif not collectors or not collectors.recovery_ready or collectors:recovery_ready()then
-        if click_rest or elapsed>=(tracker.mission and 60 or 15)then elapsed=0;click_rest=nil;click_job=nil;save(true,true,true)
+        if click_rest or elapsed>=((tracker.mission or solo_tracker.mission)and 60 or 15)then elapsed=0;click_rest=nil;click_job=nil;save(true,true,true)
         -- from a mission's first calm moment its recovery baseline is built over frames, so the checkpoint written as it ends need not build it
-        elseif tracker.mission and storage.prepare_baseline then storage:prepare_baseline(tracker.mission.data_before)end
+        elseif (tracker.mission or solo_tracker.mission) and storage.prepare_baseline then storage:prepare_baseline((tracker.mission or solo_tracker.mission).data_before)end
     end
 end
 -- saves from before 1.0.4 are tidied a little at a time on the Mourningstar, while nothing else is saving or reading the history
 local SaveTidy=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/save_tidy")(storage,Saved,
- function()return {lifetime_records_v1=tracker,psykhanium_logs_v1=psykhanium_logs,solo_records_v1=solo_tracker}end,
+ function()return {lifetime_records_v1=tracker,psykhanium_logs_v1=psykhanium_logs,solo_records_v1=solo_store}end,
  function(dropped,cut)if mod.info then mod:info("I/O tidied older saves: research left %d matches, and %d were packed",dropped,cut)end end)
 local tidy_wait=0
 local function tidy(dt)
  if SaveTidy.done then return end
  -- the open panel holds the match it shows, which a step would let go; a part read is dropped when the tidy has to wait
- if not hub_ready()or hub_wait<3 or mod.io_view_open or tracker.mission or solo_tracker.mission or collectors and collectors:partial_pending()or rebuild_job or prepare_job
-  or not storage.ready or storage.job or storage.pending or storage.journal_active or tracker.dirty or solo_tracker.dirty or psykhanium_logs.dirty then tidy_wait=0;if SaveTidy.busy then SaveTidy.drop()end;return end
+ if not hub_ready()or hub_wait<3 or mod.io_view_open or busy()or rebuild_job or prepare_job
+  or not storage.ready or storage.job or storage.pending or storage.journal_active or tracker.dirty or solo_tracker.dirty or solo_store.dirty or psykhanium_logs.dirty then tidy_wait=0;if SaveTidy.busy then SaveTidy.drop()end;return end
  tidy_wait=tidy_wait+dt;if tidy_wait<.5 and not SaveTidy.busy then return end;tidy_wait=0
  if SaveTidy.step()then click_rest=true end
 end
@@ -651,6 +672,7 @@ local boundary,tried_solo
 mod.update = function(dt)
     dt_now=dt
     if mod.io_step_history_import then mod.io_step_history_import()end
+    if mod.io_step_solo_move then frame("SoloPlay move",mod.io_step_solo_move)end
     if mod.io_report then mod.io_report.step()end
     -- a Power DI import that faults is dropped, rather than faulting every frame; its fault goes to the log, never chat
     if mod.io_step_powerdi then local began=slow_trace.start();local ok,err=pcall(mod.io_step_powerdi);slow_trace.finish("Power DI",began);if not ok then pcall(mod.io_powerdi_fault,err)end end
@@ -671,7 +693,7 @@ mod.update = function(dt)
     if collectors then frame("Collectors",collectors.update,collectors,dt)end
     -- the scoreboard's cursor goes as soon as the board does
     if mod.io_scoreboard and mod.io_scoreboard.input then frame("Scoreboard",mod.io_scoreboard.input.tick)end
-    frame("Folders",function()prepare_folders(tracker,"lifetime_records_v1");prepare_folders(solo_tracker,"solo_records_v1");prepare_folders(psykhanium_session,"psykhanium_logs_v1")end)
+    frame("Folders",function()prepare_folders(tracker,"lifetime_records_v1");prepare_folders(solo_tracker,"lifetime_records_v1");prepare_folders(psykhanium_session,"psykhanium_logs_v1")end)
     if not frame("History",update_derived_cache,dt)then rebuild_job=nil;prepare_job=nil;cache_failed=rebuild_inputs()end
     -- the warm-ups are only a head start, so one that fails stops until the next mission rather than failing every frame
     if not warm_off and not (frame("Warm-up",warm_bench,dt)and frame("Warm-up",warm_hidden))then warm_off=true end
@@ -690,10 +712,10 @@ function boundary(sliced)
     frame("Mission end",tracker.boundary,tracker); last_shot = setmetatable({}, {__mode = "k"}); frame("Save",save,true,nil,sliced and result_kept==true or nil)
 end
 -- off the hub every save leaves the shared records for the hub, so a quit with no mission under way writes them
-mod.on_unload = function() local playing=tracker.mission or solo_tracker.mission or collectors and collectors:partial_pending();boundary();if storage.pending and not playing then saved_ok(storage:flush())end end
+mod.on_unload = function() local playing=busy();boundary();if storage.pending and not playing then saved_ok(storage:flush())end end
 -- switched off, I/O's hooks no longer run, so each screen puts the game's own widgets back here, and the mod list its plain name
 -- a mission under way is kept as data only, as I/O never sees how it ends, so it counts no loss and breaks no streak
-mod.on_disabled = function() local m=tracker.mission;if m and not m.context.solo then m.data_only=true end;boundary();for _,s in pairs(mod.io_screens or {})do if type(s)=="table"and s.off then pcall(s.off)end end;if mod.io_options_name then pcall(mod.io_options_name.off)end end
+mod.on_disabled = function() local m=tracker.mission or solo_tracker.mission;if m then m.data_only=true end;boundary();for _,s in pairs(mod.io_screens or {})do if type(s)=="table"and s.off then pcall(s.off)end end;if mod.io_options_name then pcall(mod.io_options_name.off)end end
 mod.on_game_state_changed = function(status, state)
     if state == "StateGameplay" and status == "exit" then
         boundary(true); psykhanium_session, psykhanium_manager = nil, nil
@@ -740,15 +762,11 @@ local api = {
     -- a mission's checkpoint as it ended, its result in it, written in one go before its match is saved
     keep_result = function() if tracker.mission then result_kept=save(true,true)==true end end,
     -- the End Screen's moment rides on the next full save, so the match just saved is not written again for it
-    end_screen_marked = function(t) local key=t==tracker and "lifetime_records_v1" or t==solo_tracker and "solo_records_v1";if key and storage.touch then storage:touch(key) end;mod.io_history_touched=(mod.io_history_touched or 0)+1 end,
+    end_screen_marked = function(t) local key=(t==tracker or t==solo_tracker)and "lifetime_records_v1";if key and storage.touch then storage:touch(key) end;mod.io_history_touched=(mod.io_history_touched or 0)+1 end,
     recovery_delta = function(m) return RecoveryDelta.capture(m.data_before,tracker.data,m.recovery_rows) end,
-    in_hub = function()
-        local manager=Managers.state and Managers.state.mission
-        local name=manager and manager:mission_name()
-        return name and Missions[name] and Missions[name].is_hub==true
-    end,
+    in_hub = hub_ready,
     observe_blo_shot = observe_blo,
-    dashboard_tracker = function() return tracker end,
+    dashboard_tracker = function() return (solo_tracker.mission and solo_tracker) or tracker end,
     tracker = function() return psykhanium_session or (solo_active and solo_tracker) or tracker end,
     context = function(action)
         local c,reason=context(action,psykhanium_session~=nil)
@@ -756,19 +774,15 @@ local api = {
         return c,reason
     end,
     enabled = function() local old=get_mod("personal_records");if old and old.is_enabled and old:is_enabled()then if not mod.io_legacy_conflict_warned then mod:echo("Collection paused: disable Personal Records before testing this version.");mod.io_legacy_conflict_warned=true end;return false end;return mod:is_enabled() and not (mod:get("disable_psykhanium_tracking")==true and mod.io_is_training()) end,
-    debug = function() return false end,
     save = function(force,sliced) if not psykhanium_session then save(force==true,nil,sliced==true) end end,
 }
 local finish=Records.finish_mission
 Records.finish_mission=function(self,...)
- local m=self.mission;local count=#(self.data.run_history or {});local counted=self==tracker and PsykSummary.counted(self.data)
+ local main=self==tracker or self==solo_tracker
+ local m=self.mission;local count=#(self.data.run_history or {});local counted=main and PsykSummary.counted(self.data)
  local result=finish(self,...)
- if result and m and self==tracker and #(self.data.run_history or {})>count then
-  local merged=MissionSegments.coalesce(self.data)
-  segment_checked_sequence=self.data.run_sequence or 0
-  if merged>0 then history_policy_dirty=true;self.dirty=true;self.data.history_policy_revision=(self.data.history_policy_revision or 0)+1;friend_signature=nil end
-  local saved=self.data.run_history[#self.data.run_history];saved.stats_excluded=not HistoryRecalculation.enabled(saved,history_policy)or nil
-  psyk.follow(counted,PsykSummary.counted(self.data))
+ if result and m and main and #(self.data.run_history or {})>count then
+  coalesce_history(self,counted,function(data)local saved=data.run_history[#data.run_history];saved.stats_excluded=not HistoryRecalculation.enabled(saved,history_policy)or nil end)
  end
  return result
 end
@@ -789,11 +803,11 @@ mod.io_public = {
 do
     -- the kinds and armour keys the squad table files damage under, with the names the pages give them; void shields are in no total
     local CATEGORIES = { total = "Total", melee = "Melee", ranged = "Ranged", other = "Other", boss = "Bosses", dot = "Damage Over Time",
-        dot_bleed = "Bleed", dot_burn = "Burn", dot_soulblaze = "Soulblaze", dot_toxin = "Toxin", dot_other = "Other Damage Over Time" }
+        dot_bleed = "Bleed", dot_burn = "Burn", dot_soulblaze = "Soulblaze", dot_toxin = "Toxin", dot_sanctification = "Sanctification", dot_other = "Other Damage Over Time" }
     local ARMOURS = { unarmored = "Unarmoured", armored = "Flak", resistant = "Unyielding", disgustingly_resilient = "Infested",
         super_armor = "Carapace", berserker = "Maniac", unknown = "Unknown" }
-    -- as the pages name them (io_overview's class_names)
-    local CLASSES = { veteran = "Veteran", zealot = "Zealot", psyker = "Psyker", ogryn = "Ogryn", adamant = "Arbitrator", broker = "Hive Scum", cryptic = "Skitarius" }
+    -- as the pages name them
+    local CLASSES = mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/class_names")
     -- who another player is outside the game, which no other mod is given
     local PRIVATE = { steam_id = true, steam_name = true, account_id = true, account = true, friend_name = true }
     local function scrub(v) if type(v) ~= "table" then return end
@@ -940,7 +954,7 @@ do
                 local info = about(m.context)
                 info.victory = victory == true
                 info.saved = saved
-                info.id = self == tracker and saved and now or nil
+                info.id = (self == tracker or self == solo_tracker) and saved and now or nil
                 return info
             end)
         end
@@ -1179,15 +1193,12 @@ do
     local Times
     local function seconds_of(r)
         Times = Times or mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/mission_times")
-        local t = Times.completion(r)
+        -- only a win is re-timed on the basis; a loss keeps its time as saved
+        local t
+        if r.victory then t = Times.clear(r, Times.basis(mod)) else t = Times.completion(r) end
         -- an imported match's estimate is never given here, whatever Imported Matches Count For Records says
-        if t and t.source == Times.ESTIMATE then return nil end
-        if r.victory and t and t.source == "mission_clock" then
-            local marks, boss = r.completion_markers or {}, mod.io_display_options().boss_map_timing
-            local chosen = boss and Times.boss_death(r) or marks.victory_request or marks.victory_transition or marks.win_condition ~= marks.boss_death and marks.win_condition
-            return chosen and Times.marker(r, chosen) or nil
-        end
-        return t and t.seconds or nil
+        if not t or t.source == Times.ESTIMATE then return nil end
+        return t.seconds
     end
 
     -- a finished match as a list shows it, from what the match keeps in memory, so a list of every match reads nothing from disk
@@ -1357,76 +1368,72 @@ local HistoryDeletion=mod:io_dofile("InformationOverload/scripts/mods/Informatio
 -- deleting matches, Reset, Restore and Delete Backups wait while a Power DI import runs, as each would change the history or the backups its batches add to
 local POWERDI_RUNNING="An import from other mods is running. Wait for it to finish or Abort it first."
 local POWERDI_BUSY="Unavailable during import."
+-- SoloPlay's own matches and the Psykhanium's logs, which no backup holds; Match History's main matches go through io_delete_matches
 mod.io_delete_match=function(id,source)
  if not mod.io_current()then return false end
  local solo_id=SoloPlayMatches.id(id);if solo_id then id,source=solo_id,"solo"end
+ if source~="solo"and source~="logs"then return false,"Only SoloPlay matches and Psykhanium logs are deleted here."end
  if mod.io_powerdi_busy and mod.io_powerdi_busy()then return false,POWERDI_RUNNING end
- if tracker.mission or solo_tracker.mission or collectors and collectors:partial_pending()then
+ if busy()then
   return false,"Finish the current mission and resolve any pending result before deleting a match."
  end
- local target=source=="solo"and solo_tracker or source=="logs"and psykhanium_logs or tracker
- local key=source=="solo"and "solo_records_v1"or source=="logs"and "psykhanium_logs_v1"or "lifetime_records_v1"
+ local target=source=="solo"and solo_store or psykhanium_logs
+ local key=source=="solo"and "solo_records_v1"or "psykhanium_logs_v1"
  tracker:finish_blo_trial()
- local updated,baseline=HistoryDeletion.prepare(Records,HistoryRecalculation,target.data,id,history_policy,source=="logs",target==tracker and history_baseline or nil)
- if not updated then return false,baseline end
- local prior=target.data;local old_baseline=history_baseline;local old_friends=friend_summaries
+ local updated,why=HistoryDeletion.prepare(Records,HistoryRecalculation,target.data,id,history_policy,source=="logs")
+ if not updated then return false,why end
+ local prior=target.data
  storage:set(key,updated)
- local psyk_done=target==tracker and psyk.stage(PsykSummary.counted(prior),PsykSummary.counted(updated))
- local forget;if target==tracker then storage:set("history_baseline_v1",baseline);storage:set("friend_summaries_v1",{});forget=HistoryDeletion.remember(storage,prior,updated)end
- local unforget=HistoryDeletion.forget(storage,source=="solo"and "solo"or source=="logs"and "logs"or "lifetime",prior,updated)
- local ok,err=storage:flush()
- if psyk_done then psyk_done(ok)end
- if not ok then
-  storage:set(key,prior);unforget()
-  if target==tracker then storage:set("history_baseline_v1",old_baseline);storage:set("friend_summaries_v1",old_friends);forget()end
-  return false,"The match could not be deleted because saving failed."
- end
+ local unforget=HistoryDeletion.forget(storage,source,prior,updated)
+ local ok=storage:flush()
+ if not ok then storage:set(key,prior);unforget();return false,"The match could not be deleted because saving failed."end
  target.data=updated;target.blo_weapon_trackers={};target.dirty=false
- if target==tracker then
-  history_baseline=baseline;history_rebuilt_sequence=updated.run_sequence or 0;history_policy_dirty=false;segment_checked_sequence=updated.run_sequence or 0
-  friend_summaries={};friend_signature=nil;friend_people=nil;mod.io_friend_stats();storage:flush()
- end
  storage:release_details();return true
 end
 local HistoryImport=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/history_import")
 local Backup=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/statistics_backup")
 do
 local job
-local function busy()
- return tracker.mission or solo_tracker.mission or collectors and collectors:partial_pending()
-end
 -- Match History's Delete: the matches go in one rebuild, and the history they were in is kept as a backup in the same commit
 mod.io_delete_matches=function(ids)
  if not mod.io_current()then return false end
  if mod.io_powerdi_busy and mod.io_powerdi_busy()then return false,POWERDI_RUNNING end
  if busy()then return false,"Finish the current mission and resolve any pending result before deleting matches."end
- -- SoloPlay's matches listed under Private leave SoloPlay's history, which no backup holds
+ -- SoloPlay's matches listed under Private leave SoloPlay's history, which no backup holds; they go first, so a failure there stops the rest
  local solo={};do local kept={};for _,id in ipairs(ids)do local n=SoloPlayMatches.id(id);if n then solo[#solo+1]=n else kept[#kept+1]=id end end;ids=kept end
- if not ids[1]then return mod.io_delete_match(solo,"solo")end
+ if solo[1]then local ok,why=mod.io_delete_match(solo,"solo");if not ids[1]or not ok then return ok,why end end
+ local function failed(why)if solo[1]then return false,"The SoloPlay matches were deleted. "..why end;return false,why end
  tracker:finish_blo_trial()
  local updated,baseline=HistoryDeletion.prepare(Records,HistoryRecalculation,tracker.data,ids,history_policy,false,history_baseline)
- if not updated then return false,baseline end
+ if not updated then return failed(baseline)end
  local prior,old_baseline,old_friends=tracker.data,history_baseline,friend_summaries
  local backup,seq=Backup.deleted(storage,{lifetime=prior},os and os.date and os.date("%Y-%m-%d %H:%M:%S"),ids)
- if backup==nil then return false,seq end
+ if backup==nil then return failed(seq)end
  -- a delete never lowers the counter: the backup holds every number it took, siblings and missing files included
  local hi=0;for _,id in ipairs(ids)do hi=math.max(hi,tonumber(id)or 0)end
  updated.run_sequence=math.max(prior.run_sequence or 0,updated.run_sequence or 0,hi)
  storage:set("lifetime_records_v1",updated)
  local psyk_done=psyk.stage(PsykSummary.counted(prior),PsykSummary.counted(updated))
  storage:set("history_baseline_v1",baseline);storage:set("friend_summaries_v1",{});local forget=HistoryDeletion.remember(storage,prior,updated)
+ -- when each began, so another mod's copy of one never comes back once Delete Backups lets its backup go; a Restore still brings them back
+ local untimed=HistoryDeletion.forget(storage,"deleted",prior,updated)
  local ok=storage:flush()
  if psyk_done then psyk_done(ok)end
  if not ok then
-  storage:unstage();storage:set("lifetime_records_v1",prior);storage:set("history_baseline_v1",old_baseline);storage:set("friend_summaries_v1",old_friends);forget()
-  return false,"The matches could not be deleted because saving failed."
+  storage:unstage();storage:set("lifetime_records_v1",prior);storage:set("history_baseline_v1",old_baseline);storage:set("friend_summaries_v1",old_friends);forget();untimed()
+  return failed(solo[1]and "The other matches could not be deleted because saving failed."or "The matches could not be deleted because saving failed.")
  end
  tracker.data=updated;tracker.blo_weapon_trackers={};tracker.dirty=false
- history_baseline=baseline;history_rebuilt_sequence=updated.run_sequence or 0;history_policy_dirty=false;segment_checked_sequence=updated.run_sequence or 0
+ history_baseline=baseline;segment_checked_sequence=updated.run_sequence or 0
  friend_summaries={};friend_signature=nil;friend_people=nil;mod.io_friend_stats();storage:flush()
  storage:release_details()
- if solo[1]then return mod.io_delete_match(solo,"solo")end
  return true
+end
+-- a player tracked or untracked while a long job ran stays as the player left them, and saves next
+local function keep_tracking(updated)
+ local live=tracker.data;local kept=live~=updated and live.friend_tracking_revision~=updated.friend_tracking_revision
+ if kept then updated.friend_tracking=live.friend_tracking;updated.friend_tracking_revision=live.friend_tracking_revision end
+ return kept
 end
 -- One frame: an import's backup of the history it adds to lands in the same commit as the history with them.
 -- Import I/O Match History passes {merged,n}: its backup names the matches it adds by number.
@@ -1457,10 +1464,8 @@ local function commit(updated,baseline,import)
  -- memory follows the catalog the moment it commits; a held commit does it from inside the save, before the save's next pause
  local followed=false
  local function follow()followed=true
-  -- a player tracked or untracked while a held commit ran over frames stays as the player left them, and saves next
-  local live=tracker.data;local kept=live~=updated and live.friend_tracking_revision~=updated.friend_tracking_revision
-  if kept then updated.friend_tracking=live.friend_tracking;updated.friend_tracking_revision=live.friend_tracking_revision end
-  tracker.data=updated;tracker.blo_weapon_trackers={};tracker.dirty=kept;history_baseline=baseline;history_rebuilt_sequence=updated.run_sequence or 0;history_policy_dirty=false;segment_checked_sequence=updated.run_sequence or 0
+  local kept=keep_tracking(updated)
+  tracker.data=updated;tracker.blo_weapon_trackers={};tracker.dirty=kept;history_baseline=baseline;segment_checked_sequence=updated.run_sequence or 0
   friend_summaries={};friend_signature=nil;friend_people=nil;follow_policy(updated,function()storage:pause(true)end)
  end
  if storage.job and storage.job.hold then storage.job.on_commit=follow end
@@ -1473,37 +1478,34 @@ local function commit(updated,baseline,import)
   if pdi then back(Backup.POWERDI,pdi.known,old_known)end;back("lifetime_records_v1",updated,old);back("history_baseline_v1",baseline,old_baseline);back("friend_summaries_v1",cleared,old_friends);return false,"Statistics could not be saved."end
  if not followed then follow()end
  -- past its catalog commit a held commit stands, so a fault in the tidying after is logged rather than reported as a failure
- local function tidy_up()storage:pause();mod.io_friend_stats();psyk.drop();storage:flush()end
+ -- a tracking change kept by the follow goes in its flush
+ local function tidy_up()storage:pause();if tracker.dirty then storage:set("lifetime_records_v1",tracker.data);tracker.dirty=false end;mod.io_friend_stats();psyk.drop();storage:flush()end
  if storage.job and storage.job.hold then local done,err=storage:try(tidy_up);if not done and mod.info then mod:info("I/O commit: after its catalog committed: %s",tostring(err))end else tidy_up()end
  storage:release_details()
  if pdi or not import then return true end
- return true,Backup.matches(import.n).." imported."
+ return true,Backup.matches(import.n).." imported."..HistoryImport.left_out(import.left)
 end
 local NOTHING_NEW="Nothing new to import."
--- the folder's matches this PC holds in no history or backup, added to a copy of its history; nil when none are new
+-- the folder's matches this PC holds in no history or backup, added to a copy of its history; nil and the files left out when none are new
 local function merge_folder(data,pause)
- local merged,ids,n=HistoryImport.merge(storage,HistoryImport.read(storage,pause),data.run_history,Backup.top(storage,data,history_baseline),pause)
- if not merged then return nil end
+ local folder,left=HistoryImport.read(storage,pause)
+ local merged,ids,n=HistoryImport.merge(storage,folder,data.run_history,Backup.top(storage,data,history_baseline),pause,solo_store.data and solo_store.data.run_history)
+ if not merged then return nil,left end
  local copy={};for k,v in pairs(data)do copy[k]=v end;copy.run_history=merged
- return copy,{merged=ids,n=n}
+ return copy,{merged=ids,n=n,left=left}
 end
 local PowerDI
-mod.io_reconstruct_history=function(import_folder)
+-- Rebuild Statistics; Import I/O Match History runs only over frames, through io_start_history_import
+mod.io_reconstruct_history=function()
  if job then return false,"Import already running."end
  if PowerDI and PowerDI.busy()then return false,POWERDI_BUSY end
  if busy()then return false,"Finish active mission."end
  tracker:finish_blo_trial()
- local added
- local ok,updated,baseline=pcall(function()
-  local data=tracker.data
-  if import_folder then data,added=merge_folder(data);if not data then return nil end end
-  return HistoryImport.rebuild(Records,HistoryRecalculation,data,history_policy,nil,MissionSegments,history_baseline)
- end)
+ local ok,updated,baseline=pcall(HistoryImport.rebuild,Records,HistoryRecalculation,tracker.data,history_policy,MissionSegments,history_baseline)
  if not ok then return false,(tostring(updated):gsub("^.-:%d+: ",""))end
- if not updated then return true,NOTHING_NEW end
- return commit(updated,baseline,added)
+ return commit(updated,baseline)
 end
--- Split Patch Records: after a No to the new patch popup, the new patch's matches move to it and every record is counted again
+-- Split Patch Records: after a No to the new patch popup, the matches from the day it came out move to it and every record is counted again
 local PatchSplit=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/patch_split")
 -- the new patch, the day it came out as Settings names it or nil, and the old patch, while a newer one was answered No
 function mod.io_patch_split_offer()
@@ -1520,22 +1522,12 @@ mod.io_split_patch=function()
  tracker:finish_blo_trial()
  local planned,copy,moved=pcall(PatchSplit.plan,tracker.data,at or PatchSplit.released(new),old,new,Patch.policy(old,new),Patch.older)
  if not planned then return false,(tostring(copy):gsub("^.-:%d+: ",""))end
- local ok,updated,baseline=pcall(HistoryImport.rebuild,Records,HistoryRecalculation,copy,history_policy,nil,MissionSegments,history_baseline)
+ local ok,updated,baseline=pcall(HistoryImport.rebuild,Records,HistoryRecalculation,copy,history_policy,MissionSegments,history_baseline)
  if not ok then return false,(tostring(updated):gsub("^.-:%d+: ",""))end
- -- SoloPlay's own history splits the same way, counted again as its recount at load does
- local splanned,solo_copy,solo_moved=pcall(PatchSplit.plan,solo_tracker.data,at or PatchSplit.released(new),old,new,Patch.policy(old,new),Patch.older)
- if not splanned then return false,(tostring(solo_copy):gsub("^.-:%d+: ",""))end
- solo_copy.history_patch_carries=solo_tracker.data.history_patch_carries
- local solo_updated
- if solo_moved>0 then solo_copy.history_policy_revision=(solo_copy.history_policy_revision or 0)+1
-  local sok,built=pcall(HistoryRecalculation.rebuild,Records,HistoryRecalculation.legacy(Records,nil),solo_copy,history_policy,true)
-  if not sok then return false,(tostring(built):gsub("^.-:%d+: ",""))end;solo_updated=built end
  local done,why=commit(updated,baseline)
  if not done then return false,why end
- -- SoloPlay's split is saved before the patch group moves on, so a quit straight after cannot leave it behind
- if solo_updated then solo_tracker.data=solo_updated;solo_tracker.blo_weapon_trackers={};mod.io_data_set("solo_records_v1",solo_updated,false);solo_tracker.dirty=false;if storage and storage.flush then storage:flush()end end
  patch_control.take(new)
- return true,moved+solo_moved
+ return true,moved
 end
 local function now()return slow_trace.start()or 0 end
 local function begin(started)
@@ -1545,11 +1537,11 @@ local function begin(started)
  active.thread=coroutine.create(function()
   local function pause()if now()-active.slice_start>=3 then coroutine.yield()end end
   local copy,added=merge_folder(data,pause)
-  if not copy then return nil end
+  if not copy then active.left=added;return nil end
   active.added,active.matches=added,added.n
   active.stage="rebuild"
   coroutine.yield()
-  return HistoryImport.rebuild(Records,HistoryRecalculation,copy,active.policy,nil,MissionSegments,history_baseline,pause)
+  return HistoryImport.rebuild(Records,HistoryRecalculation,copy,active.policy,MissionSegments,history_baseline,pause)
  end)
  return active
 end
@@ -1585,11 +1577,9 @@ mod.io_step_history_import=function()
  local save_ms=0
  if ok and not updated then
   mod:info("Match History Import: complete, nothing new, %d slices, read %.1f ms, elapsed %.1f ms",active.slices,active.read,now()-active.started)
-  mod.io_notify(NOTHING_NEW);return
+  mod.io_notify(NOTHING_NEW..HistoryImport.left_out(active.left));return
  end
  if ok then
-  -- a player tracked or untracked while it ran stays as the player left them
-  updated.friend_tracking=HistoryRecalculation.clone(tracker.data.friend_tracking);updated.friend_tracking_revision=tracker.data.friend_tracking_revision
   local began=now()
   ok,updated=commit(updated,baseline,active.added)
   save_ms=now()-began
@@ -1614,11 +1604,11 @@ end
 PowerDI=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/power_di_import")({storage=storage,Backup=Backup,
  data=function()return tracker.data end,baseline=function()return history_baseline end,
  -- SoloPlay's matches, so another mod's copy of one I/O already has is not brought in
- solo=function()return solo_tracker.data end,
+ solo=function()return solo_store.data end,
  current=function(d)while replayed[d]and d~=tracker.data do d=replayed[d]end;return d end,
  busy=busy,other=function()return job~=nil end,idle=function()return rebuild_job==nil end,
  enabled=function()return mod:is_enabled()end,policy=function()return history_policy end,
- trim=function(run)Records.trim_saved(run)end,
+ trim=Saved.trim,
  -- the game's save folder, where Power DI's files sit, opened read-only to see which are still there; nil where it cannot be reached
  save_folder=function()local lua=Mods and Mods.lua;local io,os=lua and lua.io,lua and lua.os;local app=os and os.getenv and os.getenv("APPDATA")
   if not io or not io.open or type(app)~="string"or app==""then return nil end;local dir=app:gsub("\\","/").."/Fatshark/Darktide/"
@@ -1627,12 +1617,7 @@ PowerDI=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/powe
  saves={list=function()local a=storage.a;return a and a.list_other and a.list_other()or {}end,read=function(path,limit)local a=storage.a;return a and a.read_other and a.read_other(path,limit)or nil end},
  -- the player's own account, which tells their figures from their teammates' in Scores and Scoreboard saves
  account=function()local ok,id=pcall(function()local p=Managers.player:local_player(1);return p and p:account_id()end);return ok and id or nil end,
- rebuild=function(d,pause)
-  local updated,baseline=HistoryImport.rebuild(Records,HistoryRecalculation,d,history_policy,nil,MissionSegments,history_baseline,pause)
-  -- a player tracked or untracked while it ran stays as the player left them
-  updated.friend_tracking=HistoryRecalculation.clone(tracker.data.friend_tracking);updated.friend_tracking_revision=tracker.data.friend_tracking_revision
-  return updated,baseline
- end,
+ rebuild=function(d,pause)return HistoryImport.rebuild(Records,HistoryRecalculation,d,history_policy,MissionSegments,history_baseline,pause)end,
  commit=commit,notify=function(text)mod.io_notify(text)end,now=now,
  -- the same commit as a held storage job, stepped a few milliseconds a frame by the import, which is told what it wrote for the imported matches
  commit_begin=function(updated,baseline,import)local h={data=updated}
@@ -1652,44 +1637,172 @@ mod.io_powerdi_dismiss=PowerDI.dismiss
 mod.io_powerdi_leave=PowerDI.leave
 mod.io_step_powerdi=PowerDI.step
 mod.io_powerdi_release=PowerDI.release
+-- SoloPlay's own matches move into the main history once, in the Mourningstar with nothing else saving or reading the history: a held save a
+-- few milliseconds a frame, each match's file copied a part at a time into the main history's folder. They go up to SoloMove.BATCH a commit,
+-- the next batch on a later frame, so what a save holds never grows with the history; the first batch keeps the two histories as a backup in
+-- its commit and each later one adds its numbers to it, so one Restore undoes the whole move. A crash between batches leaves the rest in
+-- SoloPlay's history, moved at the next launch. The statistics count them in the hub's own rebuild after.
+local SoloMove=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/solo_move")
+local moving,move_tries,move_off,move_counted
+-- a match whose file is there but cannot be copied stays in SoloPlay's own history, out of the move
+local move_skip=setmetatable({},{__mode="k"})
+local function move_solo(h)
+ local old,old_solo=tracker.data,solo_store.data
+ local was=storage:get(SoloMove.MOVING)
+ local plan=SoloMove.plan(old_solo,Backup.top(storage,old,history_baseline),move_skip)
+ local n=#plan.runs;local total=(type(was)=="table"and tonumber(was.moved)or 0)+n
+ local backup=n>0 and type(was)=="table"and Backup.solo_more(storage,was,plan.ids,n)or nil
+ if n>0 and not backup then local err;local lost={}
+  for _,list in ipairs({storage.manifest.missing or {},storage.skipped or {}})do for _,r in ipairs(list)do if r.key=="solo_records_v1"and r.match then lost[#lost+1]=r end end end
+  backup,err=Backup.solo(storage,{lifetime=old,solo=old_solo},os and os.date and os.date("%Y-%m-%d %H:%M:%S"),plan.ids,n)
+  if not backup then return false,err end
+  -- a SoloPlay match left behind missing stays on SoloPlay's own missing list, so it comes back there if its file does
+  if lost[1]then storage.staged_missing=lost end
+ end
+ h.from={};for _,run in ipairs(plan.runs)do local mt=getmetatable(run);h.from[run]=mt and mt.io_file and mt.io_file()end
+ -- what it set goes back, but not what something else set meanwhile
+ local undo,updated,rest,mark,step,waits
+ local function back(key,mine,before)if mine~=nil and storage:get(key)==mine then storage:set(key,before)end end
+ h.back=function()if h.followed then return end;storage:unstage();if undo then undo()end
+  back("lifetime_records_v1",updated,old);back("solo_records_v1",rest,old_solo);back(SoloMove.KEY,mark,nil)
+  if step then back(SoloMove.MOVING,step,was)elseif plan.last and was~=nil and storage:get(SoloMove.MOVING)==nil then storage:set(SoloMove.MOVING,was)end
+  if waits~=nil and storage:get(SoloMove.WAITS)==nil then storage:set(SoloMove.WAITS,waits)end
+ end
+ undo=SoloMove.apply(plan)
+ updated=old;rest=old_solo
+ if n>0 then
+  updated={};for k,v in pairs(old)do updated[k]=v end
+  updated.run_history=SoloMove.history(old,plan,HistoryImport.order);updated.run_sequence=math.max(old.run_sequence or 0,plan.top)
+  -- a SoloPlay match moved in after Split Patch Records goes to the patch the split gave its like
+  local splits={};for _,e in ipairs(old.history_patch_carries or {})do if type(e)=="table"and e.split then splits[#splits+1]=e end end
+  if splits[1]then local Split=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/patch_split");local moving={};for _,r in ipairs(plan.runs)do moving[r]=true end
+   for i,r in ipairs(updated.run_history)do if moving[r]then local ok,x=pcall(function()local y=r;for _,e in ipairs(splits)do y=Split.again(y,e,Patch.older)end;return y end);if ok then updated.run_history[i]=x end end end end
+  updated.history_policy_revision=(old.history_policy_revision or 0)+1;updated.history_cache_rebuild_required=true
+  local taken={};for _,run in ipairs(plan.runs)do taken[run]=true end
+  local left={};for _,run in ipairs(old_solo.run_history)do if not taken[run]then left[#left+1]=run end end
+  if left[1]then rest={};for k,v in pairs(old_solo)do rest[k]=v end;rest.run_history=left
+  else rest=Records.new().data;rest.run_history={};rest.run_sequence=old_solo.run_sequence;rest.private_mode_v1=true;rest.counted_entries=3 end
+  storage:set("lifetime_records_v1",updated);storage:set("solo_records_v1",rest)
+ end
+ -- marked done only with the last batch; until then the mark names the backup the later batches add to
+ if plan.last then mark={moved=total};storage:set(SoloMove.KEY,mark);if was~=nil then storage:set(SoloMove.MOVING,nil)end
+  waits=storage:get(SoloMove.WAITS);if waits~=nil then storage:set(SoloMove.WAITS,nil)end
+ else step={made=backup.made,first=backup.merged[1],moved=total};storage:set(SoloMove.MOVING,step)end
+ -- memory follows the catalog from inside the save, the moment it commits
+ local function follow()h.followed=true
+  if n==0 then return end
+  local kept=keep_tracking(updated)
+  tracker.data=updated;tracker.blo_weapon_trackers={};tracker.dirty=kept;solo_store.data=rest;solo_store.blo_weapon_trackers={};solo_store.dirty=false
+  friend_signature=nil;friend_people=nil;follow_policy(updated,function()storage:pause(true)end)
+ end
+ -- every match moved has its own file in the main history before anything commits, or nothing does
+ storage.job.check=function(manifest)
+  local e=manifest.entries.lifetime_records_v1;local file={};for _,d in ipairs(e and e.history or {})do file[d.id]=d.file end
+  local bad={};for _,run in ipairs(plan.runs)do local f=file[run.id];if not f or f==h.from[run]then bad[#bad+1]=run end end
+  if bad[1]then h.bad=bad;return false,"A SoloPlay match file could not be copied."end;return true
+ end
+ storage.job.on_commit=follow
+ local ok=storage:flush()
+ storage.job.on_commit=nil;storage.job.check=nil
+ if not (ok or h.followed)then return false,"Statistics could not be saved."end
+ if not h.followed then follow()end
+ storage:release_details();h.n=n;h.last=plan.last;return true
+end
+mod.io_step_solo_move=function()
+ local h=moving
+ if h then
+  if not h.done and storage.job==h.job then
+   -- a mission, the panel opened or I/O switched off stops it: before its commit nothing changed, past it the move stands
+   if not mod:is_enabled()or busy()or mod.io_view_open or mod.io_confirm_open and mod.io_confirm_open()then storage:settle()else storage:step(.003)end
+   if not h.done and storage.job==h.job then return end
+  end
+  moving=nil
+  if h.ok then if mod.info then mod:info("I/O moved %d older SoloPlay matches into Match History",h.n or 0)end;return end
+  -- a file there that could not be copied is left out and the rest go on the next frame; one not there waits for the next launch
+  local skipped,gone=false,false
+  for _,run in ipairs(h.bad or {})do local f=h.from and h.from[run];if f and storage.a.read(f)then move_skip[run]=true;skipped=true else gone=true end end
+  if mod.info then mod:info("I/O SoloPlay move not saved: %s",tostring(h.err))end
+  if skipped and not gone then return end
+  -- stopped by a save or a mission it is tried again; a save that failed waits for the next launch
+  move_tries=(move_tries or 0)+1;if not h.job.abort or move_tries>=3 then move_off=true end
+  return
+ end
+ -- the mark is done when the catalog lists it, though its file could not be read this launch, so a Restore since is never undone
+ if move_off or not SoloMove.due(solo_store.data,storage:get(SoloMove.KEY)or storage.manifest and storage.manifest.entries[SoloMove.KEY])then return end
+ -- and a move part done whose mark the catalog lists but this launch could not read waits, or it would start a second backup
+ if storage.manifest and storage.manifest.entries[SoloMove.MOVING]and storage:get(SoloMove.MOVING)==nil and not storage.dirty[SoloMove.MOVING]then return end
+ -- between its batches the next goes on before the rebuild, which starts again on the history it saves
+ local between=storage:get(SoloMove.MOVING)~=nil
+ if not mod:is_enabled()or not hub_ready()or hub_wait<3 or mod.io_view_open or busy()or (rebuild_job or prepare_job)and not between or job or PowerDI.busy()
+  or mod.io_confirm_open and mod.io_confirm_open()or not storage.ready or not storage.stash or storage.job or storage.journal_active then return end
+ -- nor on a launch that could not read every SoloPlay match, as one left out would stay behind: one skipped, or one an earlier launch
+ -- missed that is still not back; one missing on three launches stays in SoloPlay's own history, as one cut short does, and the rest move
+ local gone,held={}
+ for _,r in ipairs(storage.skipped or {})do if r.key=="solo_records_v1"and r.file then gone[r.file]=true end end
+ for _,r in ipairs(storage.manifest and storage.manifest.missing or {})do if r.key=="solo_records_v1"and r.file then
+  if not held then held={};for _,run in ipairs(solo_store.data.run_history)do local mt=getmetatable(run);if mt and mt.io_file then held[mt.io_file()]=true end end end
+  if not held[r.file]then gone[r.file]=true end end end
+ if next(gone)then local seen=storage:get(SoloMove.WAITS);seen=type(seen)=="table"and seen or {}
+  if not move_counted then move_counted=true;local n={};for f,c in pairs(seen)do n[f]=c end;for f in pairs(gone)do n[f]=(tonumber(n[f])or 0)+1 end;storage:set(SoloMove.WAITS,n);seen=n end
+  for f in pairs(gone)do if (tonumber(seen[f])or 0)<3 then return end end
+ end
+ h={};moving=h
+ -- one not saved is put back before the save that stopped it goes on
+ h.job=storage:hold(function()local ok,done,err=storage:try(move_solo,h);h.ok=ok and done==true;h.err=ok and err or done;if not h.ok and h.back then h.back()end;h.done=true end)
+end
 end
 mod.dashboard_model=part("Dashboard",function()return mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/dashboard_model")end)
 part("Views",function()mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/io_register")(mod)end)
 
 local reset_popup_token
+-- the hub and the Psykhanium allow it
 local function reset_allowed()
-    local manager=Managers.state and Managers.state.mission
-    local name=manager and manager:mission_name()
-    local mission=name and Missions[name]
-    if name and not (mission and mission.is_hub) and not name:find("training") and not name:find("shooting_range") then
-        mod.io_notify("Return to the hub.");return false
-    end
+    local kind=classify()
+    if kind~="hub" and kind~="training" then mod.io_notify("Return to the hub.");return false end
     return true
+end
+-- the backups a confirm was built on, so one confirmed after they changed does nothing rather than act on others than it named
+local function backups_seen()
+    local list=storage.backups and storage:backups()or {};local b=list[#list]or {}
+    return table.concat({#list,tostring(b.made),tostring(b.folder),tostring(b.matches),#(b.merged or {}),#(b.powerdi or {}),#(b.deleted or {}),tostring(b.solo_moved)},"|")
+end
+-- the SoloPlay move waits while one is up; one the game took down without an answer, as a mission starting does, is up no more
+local function popup_up(id)
+    local ui=Managers.ui;if id==nil or not (ui and ui.active_popups)then return true end
+    for _,p in pairs(ui:active_popups()or {})do if type(p)=="table"and p.id==id then return true end end
+    return false
+end
+mod.io_confirm_open=function()
+    if reset_popup_token and not popup_up(reset_popup_token.id)then reset_popup_token=nil end
+    return reset_popup_token~=nil
 end
 local function confirm(title,body,label,fn)
     if not reset_allowed() then return end
     local event=Managers.event
     if not event then mod.io_notify("Confirmation unavailable.");return end
     local token={};reset_popup_token=token
+    local seen=backups_seen()
     event:trigger("event_show_ui_popup",{title_text_unlocalized="Information Overload: "..title,description_text_unlocalized=body,options={
-        {text=label,no_localization=true,close_on_pressed=true,callback=function()if not mod.io_current()or reset_popup_token~=token or not reset_allowed() then return end;reset_popup_token=nil;fn()end},
+        {text=label,no_localization=true,close_on_pressed=true,callback=function()if not mod.io_current()or reset_popup_token~=token then return end;reset_popup_token=nil;if not reset_allowed()then return end
+            if backups_seen()~=seen then mod.io_notify("The backups changed while this was open, so nothing was done.");return end
+            fn()end},
         {text="Cancel",no_localization=true,close_on_pressed=true,hotkey="back",callback=function() if reset_popup_token==token then reset_popup_token=nil end end},
-    }})
+    }},function(id)token.id=id end)
 end
-local function statistics()return {lifetime=tracker.data,solo=solo_tracker.data,logs=psykhanium_logs.data,baseline=history_baseline,friends=friend_summaries}end
+local function statistics()return {lifetime=tracker.data,solo=solo_store.data,logs=psykhanium_logs.data,baseline=history_baseline,friends=friend_summaries}end
 mod.io_backups=function()return storage.backups and storage:backups()or {}end
 mod.io_request_reset=function()
     if mod.io_powerdi_busy and mod.io_powerdi_busy()then mod.io_notify(POWERDI_BUSY);return end
-    confirm("Reset Statistics","Move all saved Information Overload statistics across every patch, character and weapon into a backup? Settings are kept.\n\nRestore Latest Backup in Settings › Data brings them back.","Yes, reset",function()
+    confirm("Reset Statistics","Move all saved Information Overload statistics across every patch, character and weapon into a backup? Settings are kept.\n\nRestore Latest Backup in Settings › Data brings them back.","Yes, Reset",function()
         if mod.io_powerdi_busy and mod.io_powerdi_busy()then mod.io_notify(POWERDI_BUSY);return end
         boundary();if collectors then collectors:forget_partial()end
         local fresh,err=Backup.reset(storage,Records,HistoryRecalculation,statistics(),os and os.date and os.date("%Y-%m-%d %H:%M:%S"))
         if not fresh then mod.io_notify(err);return end
-        tracker=fresh.lifetime;history_baseline=fresh.baseline;history_rebuilt_sequence=tracker.data.run_sequence or 0;history_policy_dirty=false;friend_summaries={};friend_signature=nil;lifetime_tracker=tracker;mod.records=tracker
-        solo_tracker=fresh.solo;psykhanium_logs=fresh.logs
+        tracker=fresh.lifetime;history_baseline=fresh.baseline;friend_summaries={};friend_signature=nil;mod.records=tracker
+        solo_store=fresh.solo;psykhanium_logs=fresh.logs
         psykhanium_session,psykhanium_manager=nil,nil
         psyk.drop();save(true)
-        mod.io_notify(fresh.kept and "Stats moves to backup." or "No statistics to backup.")
+        mod.io_notify(fresh.kept and "Stats moved to backup." or "No statistics to back up.")
     end)
 end
 -- matches played on this PC since a backup was made, which restoring it keeps
@@ -1716,18 +1829,20 @@ end
 mod.io_restore_effect=function(list,all)
     -- a backup a Power DI import made takes the matches it imported back out
     -- and one Import I/O Match History made takes the matches it added back out
-    local taken,added,gone=0,0,0;for i=all and 1 or #list,#list do taken=taken+#(list[i].powerdi or {});added=added+(list[i].added or 0);gone=gone+#(list[i].deleted or {})end
+    local taken,added,gone,solo=0,0,0,0;for i=all and 1 or #list,#list do taken=taken+#(list[i].powerdi or {});added=added+(list[i].added or 0);gone=gone+#(list[i].deleted or {});solo=solo+(list[i].solo_moved or 0)end
     local out=taken>0 and added>0 and "The matches imported from other mods and added from the Import folder are"or taken>0 and (taken==1 and "The match imported from other mods is"or "The "..taken.." matches imported from other mods are")
      or added>0 and (added==1 and "The match added from the Import folder is"or "The "..added.." matches added from the Import folder are")
     -- and one Match History's Delete made brings the deleted matches back
     local back=gone>0 and (gone==1 and "The deleted match comes back"or "The "..gone.." deleted matches come back")
-    return out and out.." taken back out"..(back and ", "..back:sub(1,1):lower()..back:sub(2)or "")..", matches played since are kept."
-     or back and back..", matches played since are kept."or "Matches played since the reset are kept."
+    -- and the one made as SoloPlay's older matches moved puts them back where they count nothing
+    local moved=solo>0 and (solo==1 and "The older SoloPlay match counts nothing again"or "The "..solo.." older SoloPlay matches count nothing again")
+    local parts={};if out then parts[1]=out.." taken back out"end;for _,s in ipairs({back or false,moved or false})do if s then parts[#parts+1]=parts[1]and s:sub(1,1):lower()..s:sub(2)or s end end
+    return parts[1]and table.concat(parts,", ")..", matches played since are kept."or "Matches played since the reset are kept."
 end
 mod.io_request_restore=function(all)
     if mod.io_powerdi_busy and mod.io_powerdi_busy()then mod.io_notify(POWERDI_BUSY);return end
     local list=mod.io_backups();if not list[1]then mod.io_notify("No backups to restore.");return end
-    if tracker.mission or solo_tracker.mission or collectors and collectors:partial_pending()then mod.io_notify("Finish active mission.");return end
+    if busy()then mod.io_notify("Finish active mission.");return end
     local body="Bring back "..Backup.describe(list,all).."?\n"..mod.io_restore_effect(list,all)
     confirm(all and #list>1 and "Restore All Backups"or "Restore Latest Backup",body.."\nStatistics are rebuilt from all of them.","Restore",function()
         if mod.io_powerdi_busy and mod.io_powerdi_busy()then mod.io_notify(POWERDI_BUSY);return end
@@ -1736,8 +1851,8 @@ mod.io_request_restore=function(all)
         if storage.settle then storage:settle()end
         local merged,brought=Backup.restore(storage,{R=Records,H=HistoryRecalculation,M=MissionSegments,I=HistoryImport,split=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/patch_split"),older=Patch.older},history_policy,statistics(),all)
         if not merged then mod.io_notify(brought);return end
-        tracker.data=merged.lifetime;follow_policy(tracker.data);tracker.blo_weapon_trackers={};tracker.dirty=false;solo_tracker.data=merged.solo;solo_tracker.blo_weapon_trackers={};solo_tracker.dirty=false;psykhanium_logs.data=merged.logs;psykhanium_logs.dirty=false
-        history_baseline=merged.baseline;history_rebuilt_sequence=merged.lifetime.run_sequence or 0;history_policy_dirty=false;segment_checked_sequence=history_rebuilt_sequence
+        tracker.data=merged.lifetime;follow_policy(tracker.data);tracker.blo_weapon_trackers={};tracker.dirty=false;solo_store.data=merged.solo;solo_store.blo_weapon_trackers={};solo_store.dirty=false;psykhanium_logs.data=merged.logs;psykhanium_logs.dirty=false
+        history_baseline=merged.baseline;segment_checked_sequence=merged.lifetime.run_sequence or 0
         friend_summaries={};friend_signature=nil;friend_people=nil;mod.io_friend_stats();psyk.drop();storage:flush();storage:release_details()
         mod.io_notify("Backup restored.")
     end)
@@ -1745,7 +1860,7 @@ end
 mod.io_request_delete_backups=function()
     if mod.io_powerdi_busy and mod.io_powerdi_busy()then mod.io_notify(POWERDI_BUSY);return end
     local list=mod.io_backups();if not list[1]then mod.io_notify("No backups to delete.");return end
-    confirm("Delete Backups","Delete "..(#list==1 and "the backup"or "all "..#list.." backups").." for good? Your current statistics are kept.\n\nThis cannot be undone.","Yes, delete",function()
+    confirm("Delete Backups","Delete "..(#list==1 and "the backup"or "all "..#list.." backups").." for good? Your current statistics are kept.\n\nThis cannot be undone.","Yes, Delete",function()
         if mod.io_powerdi_busy and mod.io_powerdi_busy()then mod.io_notify(POWERDI_BUSY);return end
         local ok,err=Backup.delete(storage,tracker.data.run_history);mod.io_notify(ok and "Backups deleted." or err)
     end)
@@ -1772,7 +1887,7 @@ local AnalysisExport=mod:io_dofile("InformationOverload/scripts/mods/Information
 mod:command("io_analysis_export","Export accepted Match History and observed measurements",function()
  local runs=tracker.data.run_history or {}
  local export=AnalysisExport.build(runs)
- if mod.io_api and mod.io_api.tracker then local live=mod.io_api.tracker().mission;if live and (live.measurements or live.experimental) then export.live_observation=AnalysisExport.live(live.measurements or live.experimental,live.context);export.live_observation.combat_timeline=live.combat_timeline end end
+ if mod.io_api and mod.io_api.tracker then local live=mod.io_api.tracker().mission;if live and live.measurements then export.live_observation=AnalysisExport.live(live.measurements,live.context);export.live_observation.combat_timeline=live.combat_timeline end end
  local a=storage.a;if storage.unavailable or not a then mod:echo("Measurements export failed: saving is off.");return end
  local stem="exports/playstyle-"..tostring(os.time());local path=stem..".json";local index=1;while a.read(path)do path=stem.."-"..index..".json";index=index+1 end
  a.failure=nil;local ok=a.write(path,a.json.encode(export));if ok then mod:echo("Measurements export saved: InformationOverload/%s",path)else mod:echo("Measurements export failed: %s",a.failure or "could not write "..path)end
@@ -1782,12 +1897,13 @@ mod:command("io_intro", "Play the first-open intro and the End Screen tip again"
     mod:echo("The intro plays the next time Information Overload opens, and I/O's tip shows on the next End Screen.")
 end)
 mod:command("io_help", "List the available Information Overload commands", function()
-    mod:echo("/io_dashboard - open or close the dashboard")
-    mod:echo("/io_reset - move all saved statistics into a backup, after a confirmation")
-    mod:echo("/io_restore - bring back the latest backup, after a confirmation")
-    mod:echo("/io_intro - play the intro again the next time it opens")
-    mod:echo("/io_analysis_export - export Match History and observed measurements")
-    mod:echo("/io_help - show this list")
+    mod:echo("/io - open or close Information Overload.")
+    mod:echo("/io_dashboard - open or close the dashboard.")
+    mod:echo("/io_reset - move all saved statistics into a backup, after a confirmation.")
+    mod:echo("/io_restore - bring back the latest backup, after a confirmation.")
+    mod:echo("/io_intro - play the intro and the End Screen tip again.")
+    mod:echo("/io_analysis_export - export Match History and observed measurements.")
+    mod:echo("/io_help - show this list.")
     mod:echo("A match you don't want counted can be deleted from Match History.")
 end)
 
@@ -1798,8 +1914,8 @@ mod.io_manual_time_allowed=function(run)
   and not MissionTimes.backend(run)and (run.completion_time==nil or run.completion_time.source=="manual"or run.completion_time.source==MissionTimes.ESTIMATE)or false
 end
 mod.io_offer_manual_time=function(id,done)
- local popup_id;local error_text="Enter the full mission completion time as minutes:seconds, for example 18:42."
- local context={title_text_unlocalized="Havoc 40 completion time",description_text_unlocalized=error_text,options={
+ local popup_id;local error_text=""
+ local context={title_text_unlocalized="Havoc 40 Completion Time",description_text_unlocalized="Enter the full mission completion time as minutes:seconds, for example 18:42.",options={
   {template_type="terminal_input_field",keyboard_title="loc_popup_button_confirm",max_length=8,width=512},
   {template_type="text",no_localization=true,update=function()return error_text,Color.text_default(255,true)end},
   {text="Save Time",no_localization=true,callback=function(text)

@@ -2,8 +2,8 @@
 -- class only: every pick the character's points allow, from the top of the tree down, the rest left out; its gear is the character's own.
 local B={}
 local function game(path)local ok,m=pcall(require,path);return ok and type(m)=="table"and m or nil end
-local CLASS={veteran="Veteran",zealot="Zealot",psyker="Psyker",ogryn="Ogryn",adamant="Arbitrator",broker="Hive Scum",cryptic="Skitarius"}
-function B.class_name(arch)return CLASS[arch]or tostring(arch or "")end
+local names=get_mod("information_overload"):io_dofile("InformationOverload/scripts/mods/InformationOverload/class_names")
+function B.class_name(arch)return names[arch]or tostring(arch or "")end
 -- the picks kept from want (widget name to points) within budget: the start's way down, top first, a node taken only once the links it
 -- needs are taken (all of them where the node asks, else one) and enough points are spent, a pick costing its points times the node's cost
 -- (the Stimm Lab's run 1 to 5); budget nil keeps every pick that links up
@@ -49,7 +49,8 @@ function B.check(snap)
  local pm=Managers and Managers.player;local player=pm and pm:local_player(1);local profile=player and player:profile()
  if not P or not profile or not profile.archetype then return nil,"Copy Build works once your character is loaded."end
  if snap.archetype and snap.archetype~=profile.archetype.name then
-  return nil,"This is a "..B.class_name(snap.archetype).." build. Switch to a "..B.class_name(snap.archetype).." to copy it."end
+  local n=B.class_name(snap.archetype);n=(n:find("^[AEIOU]")and "an "or "a ")..n
+  return nil,"This is "..n.." build. Switch to "..n.." to copy it."end
  -- the game's own limit as it stands now, so a mod that raises it (More Characters And Loadouts sets 12) is followed
  local S=rawget(_G,"ViewElementProfilePresetsSettings")or game("scripts/ui/view_elements/view_element_profile_presets/view_element_profile_presets_settings")
  local max=type(S)=="table"and tonumber(S.max_profile_presets)or 8
@@ -70,10 +71,14 @@ function B.copy(snap)
  local in_main,in_spec,id_main,id_spec={},{},{},{}
  local function index(tree,by,ids)for _,n in ipairs(tree.nodes or {})do by[n.widget_name]=true;if n.type~="start"and n.type~="stat"and n.talent then ids[n.talent]=ids[n.talent]or n.widget_name end end end
  index(main,in_main,id_main);if spec then index(spec,in_spec,id_spec)end
+ -- an Act of Faith goes back in the slot the build listed it under: one named among its blitzes the blitz, any other the ability
+ local blitz,slot={},{}
+ for label in (tostring(snap.blitz or "")..","):gmatch("(.-),")do label=label:match("^%s*(.-)%s*$");if label~=""then blitz[label]=true end end
  for _,t in ipairs(type(snap.talents)=="table"and snap.talents or {})do
   local pts=type(t.rank)=="number"and t.rank>0 and t.rank or 1
   local node=t.node;if not (node and (in_main[node]or in_spec[node]))then node=t.id and (id_main[t.id]or id_spec[t.id])end
   if node and in_main[node]then want_main[node]=pts;total=total+1 elseif node and in_spec[node]then want_spec[node]=pts;total=total+1 end
+  if node and t.name and blitz[t.name]then slot[node]="slot_grenade_ability"end
  end
  if total==0 then return nil,"No talents from this build fit your character's tree."end
  -- each tree within its own points: the talents within the character's talent points, the Stimm Lab within its own; what links up at
@@ -87,6 +92,18 @@ function B.copy(snap)
  if not ok or not id or type(entry)~="table"then return nil,"The preset could not be made."end
  entry.loadout=loadout(profile)
  local okv,version=pcall(TLP.talents_version,profile);if not okv or type(version)~="string"then version=nil end
+ -- since patch 1.14 the game keeps every pick as the talent screen does, {tier=,choice=}, for every class: the choice the index of
+ -- the slot among the node's choices (an Act of Faith), else 0, the node's own; the game's save reads .tier, so a bare number would fail it
+ do
+  local by={};for _,tree in ipairs({main,spec or {}})do for _,x in ipairs(tree.nodes or {})do by[x.widget_name]=x end end
+  local out={}
+  for name,pts in pairs(kept)do local choice,x=0,by[name]
+   if x and type(x.choices)=="table"then local want=slot[name]or "slot_combat_ability"
+    for i,c in ipairs(x.choices)do if type(c)=="table"and c.target_slot==want then choice=i;break end end end
+   out[name]={tier=pts,choice=choice}
+  end
+  kept=out
+ end
  local oks=pcall(P.save_talent_nodes_for_profile_preset,id,kept,version)
  if not oks then pcall(P.remove_profile_preset,id);return nil,"The preset could not be saved, so none was made."end
  return true,n,total,c.count+1,{points=linked-n,unlinked=total-linked}

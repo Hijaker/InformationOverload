@@ -33,7 +33,7 @@ local function partial40(run)local c=run.context or {};return run.full==false an
 function F.counts(run,t)
  if t.source=="backend"then return (run.full==true or partial40(run))and not run.stats_excluded end
  return run.full==true and t.source=="mission_clock"or t.source=="manual"and partial40(run)and not run.stats_excluded
-  or run.full==true and t.source==F.ESTIMATE and not run.stats_excluded and F.estimates_count()
+  or run.full~=false and t.source==F.ESTIMATE and not run.stats_excluded and F.estimates_count()
 end
 -- of one map's clears, one the server timed ranks ahead of one the mission clock or a typed time gave, as their seconds cannot be compared
 function F.faster(a,b)
@@ -48,14 +48,48 @@ function F.boss_death(run)
  return marks.boss_death
 end
 function F.marker(run,n)return type(n)=="number"and math.max(0,n-(run.timing_origin or 0))or nil end
--- Gameplay elapsed through the result (or the last recorded clock on an early leave).
+-- the marker a mission-clock clear is timed to on a basis: the boss's death, else the victory markers; matches saved before the victory
+-- markers keep only the win condition the clock stopped on, which times the boss basis alone when it was the boss death
+function F.clock_marker(run,basis)
+ local marks=run.completion_markers or {}
+ return basis=="boss"and F.boss_death(run)or marks.victory_request or marks.victory_transition or marks.win_condition~=marks.boss_death and marks.win_condition or nil
+end
+function F.clock_seconds(run,basis)return F.marker(run,F.clock_marker(run,basis))end
+-- a run's clear time as every page compares and shows it: a mission-clock time re-timed on the basis, and dropped when no marker times it
+function F.clear(run,basis)
+ local t=F.completion(run)
+ if t and t.source=="mission_clock"then local s=F.clock_seconds(run,basis);return s and {seconds=s,source="mission_clock"}or nil end
+ return t
+end
+-- a won match's clear time on a basis as a number, nil for a loss or a mission clock with no marker for it
+function F.clear_time(run,basis)
+ local t=run.victory and F.clear(run,basis);return t and type(t.seconds)=="number"and t.seconds or nil
+end
+-- a match's length as the End Screen card measures it: a mission-clock time re-timed on the basis unless the match is a loss, nil with no
+-- marker as its clear time is; any other time as saved, and fallback when it has none
+function F.card_seconds(run,basis,fallback)
+ local t=F.completion(run);if not t or type(t.seconds)~="number"then return fallback end
+ if t.source=="mission_clock"and run.victory~=false then return F.clock_seconds(run,basis)end
+ return t.seconds
+end
+-- the basis Boss/Map Timing picks, read from the mod given or the one loaded
+function F.basis(mod)
+ mod=mod or type(get_mod)=="function"and get_mod("information_overload")or nil
+ local o=mod and type(mod.io_display_options)=="function"and mod.io_display_options()or {};return o.boss_map_timing and "boss"or "victory"
+end
+-- a map's zone: its id, or "unknown", and its name, nil when the game does not name it, with whether that name was cut from inside quotes
+local okM,Missions,okZ,Zones
+function F.zone(c)
+ if okM==nil then okM,Missions=pcall(require,"scripts/settings/mission/mission_templates");okZ,Zones=pcall(require,"scripts/settings/zones/zones")end
+ local mission=okM and type(Missions)=="table"and Missions[c.mission_name];local id=type(mission)=="table"and mission.zone_id or "unknown"
+ local z=okZ and type(Zones)=="table"and Zones[id];local key=type(z)=="table"and z.name;if not key then return id end
+ local ok,label=pcall(Localize,key);if not ok or type(label)~="string"or label==key or label:find("<unlocalized",1,true)then return id end
+ local short=label:match('"([^"}]+)"')or label:match('“(.-)”');if short==""then short=nil end;return id,short or label,short~=nil
+end
+-- the mission's length on its clock: to the outro, the result, or the last clock seen on a match left part way, else the server's time
 function F.elapsed(run)
- local origin=run.timing_origin
- local marks,diagnostics=run.completion_markers or {},run.timing_diagnostics or {}
- local ended=(diagnostics.events or {}).end_conditions or {}
- local current=diagnostics.current or {}
- local stop=marks.outro_start or ended.gameplay_seconds or marks.result_notification
-  or run.interrupted and current.gameplay_seconds
+ local origin,marks=run.timing_origin,run.completion_markers or {}
+ local stop=marks.outro_start or marks.end_conditions or marks.result_notification or marks.left
  if type(origin)=="number"and type(stop)=="number"and stop>origin and stop-origin<=86400 then return stop-origin end
  local backend=F.backend(run)
  return backend and backend.seconds
@@ -66,17 +100,13 @@ local function counting(c)
   Private=mod and type(mod.io_dofile)=="function"and mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/private_games")or false end
  return Private and Private.mode(c)or c.mode
 end
+local Counting;local function counted(run,left_out)if not Counting then local P="InformationOverload/scripts/mods/InformationOverload/match_counting";local mod=type(get_mod)=="function"and get_mod("information_overload")or nil;Counting=mod and type(mod.io_dofile)=="function"and mod:io_dofile(P)or dofile(P..".lua")end;return Counting.counted(run,left_out)end
 function F.dkey(c)local d=tostring(c.difficulty);if counting(c)=="private"then return tostring(c.mode)..":"..d end;return d end
 function F.build(history,mode,basis,real)
  local out={};local totals={}
- for _,run in ipairs(history or {})do local c=run.context or {};local t=F.completion(run)
+ for _,run in ipairs(history or {})do local c=run.context or {};local t=F.clear(run,basis)
   if t and t~=run.completion_time then run=setmetatable({completion_time=t},{__index=run})end
-  if t and t.source=="mission_clock"then
-   -- matches saved before the victory markers keep only the win condition the clock stopped on, which times the boss basis alone when it was the boss death
-   local marks=run.completion_markers or {};local chosen=basis=="boss"and F.boss_death(run)or marks.victory_request or marks.victory_transition or marks.win_condition~=marks.boss_death and marks.win_condition
-   if chosen then run=setmetatable({completion_time={seconds=F.marker(run,chosen),source="mission_clock"}},{__index=run});t=run.completion_time else t=nil end
-  end
-  if (real and c.mode or counting(c))==mode and run.victory==true and not run.data_only and not run.discarded and not run.hidden_contributions and not c.training_history_test and t and type(t.seconds)=="number"and t.seconds>0 and t.seconds<=86400 and F.counts(run,t)then
+  if (real and c.mode or counting(c))==mode and run.victory==true and counted(run,true)and t and type(t.seconds)=="number"and t.seconds>0 and t.seconds<=86400 and F.counts(run,t)then
    local difficulty=real and tostring(c.difficulty)or F.dkey(c);local map=c.mission_name
    if map then
     totals[difficulty]=totals[difficulty]or {};out[difficulty]=out[difficulty]or {}

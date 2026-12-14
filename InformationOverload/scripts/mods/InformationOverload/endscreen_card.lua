@@ -9,6 +9,8 @@ local C={world="#18201c",ground="#090d0a",panel="#101611",value="#d8e5cf",body="
  rust="#b8604a",grey="#989898",held="#666666",name="#cccccc",acct="#8f8f8f",white="#ffffff"}
 local F={pb="proxima_nova_bold",pm="proxima_nova_medium",mm="machine_medium"}
 local ICON_EM,ELL,MARGIN=.9,"…",2
+-- the mark for a missing figure, the same as io_overview's dash on every other page
+local DASH="—"
 local FLOOR={label=1,num=.75,game=.85,player=.85,list=1,more=1}
 local ALIGN={start="left",["end"]="right",middle="center"}
 E.C,E.F,E.FLOOR,E.ELL,E.MARGIN=C,F,FLOOR,ELL,MARGIN
@@ -50,7 +52,7 @@ local function fit(s,pref,font,room,policy,syn)
  return {d=cut(s,size,font,room),size=size}
 end
 local function commas(n)
- if n==nil then return "–"end
+ if n==nil then return DASH end
  local neg=n<0;local s=string.format("%.0f",round(abs(n)))
  local i=#s-3
  while i>0 do s=s:sub(1,i)..","..s:sub(i+1);i=i-3 end
@@ -276,7 +278,7 @@ local function header(K,M,G,sel)
  -- a saved match has no portrait, so the name and class move left into its place
  if M.no_portrait then pw=-16 else rect(K,x0,py,pw,ph,C.panel);K.ops[#K.ops].id="portrait";edge(K,x0,py,pw,ph,C.edge,1,2)end
  local nx0,mx0=x0+pw+16,G.armour.x;local colR,ns,ny,nc=G.clock and x0+430 or mx0-28,Z(26),y+46,op.own and C.ownname or C.name
- local lvl=tostring(op.lvl or "–");local lw=W(lvl,ns,F.pb)
+ local lvl=tostring(op.lvl or DASH);local lw=W(lvl,ns,F.pb)
  Tn(K,lvl,F.pb,ns,nc,nx0,ny,"start","num")
  diamond(K,nx0+lw+8,ny-ns*.35,6.5,nc)
  local nx=nx0+lw+22
@@ -296,33 +298,23 @@ local function header(K,M,G,sel)
  rect(K,x0,y+h.h,x1-x0,1,C.frame)
 end
 
--- Weapons, and with the clock off the damage
+-- With the clock off, the damage and weapons row under the header
 local function rowA(K,M,G,sel)
- local op=M.squad[sel];local R=G.hl.x+G.hl.w
- if not G.clock then
-  local a,x=G.a,G.hl.x;local vy,bw=a.y+44,a.wx-40-x
-  T(K,{s=commas(op.dmg),font=F.mm,size=a.dmgSize,fill=C.value,bx=x-2,bw=bw+2,y=vy,policy="num",key="card damage"})
-  rect(K,x,vy+18,bw,7,C.frame,.6,true)
-  rect(K,x,vy+18,bw*min(1,op.share or 0),7,C.sgold,1,true)
-  Tn(K,op.share and round(op.share*100).."% of team's damage"or "–",F.pm,Z(16),C.body,x,vy+44)
-  local wy=a.y+38
-  for _,sl in ipairs({{"melee","Melee"},{"ranged","Ranged"}})do
-   local wpn=op.weapons[sl[1]]
-   if wpn then
-    Tn(K,sl[2],F.pm,Z(15),C.dim,a.wx,wy)
-    wrapText(K,{s=wpn.s,font=F.pm,size=Z(18),fill=C.body,bx=a.wx+76,bw=R-a.wx-76,y=wy,policy="game",syn=wpn.syn,key="weapon "..sl[1]},1,24)
-    wy=wy+34
-   end
-  end
-  return
- end
+ -- with the clock on the header holds the weapons
  if G.clock then return end
- for _,sl in ipairs({{"melee","Melee",G.hl.x,G.armour.x-16},{"ranged","Ranged",G.armour.x,R}})do
+ local op=M.squad[sel];local R=G.hl.x+G.hl.w
+ local a,x=G.a,G.hl.x;local vy,bw=a.y+44,a.wx-40-x
+ T(K,{s=commas(op.dmg),font=F.mm,size=a.dmgSize,fill=C.value,bx=x-2,bw=bw+2,y=vy,policy="num",key="card damage"})
+ rect(K,x,vy+18,bw,7,C.frame,.6,true)
+ rect(K,x,vy+18,bw*min(1,op.share or 0),7,C.sgold,1,true)
+ Tn(K,op.share and round(op.share*100).."% Of Team Damage"or DASH,F.pm,Z(16),C.body,x,vy+44)
+ local wy=a.y+38
+ for _,sl in ipairs({{"melee","Melee"},{"ranged","Ranged"}})do
   local wpn=op.weapons[sl[1]]
   if wpn then
-   local x,r=sl[3],sl[4]
-   local lw=Tn(K,sl[2],F.pm,Z(15),C.dim,x,G.a.y).tw
-   wrapText(K,{s=wpn.s,font=F.pm,size=Z(18),fill=C.body,bx=x+lw+11,bw=r-x-lw-11,y=G.a.y,policy="game",syn=wpn.syn,key="weapon "..sl[1]},1,24)
+   Tn(K,sl[2],F.pm,Z(15),C.dim,a.wx,wy)
+   wrapText(K,{s=wpn.s,font=F.pm,size=Z(18),fill=C.body,bx=a.wx+76,bw=R-a.wx-76,y=wy,policy="game",syn=wpn.syn,key="weapon "..sl[1]},1,24)
+   wy=wy+34
   end
  end
 end
@@ -370,7 +362,8 @@ local function armourBlock(K,M,G,sel)
  if #rows==0 then Tn(K,"No Damage Recorded",F.pm,Z(16),C.dim,x,g.rows0+7);return end
  local barX,barW,pctR,N=x+128,g.w-333,R-126,#rows
  local first=rows[1][2];if first==0 then first=1 end
- local total=0;for _,r in ipairs(rows)do total=total+r[2]end;if total==0 then total=1 end
+ -- out of all the useful damage, as the split below is, since only the top armour types are listed
+ local total,shown=0,0;for i=1,4 do total=total+(op.split[i]or 0)end;for _,r in ipairs(rows)do shown=shown+r[2]end;total=max(total,shown);if total==0 then total=1 end
  local step=N>1 and min(g.step,(g.splitY-16-g.rows0)/(N-1)) or 0
  for i,r in ipairs(rows)do
   local cy=g.rows0+(i-1)*step
@@ -403,25 +396,28 @@ end
 E.avgRow=avgRow
 local function disabledOf(o)return o.disabled.pounces+o.disabled.nets+o.disabled.mutant end
 local function squadAvg(M,sel)
- local op,n=M.squad[sel],#M.squad
+ local op=M.squad[sel]
  local fields={{"Damage",function(o)return o.dmg end,true},{"Kills",function(o)return o.kills end,true},{"Boss Damage",function(o)return o.boss end,true},
   {"Downs",function(o)return o.downs end,false},{"Deaths",function(o)return o.deaths end,false},{"Disabled",disabledOf,false}}
  local out={}
  for i,f in ipairs(fields)do
-  local v,sum=f[2](op),0
-  for _,o in ipairs(M.squad)do sum=sum+f[2](o)end
-  out[i]=avgRow(f[1],v,sum/n,f[3],not f[3])
+  -- a figure the match never kept is left out, and so is the row when it is the operative's own
+  local v,sum,c=f[2](op),0,0
+  for _,o in ipairs(M.squad)do local x=f[2](o);if type(x)=="number"then sum,c=sum+x,c+1 end end
+  if type(v)=="number"then out[#out+1]=avgRow(f[1],v,sum/c,f[3],not f[3])end
  end
  return out
 end
--- damage and kills a minute against the average mission's a minute (a teammate's against the squad's in this mission)
+-- damage and kills a minute against your earlier matches' rate, worked out a match at a time (a teammate's against the squad's mean over this
+-- mission's am minutes)
 local function rateRows(M,rows,am)
  local mins=M.secs/60
- if not (mins>0 and am and am>0)then return rows end
+ if not (mins>0)then return rows end
  local out={}
  for i,r in ipairs(rows)do
-  if (r.l=="Damage" or r.l=="Kills") and isfin(r.v) and isfin(r.mean)then
-   out[i]=merge(avgRow(r.l,r.v/mins,r.mean/am,true,false),{text=r.l=="Kills" and string.format("%.1f",r.v/mins) or commas(r.v/mins)})
+  local mr=r.rate;if mr==nil and am and am>0 and isfin(r.mean)then mr=r.mean/am end
+  if (r.l=="Damage" or r.l=="Kills") and isfin(r.v) and isfin(mr)then
+   out[i]=merge(avgRow(r.l,r.v/mins,mr,true,false),{text=r.l=="Kills" and string.format("%.1f",r.v/mins) or commas(r.v/mins)})
   else out[i]=r end
  end
  return out
@@ -453,19 +449,17 @@ local function avgBlock(K,M,G,sel)
   K.hot[#K.hot+1]={id="avgswitch",x=sx-4,y=g.y-22,w=lw+24,h=30}
   tw=cx+10-g.x
  else tw=Tn(K,"Against Squad Average",F.mm,Z(22),C.value,g.x,g.y).tw end
- -- the bare Mission Time row is left out: I/O's bar under the card holds the time
  local rates=M.secs>0 and (not you or M.avg.n>0)
- local rows={}
- for _,r in ipairs(you and M.avg.rows or squadAvg(M,sel))do if r.l~="Mission Time"then rows[#rows+1]=r end end
+ local rows=you and M.avg.rows or squadAvg(M,sel)
  if rates then
-  local rr=rateRows(M,rows,you and M.avg.mins or M.secs/60);local out={}
+  local rr=rateRows(M,rows,not you and M.secs/60 or nil);local out={}
   for i,r in ipairs(rows)do out[#out+1]=r;if rr[i]~=r then out[#out+1]=merge(rr[i],{l=r.l.." Per Min"})end end
   rows=out
  end
  local asideR,asideL=g.x+g.w,g.x+tw+18
  if you and M.avg.n>0 then run(K,{{s=M.diff.s,font=F.pm,size=Z(15),fill=C.dim,flex=true,policy="game",syn=M.diff.syn,key="avg difficulty"},
   {s=", "..M.avg.n..(M.avg.n==1 and " Mission" or " Missions"),font=F.pm,size=Z(15),fill=C.dim}},asideL,g.y,asideR,"end")end
- if not you then Tn(K,#M.squad.." Operatives",F.pm,Z(15),C.dim,asideR,g.y,"end")end
+ if not you then Tn(K,#M.squad..(#M.squad==1 and " Operative" or " Operatives"),F.pm,Z(15),C.dim,asideR,g.y,"end")end
  -- with the clock on, two columns: damage and kills with their per min, then boss damage, downs, deaths and disabled
  local function idx(l)for i,r in ipairs(rows)do if r.l==l then return i-1 end end;return -1 end
  local c=idx("Boss Damage");if c<1 then c=idx("Downs")end;if c<1 then c=ceil(#rows/2)end
@@ -774,7 +768,7 @@ local function clockStrip(K,M,G,sel)
  local ty=cg.ty
  local tr=Tn(K,"Minute By Minute",F.mm,Z(22),C.value,c.x+24,ty)
  local lead=run(K,{{icon="square",fill=C.sgold,gap=0},{s="Useful Damage",font=F.pm,size=Z(15),fill=C.dim,gap=9},
-  {s=commas(op.dmg),font=F.mm,size=Z(18),fill=C.value,gap=7,policy="num"},
+  {s=commas(op.useful or op.dmg),font=F.mm,size=Z(18),fill=C.value,gap=7,policy="num"},
   {icon="square",fill=C.body,op=.8,gap=24},{s="Kills",font=F.pm,size=Z(15),fill=C.dim,gap=8},
   {s=commas(op.kills),font=F.mm,size=Z(18),fill=C.value,gap=7,policy="num"},
   {s="Per Minute",font=F.pm,size=Z(15),fill=C.dim,gap=24}},tr.tx+tr.tw+40,ty,c.x+round(c.w*.53))
@@ -793,13 +787,12 @@ local function clockStrip(K,M,G,sel)
  end
  rect(K,x0,ax+kh,PW,1,C.frame,.45)
  T(K,{s=kfmt(sc.kmax),font=F.pm,size=Z(14),fill=C.dim,align="end",bx=c.x+4,bw=x0-8-c.x-4,y=ax+kh+5.5,policy="num",key="clock kills scale"})
- local n=cg.nmin;local gap,hov=PW/n>14 and 2 or 1.5,K.hover
+ local n=cg.nmin;local gap=PW/n>14 and 2 or 1.5
  -- markers sit inside the minutes, so their hits go in ahead of them to win the hover
  local h0,ne=#K.hot,0
  for k=0,n-1 do
   local a,b=X(k*60),X(min(M.secs,(k+1)*60));local bw=max(1.5,b-a-gap)
   K.mins[k+1]=#K.ops+1
-  if hov and hov.kind=="minute" and hov.i==k+1 then rect(K,a,cg.bandTop-4,b-a,dh+kh+8,C.value,.07)end
   local dv,kv=op.minutes.dmg[k+1] or 0,op.minutes.kills[k+1] or 0
   local h=dh*min(1,dv/sc.dmax);if h>0 then rect(K,a+gap/2,ax-h,bw,h,C.sgold,1,true)end
   local hk=kh*min(1,kv/sc.kmax);if hk>0 then rect(K,a+gap/2,ax+1,bw,hk,C.body,.8,true)end
@@ -955,7 +948,7 @@ local function plates(K,M,G,sel)
   if on then rect(K,x0+2,TY+2,PW-4,4,C.sgold,1,true)end
   local dy=TY+44+NH+shift
   run(K,{{s=commas(op.dmg),font=F.mm,size=Z(28),fill=(op.dmg==top.dmg and top.dmg>0) and C.sgold or C.value,policy="num",key="plate damage"},
-   {s=op.share and round(op.share*100).."% of team's damage"or "–",font=F.pm,size=Z(15),fill=C.body,gap=13}},x0+14,dy,x0+PW-14)
+   {s=op.share and round(op.share*100).."% Of Team Damage"or DASH,font=F.pm,size=Z(15),fill=C.body,gap=13}},x0+14,dy,x0+PW-14)
   local cw=W(op.cls,Z(13),F.pm)
   T(K,{s=op.name.s,font=F.pb,size=Z(16),fill=op.own and C.ownname or C.name,bx=x0+14,bw=PW-28-cw-12,y=TY+23+shift,policy="player",syn=op.name.syn,key="plate name"})
   Tn(K,op.cls,F.pm,Z(13),C.dim,x0+PW-14,TY+23+shift,"end","game",{key="plate class"})
@@ -984,7 +977,7 @@ local function readout(K,M,G,sel,hover,anchor)
  local lines={}
  if hover.kind=="minute"then
   local op,k=M.squad[sel],hover.i-1;local a,b=k*60,min(M.secs,(k+1)*60)
-  lines[#lines+1]={{s=clock(a).."–"..clock(b),font=F.mm,size=Z(16),fill=C.dgold,policy="num"}}
+  lines[#lines+1]={{s=clock(a).." To "..clock(b),font=F.mm,size=Z(16),fill=C.dgold,policy="num"}}
   lines[#lines+1]={{s="Useful Damage",font=F.pm,size=Z(15),fill=C.dim},{s=commas(op.minutes.dmg[k+1] or 0),font=F.mm,size=Z(18),fill=C.value,gap=8,policy="num"}}
   lines[#lines+1]={{s="Kills",font=F.pm,size=Z(15),fill=C.dim},{s=commas(op.minutes.kills[k+1] or 0),font=F.mm,size=Z(18),fill=C.value,gap=8,policy="num"}}
  elseif anchor.cluster and #anchor.cluster>1 then
@@ -1054,14 +1047,14 @@ local function begin(M,opts)
  ME=slotOrder(M)[1]
  return max(1,min(#M.squad,opts.sel or ME))
 end
--- opts: sh (the UI's height, 1080 if left out), clock, sel (1-based squad index, the player's own if left out), measure(s,size,font), hover {kind="minute"|"event",i}
+-- opts: sh (the UI's height, 1080 if left out), clock, sel (1-based squad index, the player's own if left out), measure(s,size,font); a hover goes on with E.hover
 function E.layout(M,opts)
  opts=opts or {}
  local sel=begin(M,opts)
  -- a match from before the minutes were kept has no clock, and shows its downs and deaths on the lanes
  local clockOk=M.secs>0 and M.squad[sel].minutes~=nil
  local G=geo(opts.clock and clockOk or false,opts.sh)
- local K={ops={},hot={},lay=0,hover=opts.hover,squad=opts.squad==true,mins={}}
+ local K={ops={},hot={},lay=0,squad=opts.squad==true,mins={}}
  header(K,M,G,sel)
  rowA(K,M,G,sel)
  rect(K,G.hl.x,G.rule1,G.hl.w,1,C.frame)
@@ -1074,12 +1067,10 @@ function E.layout(M,opts)
  rect(K,G.div.x,G.div.y0,1,G.div.y1-G.div.y0,C.frame)
  rightColumn(K,M,G,sel)
  plates(K,M,G,sel)
- local pop
- if opts.hover then pop=hoverReadout(K,M,G,sel,opts.hover,dd,cg)end
  local KC=G.K
- return {ops=K.ops,hot=K.hot,card={x=KC.x,y=KC.y,w=KC.w,h=KC.h,yb=KC.yb},sel=sel,own=ME,geo={G=G,dd=dd,cg=cg,mins=K.mins,pop=pop,clockUnavailable=(opts.clock and not clockOk) or false}}
+ return {ops=K.ops,hot=K.hot,card={x=KC.x,y=KC.y,w=KC.w,h=KC.h,yb=KC.yb},sel=sel,own=ME,geo={G=G,dd=dd,cg=cg,mins=K.mins,clockUnavailable=(opts.clock and not clockOk) or false}}
 end
--- the card laid out with opts.hover from L, the same card laid out with no hover: the minute's highlight put in among its ops and the readout after them
+-- the hover opts.hover {kind="minute"|"event",i} put on L, the card laid out with no hover: the minute's highlight among its ops and the readout after them
 function E.hover(L,M,opts)
  local sel,g,hv=begin(M,opts),L.geo,opts.hover;local cg,b=g.cg,L.ops
  local K={ops={},hot=L.hot,lay=0};local ops=K.ops

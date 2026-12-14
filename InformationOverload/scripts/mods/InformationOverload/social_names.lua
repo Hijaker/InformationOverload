@@ -11,8 +11,7 @@ local function info_for(player,e)
  if e.looked_up then return e.info end
  e.looked_up=true
  local social=Managers.data_service and Managers.data_service.social
- local lookup=social and (social.get_player_info_for_player or social._get_player_info_for_player)
- if lookup and type(player.account_id)=="function"then e.info=lookup(social,player)end
+ if social and social._get_player_info_for_player and type(player.account_id)=="function"then e.info=social:_get_player_info_for_player(player)end
  return e.info
 end
 function S.steam_name(player)

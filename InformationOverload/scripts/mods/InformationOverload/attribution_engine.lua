@@ -1,8 +1,20 @@
 -- Loadout-wide reductions over shared buff reads. No raw hit log or damage calculator.
-return function(options,reader,settings,roster,effects,explicit)
- local G={};local bindings,by_template={},{};local coverage_bindings={out={},['in']={}};local run,own;local snapshot_bindings={{},{}};local now=0;local live_activations={};local killed=setmetatable({},{__mode="k"})
+return function(options,reader,settings,roster,effects)
+ local G={};local bindings,by_template={},{};local coverage_bindings={out={},['in']={}};local run,own,loadout;local snapshot_bindings={{},{}};local now=0
+ -- per-run scratch state, never written to the saved run table; reset_run starts it over
+ local live_activations,stack_seen,killed,held,last_throw,last_melee_in,multi_hit_end={},{}
+ local move_runs={}
  local critical_damage_bindings,guarantee_bindings,impact_bonus_bindings,reload_bindings,heat_bindings,cleave_bindings={},{},{},{},{},{}
- local own_snapshot_modes={penetration='penetration',charge='charge_bonus',activation='activation_bonus',strength='connected_strength',crit_bonus='crit_bonus',crit_damage='critical_damage',lucky='lucky_bonus',guarantee='constant_guarantee',impact_bonus='impact_bonus',heat='heat_bonus',cleave='cleave_bonus',cleave_consumption='cleave_consumption'}
+ -- built at configure: each own snapshot mode's bindings, which flags any binding has, and each binding's enemy directions
+ local mode_lists,special,skip_observe,has,cleave_has,enemy_dirs={generic={}},{},{},{},{},{}
+ local own_snapshot_modes={penetration='penetration',charge='charge_bonus',activation='activation_bonus',strength='connected_strength',crit_bonus='crit_bonus',lucky='lucky_bonus',impact_bonus='impact_bonus',cleave_consumption='cleave_consumption'}
+ -- bindings with one of these are read only by their own snapshot mode, and a finished buff no longer counts for them
+ local special_flags={'penetration','stack_time','charge_bonus','activation_bonus','cleave_bonus','heat_bonus','connected_strength','crit_bonus','lucky_bonus','critical_damage','impact_bonus','hit_strength','reload_bonus','constant_guarantee'}
+ -- G.observe leaves bindings with one of these to their own counters
+ local observe_flags={'lucky_bonus','penetration','stack_time','charge_bonus','activation_bonus','wind_slash','ammo_saved','special_reach','cleave_bonus','heat_bonus','connected_strength','critical_damage','impact_bonus','reload_bonus','block_coverage','proc_resource','constant_guarantee','enemy_coverage','window','resource'}
+ local want_flags={'crit_bonus','constant_guarantee','lucky_bonus','penetration_infinite','penetration','charge_bonus','activation_bonus','wind_slash','ammo_saved','block_coverage'}
+ local cleave_flags={'cleave_refund','cleave_unstoppable','cleave_bypass','cleave_consumption'}
+ local function any_flag(b,flags)for _,flag in ipairs(flags)do if b[flag]then return true end end;return false end
  local relevance_modes={"enemy","armour"}
  -- Multi-category enemy restrictions keep each qualifying category (doc 01): the breed tags or hit stagger states their native predicates read, in display order.
  local enemy_category_tags={damage_vs_elites={'elite'},damage_vs_monsters={'monster'},damage_vs_ogryn_and_monsters={'ogryn','monster'},damage_vs_staggered={'staggered'},damage_vs_medium_staggered={'medium_staggered'},damage_vs_burning={'burning'},damage_vs_electrocuted={'electrocuted'},
@@ -24,57 +36,121 @@ return function(options,reader,settings,roster,effects,explicit)
  local special_epoch=0
  local cleave_epoch=0
  local cleave_signature=''
- local bypass_provider_cache=setmetatable({},{__mode='k'})
- local refund_provider_cache=setmetatable({},{__mode='k'})
- local man_provider_cache=setmetatable({},{__mode='k'})
+ local provider_cache=setmetatable({},{__mode='k'})
  local man_keywords={critical_hit_infinite_cleave=true,critical_melee_hit_infinite_cleave=true,ranged_attack_infinite_cleave=true,melee_infinite_cleave=true}
  local bypass_fields={'keywords','conditional_keywords','proc_keywords','off_cooldown_keywords'}
+ local refund_keywords={melee_infinite_cleave_on_headshot=true}
  local bypass_keywords={use_reduced_hit_mass=true,ignore_armor_aborts_attack=true,ignore_armor_aborts_attack_critical_strike=true,fully_charged_attacks_infinite_cleave=true,melee_infinite_cleave=true,melee_infinite_cleave_critical_strike=true}
- local function enabled(b,direction,scope)
-  if b.penetration and not b.cleave_bonus and options:get('direct_ranged')~=true then return false end
-  -- a blessing follows Melee Blessings or Ranged Blessings by the weapon it is on
-  if b.group=='blessings'and b.slot and options:get(b.slot)==false then return false end
-  return options:get(b.group..'_'..direction)==true and options:get(b.group..'_'..scope)==true
+ -- one walk over the live buffs: b's own instance (found), another template with one of the keywords (conflict), a buff with no template (missing)
+ local function scan(list,b,keywords)
+  local found,conflict,missing=false,false,false
+  for _,buff in pairs(list)do if not buff._finished and not buff.__deleted then
+   local name=buff._template_name or buff._template and buff._template.name
+   if b.templates[name]then found=true else
+    local template=buff._template
+    if not template then missing=true else
+     local by_set=provider_cache[template];if not by_set then by_set={};provider_cache[template]=by_set end
+     local provider=by_set[keywords]
+     if provider==nil then
+      provider=false
+      for _,field in ipairs(bypass_fields)do local values=template[field]
+       if type(values)=='table'then for _,key in ipairs(values)do if keywords[key]then provider=true end end end
+      end
+      by_set[keywords]=provider
+     end
+     conflict=conflict or provider
+    end
+   end
+  end end
+  return found,conflict,missing
  end
- local function enemy_route(b,direction,scope,attack_type)
-  if not next(b.enemy)or not enabled(b,direction,scope)then return false end
+ -- configure keeps a binding only while its part is on: Talents, or the Melee or Ranged Blessings of the weapon it is on
+ local function enabled(b)
+  if b.group=='talents'then return options:get('talents')~=false end
+  if b.slot then return options:get(b.slot)~=false end
+  return options:get('melee')~=false or options:get('ranged')~=false
+ end
+ local function enemy_route(b,direction,attack_type)
+  if not next(b.enemy)then return false end
   local coverage=b.enemy_coverage
   if coverage then return coverage.direction==direction and (not coverage.attack_type or not attack_type or coverage.attack_type==attack_type)end
-  for stat in pairs(b.enemy_stats)do local kind=effects.kind(stat)
-   if direction=='out'and (kind=='in'or stat=='rending_multiplier')or direction=='in'and kind=='out'and stat~='rending_multiplier'then return true end
-  end
-  return false
+  local dirs=enemy_dirs[b];return dirs~=nil and dirs[direction]==true
  end
- local function explicit_rule(b,event)
-  for _,module in ipairs(explicit or {})do if module.group==b.group then for _,rule in ipairs(module.rules)do
-   if rule.event==event and (rule.id==b.id or rule.blessing and rule.blessing==b.name)then return true end
-  end end end
+ -- an enemy stat the enemy takes more from (or rending) acts on hits out; one it deals more with acts on hits in
+ local function stat_dirs(b)
+  local dirs={out=false,['in']=false}
+  for stat in pairs(b.enemy_stats)do local kind=effects.kind(stat)
+   if kind=='in'or stat=='rending_multiplier'then dirs.out=true elseif kind=='out'then dirs['in']=true end
+  end
+  return dirs
  end
  local function binding_key(b)return b.group..'/'..b.id..'/'..tostring(b.slot or '')..(b.component and '/'..b.component or '')end
+ -- Server-only next-attack buffs (4, 5): a client's copy stays until the server's removal arrives, so the first local shot or sweep finish
+ -- ends it here. After a local trigger, attacks before its copy appears are unknown.
+ local consumed,unsure,appeared,waits,proc_wants=setmetatable({},{__mode='k'}),setmetatable({},{__mode='k'}),{},{},{}
+ local function appear(b,buff)
+  local seen=appeared[b.key];if not seen then seen=setmetatable({},{__mode='k'});appeared[b.key]=seen end
+  if seen[buff]then return end;seen[buff]=true
+  local wait=waits[b.key];waits[b.key]=nil
+  if wait=='spent'then consumed[buff]=true elseif wait=='unsure'then unsure[buff]=true end
+ end
+ local function next_attack_reset()consumed,unsure,appeared,waits,proc_wants=setmetatable({},{__mode='k'}),setmetatable({},{__mode='k'}),{},{},{}end
  function G.time(t)now=t or now end
- function G.detach()special_epoch=special_epoch+1;cleave_bindings={};heat_bindings={};critical_damage_bindings={};guarantee_bindings={};impact_bonus_bindings={};reload_bindings={};run=nil;own=nil;bindings={};by_template={};snapshot_bindings={{},{}};coverage_bindings={out={},['in']={}}end
+ local close_activation
+ -- an activation still running is closed into the run it began in, unless the same run and unit keep its binding
+ local function flush_activations(keep)
+  local live=live_activations;live_activations={}
+  for _,b in ipairs(bindings)do local entry=live[b.key];if entry then live[b.key]=nil
+   if keep and keep[b.key]then live_activations[b.key]=entry elseif run and b.window and b.window.activation then close_activation(b,entry)end
+  end end
+ end
+ local function reset_run()killed=setmetatable({},{__mode='k'});held={};last_throw={};last_melee_in=nil;multi_hit_end=nil end
+ reset_run()
+ -- a kill counts once per enemy; a reused handle is a new unit_data extension, as the runtime's Hyper-Critical check keys it
+ local function new_kill(target,result)
+  if result~='died'then return false end
+  local key=target and ScriptUnit.has_extension(target,'unit_data_system')or target
+  if key==nil then return true end
+  if killed[key]then return false end
+  killed[key]=true;return true
+ end
+ -- the report just made, so the blitz call for the same hit reuses its kill check
+ local report_target,report_kill
+ local function clear_lists()cleave_bindings={};heat_bindings={};critical_damage_bindings={};guarantee_bindings={};impact_bonus_bindings={};reload_bindings={};mode_lists={generic={}};special={};skip_observe={};has={};cleave_has={};enemy_dirs={}end
+ function G.detach()flush_activations();stack_seen={};move_runs={};reset_run();next_attack_reset();special_epoch=special_epoch+1;clear_lists();report_target,report_kill=nil,nil;run=nil;own=nil;loadout=nil;bindings={};by_template={};snapshot_bindings={{},{}};coverage_bindings={out={},['in']={}}end
+ -- closes every running activation into the run now, as a finished mission is saved, and holds each until its window ends so it is not counted again
+ function G.flush()
+  if not run then return end
+  for _,b in ipairs(bindings)do local entry=live_activations[b.key];if entry then live_activations[b.key]=nil;held[b.key]=true;close_activation(b,entry)end end
+ end
  function G.configure(session,snapshot,definitions,selectable,items,unit)
   special_epoch=special_epoch+1
   local cleave_context_changed=run~=session or own~=unit
-  run,own=session,unit;killed=setmetatable({},{__mode="k"});live_activations={};local all;all,run.audit=roster.compile(snapshot,definitions,selectable,items);bindings={}
+  local same=run==session and own==unit;local new_run=run~=session
+  local all,audit=roster.compile(snapshot,definitions,selectable,items);local kept={}
+  if same then for _,b in ipairs(all)do if b.window and b.window.activation and enabled(b)then kept[binding_key(b)]=true end end end
+  flush_activations(kept);stack_seen={};move_runs={};if new_run then reset_run()end
+  run,own,loadout=session,unit,snapshot;run.audit=audit;bindings={}
+  clear_lists()
   for _,b in ipairs(all)do
-   if b.component and b.cleave_bonus and not (b.stats.max_hit_mass_attack_modifier or b.stats.max_melee_hit_mass_attack_modifier)then b.cleave_bonus=nil end
-   if b.component and b.impact_bonus and b.impact_bonus.stat and not b.stats[b.impact_bonus.stat]then b.impact_bonus=nil end
-   local outgoing=b.penetration or b.stack_time or b.charge_bonus or b.activation_bonus or b.wind_slash or b.ammo_saved or b.special_reach or b.cleave_bonus or b.heat_bonus or b.kinds.out or b.kinds.crit or b.kinds.uptime or b.uptime or b.window or b.resource or b.kinds.reload or b.kinds.swap or b.kinds.movement or b.kinds.support or b.ability_name or b.metric or not next(b.stats)
-   -- Psyker Peril (174): bindings read only on Peril events are outgoing too.
-   outgoing=outgoing or b.kinds.peril_gain or b.kinds.peril_quell or b.kinds.peril_vent
-   local incoming=b.perfect_blocks or b.kinds['in']or b.kinds.block
-   for stat in pairs(b.enemy_stats)do local kind=effects.kind(stat);outgoing=outgoing or kind=='in'or stat=='rending_multiplier';incoming=incoming or kind=='out'and stat~='rending_multiplier'end
-   if b.enemy_coverage then outgoing=b.enemy_coverage.direction=='out';incoming=b.enemy_coverage.direction=='in'end
-   if b.block_coverage then outgoing=false;incoming=true end
-   -- Team incoming events can use enemy predicates/state, never the local actor's protection.
-   local team_incoming=not b.block_coverage and (b.relevance and next(b.relevance['in']or {})or enemy_route(b,'in','ally'))
-   if outgoing and (enabled(b,'out','local')or not b.penetration and not b.stack_time and not b.charge_bonus and not b.activation_bonus and not b.wind_slash and not b.ammo_saved and not b.special_reach and not b.cleave_bonus and not b.heat_bonus and not b.connected_strength and not b.crit_bonus and not b.critical_damage and not b.impact_bonus and not b.hit_strength and not b.reload_bonus and not b.block_coverage and not b.proc_resource and not b.constant_guarantee and enabled(b,'out','ally'))or incoming and (enabled(b,'in','local')or team_incoming and enabled(b,'in','ally'))then bindings[#bindings+1]=b end
+   local dirs=stat_dirs(b)
+   -- a binding is kept while something can measure it: a mechanism, a stat kind an event reads, an enemy stat or no stats at all
+   local measurable
+   if b.enemy_coverage then measurable=b.enemy_coverage.direction=='out'or b.enemy_coverage.direction=='in'
+   else
+    measurable=b.block_coverage or b.penetration or b.stack_time or b.charge_bonus or b.activation_bonus or b.wind_slash or b.ammo_saved or b.special_reach or b.cleave_bonus or b.heat_bonus or b.uptime or b.window or b.resource or b.ability_name or b.metric or b.perfect_blocks or not next(b.stats)or dirs.out or dirs['in']
+     or b.kinds.out or b.kinds.crit or b.kinds.uptime or b.kinds.reload or b.kinds.swap or b.kinds.support or b.kinds.peril_gain or b.kinds.peril_quell or b.kinds.peril_vent or b.kinds['in']or b.kinds.block
+   end
+   if measurable and enabled(b)then bindings[#bindings+1]=b;enemy_dirs[b]=dirs end
   end
-  by_template={};coverage_bindings={out={},['in']={}};cleave_bindings={};heat_bindings={};critical_damage_bindings={};guarantee_bindings={};impact_bonus_bindings={};reload_bindings={}
+  by_template={};coverage_bindings={out={},['in']={}}
+  next_attack_reset()
   for _,b in ipairs(bindings)do
    b.key=binding_key(b)
-   if b.cleave_bonus then cleave_bindings[#cleave_bindings+1]=b end
+   special[b]=any_flag(b,special_flags);skip_observe[b]=any_flag(b,observe_flags)
+   for _,flag in ipairs(want_flags)do if b[flag]then has[flag]=true end end
+   for event in pairs(b.next_attack or {})do proc_wants[event]=true end;for event in pairs(b.next_attack_trigger or {})do proc_wants[event]=true end
+   if b.cleave_bonus then cleave_bindings[#cleave_bindings+1]=b;for _,flag in ipairs(cleave_flags)do if b[flag]then cleave_has[flag]=true end end end
    if b.heat_bonus then heat_bindings[#heat_bindings+1]=b end
    if b.kinds.reload and not b.observation then reload_bindings[#reload_bindings+1]=b end
    if b.impact_bonus then impact_bonus_bindings[#impact_bonus_bindings+1]=b end
@@ -92,25 +168,23 @@ return function(options,reader,settings,roster,effects,explicit)
    -- A coverage debuff may hold only a keyword (Concussive's count_as_staggered, 154).
    if (next(b.enemy_stats or {})or b.enemy_coverage)and next(b.enemy)then snapshot_bindings[2][#snapshot_bindings[2]+1]=b end
   end
+  mode_lists={generic={},uptime={},reload={},cleave=cleave_bindings,heat=heat_bindings,crit_damage=critical_damage_bindings,guarantee=guarantee_bindings}
+  for mode in pairs(own_snapshot_modes)do mode_lists[mode]={}end
+  for _,b in ipairs(snapshot_bindings[1])do
+   local function add(mode)local list=mode_lists[mode];list[#list+1]=b end
+   if not special[b]then add('generic')end
+   if b.stack_time or not special[b]then add('uptime')end
+   if b.kinds.reload and not b.observation then add('reload')end
+   for mode,field in pairs(own_snapshot_modes)do if b[field]and not (field=='impact_bonus'and b.impact_bonus.kind=='coverage')then add(mode)end end
+  end
   local observed={};for _,b in ipairs(bindings)do if not b.penetration_infinite and not b.cleave_refund and not b.cleave_unstoppable and not b.cleave_bypass and not b.wind_slash and not b.ammo_saved and not b.special_reach and not b.block_coverage and not b.relevance_only and not b.enemy_coverage and not b.constant_guarantee and not (b.impact_bonus and b.impact_bonus.kind=='coverage')then observed[#observed+1]=b end end
   reader.configure(observed,own)
  end
  function G.snapshot(unit,enemy,scope,direction,attack_type,coverage_only)
-  local relevant=not enemy and coverage_only=='cleave'and cleave_bindings or not enemy and coverage_only=='heat'and heat_bindings or not enemy and coverage_only=='crit_damage'and critical_damage_bindings or not enemy and coverage_only=='guarantee'and guarantee_bindings or snapshot_bindings[enemy and 2 or 1];if #relevant==0 then return {}end
-  if not enemy then
-   local selected={}
-   for _,b in ipairs(relevant)do
-    local special=b.penetration or b.stack_time or b.charge_bonus or b.activation_bonus or b.cleave_bonus or b.heat_bonus or b.connected_strength or b.crit_bonus or b.critical_damage or b.impact_bonus or b.hit_strength or b.reload_bonus or b.constant_guarantee
-    local field=own_snapshot_modes[coverage_only]
-    if coverage_only=='reload'then
-     if b.kinds.reload then selected[#selected+1]=b end
-    elseif coverage_only=='uptime'and b.stack_time or field and b[field]and not (field=='impact_bonus'and b.impact_bonus.kind=='coverage')or not field and not special then selected[#selected+1]=b end
-   end
-   relevant=selected;if #relevant==0 then return {}end
-  end
-  if enemy and scope and direction then
+  local relevant=enemy and snapshot_bindings[2]or mode_lists[coverage_only]or mode_lists.generic;if #relevant==0 then return {}end
+  if enemy and direction then
    local selected={};for _,b in ipairs(relevant)do
-    if (coverage_only~=true or b.enemy_coverage)and (coverage_only~='values'or not b.enemy_coverage)and enemy_route(b,direction,scope,attack_type)then selected[#selected+1]=b end
+    if (coverage_only~=true or b.enemy_coverage)and (coverage_only~='values'or not b.enemy_coverage)and enemy_route(b,direction,attack_type)then selected[#selected+1]=b end
    end
    relevant=selected;if #relevant==0 then return {}end
   end
@@ -126,7 +200,11 @@ return function(options,reader,settings,roster,effects,explicit)
     local observed,read,stack_value,stack_read
     for _,b in ipairs(selected)do local state=out[b.key]
      local stimm_ok=not b.stimm or name=='syringe_broker_buff'and (buff._template_data or {}).stimm_provider==own or (buff._template_context or {}).from_talent==b.id
-     if state and (not (b.penetration or b.stack_time or b.charge_bonus or b.activation_bonus or b.cleave_bonus or b.heat_bonus or b.connected_strength or b.crit_bonus or b.lucky_bonus or b.critical_damage or b.impact_bonus or b.hit_strength or b.reload_bonus or b.constant_guarantee)or not buff._finished and not buff.__deleted)and stimm_ok and (enemy and b.enemy[name]or not enemy and not b.enemy[name])then
+     local spent=b.next_attack and (consumed[buff]or unsure[buff])
+     if b.next_attack and not enemy and unit==own and not buff._finished and not buff.__deleted then appear(b,buff);spent=consumed[buff]or unsure[buff]
+      if state and unsure[buff]then state.known=false elseif state and not spent then state.next_live=true end
+     end
+     if state and not spent and (not special[b]or not buff._finished and not buff.__deleted)and stimm_ok and (enemy and b.enemy[name]or not enemy and not b.enemy[name])then
      -- Empowered Psionics (174): the buff's own stack count; its stat stacks are capped at 1 (max_stat_stacks), so the stat reader cannot count charges.
      if b.stack_changes and not buff._finished and not buff.__deleted then
       local ok,count=false,nil;if type(buff.stack_count)=='function'then ok,count=pcall(buff.stack_count,buff)end
@@ -166,7 +244,7 @@ return function(options,reader,settings,roster,effects,explicit)
       elseif type(started)=='number'then state.extra_window=state.extra_window or now-started>=b.window.baseline
       else state.known=false end
      end
-     if b.constant_guarantee or b.enemy_coverage or b.window or b.guaranteed then -- Presence/window ownership does not need a native reducer pass.
+     if b.constant_guarantee or b.enemy_coverage or b.window or b.guaranteed or b.stack_changes and not next(b.stats)then -- presence, window and stack-count ownership need no native reducer pass
      else
       if not read then observed=reader.read(buff);read=true end
       if not observed or observed.unknown then state.known=false else
@@ -196,30 +274,64 @@ return function(options,reader,settings,roster,effects,explicit)
    end
   end
   end
+  for _,b in ipairs(relevant)do local state=out[b.key]
+   if state and b.next_attack then local wait=waits[b.key];if unit==own and (wait=='armed'or wait=='unsure')and not state.next_live then state.known=false end;state.next_live=nil end
+  end
   return out
  end
- function G.crit_bonus_wants()
-  for _,b in ipairs(bindings)do if (b.crit_bonus or b.constant_guarantee)and enabled(b,'out','local')then return true end end
-  return false
+ function G.proc_wants(event)return run~=nil and proc_wants[event]==true end
+ function G.proc_event(event,params)
+  if not run then return end
+  local list
+  for _,b in ipairs(bindings)do
+   local consume=b.next_attack and b.next_attack[event];local trigger=b.next_attack_trigger and b.next_attack_trigger[event]
+   if consume=='miss'and not (type(params)=='table'and params.num_hit_units==0)then consume=nil end
+   if trigger=='slot_primary'and not (type(params)=='table'and params.wielded_slot=='slot_primary')or trigger=='auto_completed'and not (type(params)=='table'and params.is_auto_completed)then trigger=nil end
+   if consume or trigger then
+    if not list then local ext=own and ScriptUnit.has_extension(own,'buff_system');list=ext and (ext._buffs_by_index or ext._buffs);if type(list)~='table'then list={}end end
+    local live=false
+    for _,buff in pairs(list)do local name=buff._template_name or buff._template and buff._template.name
+     if b.templates[name]and not buff._finished and not buff.__deleted then appear(b,buff)
+      if not consumed[buff]then live=true;if consume then consumed[buff]=true;unsure[buff]=nil end end
+     end
+    end
+    local wait=waits[b.key]
+    if consume and not live and wait=='armed'then waits[b.key]='spent'
+    elseif trigger and not live then waits[b.key]=(wait=='spent'or wait=='unsure')and 'unsure'or 'armed'end
+   end
+  end
  end
+ -- A copy the server adds and removes between two of this machine's reads is never seen live; its arrival still settles the wait (4, 5).
+ function G.buff_added(buff)
+  if not run or type(buff)~='table'then return end
+  local name=buff._template_name or buff._template and buff._template.name
+  for _,b in ipairs(bindings)do if b.next_attack and b.templates[name]then appear(b,buff)end end
+ end
+ function G.crit_bonus_wants()return has.crit_bonus==true or has.constant_guarantee==true end
+ local function exclude(reason)local list=run.exclusions;if not list then list={};run.exclusions=list end;list[reason]=(list[reason]or 0)+1 end
  local function row(b,event,scope,direction)
   local key='effects/'..b.key..'/'..event..'/'..scope
   local r=run.counts[key]
   if not r then
-   r={name=b.name,talent_id=b.group=='talents'and b.id or nil,trait_id=b.trait_id,module=b.group..'_'..direction,scope=scope,event=event,total=0,present=0,known=0,unreadable=0,value_sum=0,buckets={},effects={},experimental=true,connected_stat=b.connected_stat,observation=b.observation,crit_bonus=b.crit_bonus,critical_damage=b.critical_damage,constant_guarantee=b.constant_guarantee}
+   r={name=b.name,talent_id=b.group=='talents'and b.id or nil,trait_id=b.trait_id,module=b.group..'_'..direction,scope=scope,event=event,total=0,present=0,known=0,unreadable=0,value_sum=0,buckets={},effects={},experimental=true,connected_stat=b.connected_stat,ability_attacks=b.ability_attacks,observation=b.observation,crit_bonus=b.crit_bonus,critical_damage=b.critical_damage,constant_guarantee=b.constant_guarantee}
    if (event=='crit_check'or event=='crit_check_ranged')and not b.observation then r.unit='percentage_points'end
    run.counts[key]=r
   end
   return r
  end
- -- Back Off! (119): the Lucky Bullet chance bonus the predicted roll reads, one sample per roll on the wearer's own weapon action.
- function G.lucky_wants()
-  for _,b in ipairs(bindings)do if b.lucky_bonus and enabled(b,'out','local')then return true end end
-  return false
+ close_activation=function(b,live)
+  local r=row(b,'activation_time','local','out');r.baseline=b.window.baseline;r.base_extend=b.window.base_extend and true or nil;r.total=r.total+1
+  if live.unknown then r.unreadable=r.unreadable+1
+  else
+   local extra=math.max(0,live.time-math.min(live.time,live.base+b.window.baseline))
+   r.known=r.known+1;r.value_sum=r.value_sum+live.time;r.extended_sum=(r.extended_sum or 0)+extra;if extra>0 then r.present=r.present+1 end
+  end
  end
+ -- Back Off! (119): the Lucky Bullet chance bonus the predicted roll reads, one sample per roll on the wearer's own weapon action.
+ function G.lucky_wants()return has.lucky_bonus==true end
  function G.lucky_check(snapshot)
   if not run then return end
-  for _,b in ipairs(bindings)do if b.lucky_bonus and enabled(b,'out','local')then
+  for _,b in ipairs(bindings)do if b.lucky_bonus then
    local r=row(b,'lucky_checks','local','out');r.lucky_bonus=true;r.total=r.total+1
    local state=snapshot and snapshot[b.key];local value=state and state.known and state.values and (state.values.leadbelcher_chance_bonus or 0)
    if type(value)~='number'or value~=value or math.abs(value)==math.huge then r.unreadable=r.unreadable+1
@@ -229,19 +341,16 @@ return function(options,reader,settings,roster,effects,explicit)
  -- Point-Blank Barrage (120): reserve ammo its stance's stop_func returns, as the collectors' shared reserve delta observes it on the client.
  function G.ammo_returned(amount)
   if not run then return end
-  for _,b in ipairs(bindings)do if b.ammo_return and enabled(b,'out','local')then
+  for _,b in ipairs(bindings)do if b.ammo_return then
    local r=row(b,'ammo_returned','local','out');r.ammo_return=true;r.total=r.total+1
    if type(amount)~='number'or amount~=amount or amount<0 or amount==math.huge then r.unreadable=r.unreadable+1
    else r.known=r.known+1;r.value_sum=r.value_sum+amount;if amount>0 then r.present=r.present+1 end end
   end end
  end
- function G.critical_damage_wants()
-  for _,b in ipairs(critical_damage_bindings)do if b.critical_damage and enabled(b,'out','local')then return true end end
-  return false
- end
+ function G.critical_damage_wants()return #critical_damage_bindings>0 end
  -- Per-impact conditions use native calculation flags, independently of swing/shot grouping.
  local function impact_route(b,e)
-  return b.impact_bonus and (b.slot and b.slot==e.slot or not b.slot and (e.slot=='melee'or e.slot=='ranged'or e.ability_slot and e.attack_type=='melee'))and (e.attack_type=='melee'or e.attack_type=='ranged')and (not b.impact_bonus.attack_type or b.impact_bonus.attack_type==e.attack_type)and enabled(b,'out','local')
+  return b.impact_bonus and (b.slot and b.slot==e.slot or not b.slot and (e.slot=='melee'or e.slot=='ranged'or e.ability_slot and e.attack_type=='melee'))and (e.attack_type=='melee'or e.attack_type=='ranged')and (not b.impact_bonus.attack_type or b.impact_bonus.attack_type==e.attack_type)
  end
  function G.impact_bonus_wants(e)
   for _,b in ipairs(impact_bonus_bindings)do if impact_route(b,e)then return true end end
@@ -329,8 +438,7 @@ return function(options,reader,settings,roster,effects,explicit)
 
  function G.cleave_epoch()return cleave_epoch end
  function G.cleave_wants()
-  for _,b in ipairs(cleave_bindings)do if enabled(b,'out','local')then return true end end
-  return false
+  return #cleave_bindings>0
  end
  function G.cleave_parameters()
   local snapshot=G.snapshot(own,false,nil,nil,nil,'cleave');local out,mass_keys={},{}
@@ -341,50 +449,28 @@ return function(options,reader,settings,roster,effects,explicit)
   end
   return out,mass_keys
  end
- function G.manstopper_wants(kind)
-  if kind=='ranged'and options:get('direct_ranged')~=true then return false end
-  for _,b in ipairs(bindings)do if b.penetration_infinite and enabled(b,'out','local')then return true end end;return false
- end
- function G.manstopper_owners(ext,slot,critical,kind)
+ function G.manstopper_wants()return has.penetration_infinite==true end
+ function G.manstopper_owners(ext,slot,critical)
   local out={};local list=ext and(ext._buffs_by_index or ext._buffs)
-  for _,b in ipairs(bindings)do if b.penetration_infinite and enabled(b,'out','local')and(kind~='ranged'or options:get('direct_ranged')==true)then
+  for _,b in ipairs(bindings)do if b.penetration_infinite then
    if not critical or not ext or not ext:has_keyword('critical_hit_infinite_cleave')then out[b.key]=false
    elseif slot~='slot_secondary'or type(list)~='table'or ext:has_keyword('ranged_attack_infinite_cleave')or ext:has_keyword('melee_infinite_cleave')then out[b.key]='unknown'
    else
-    local found,conflict=false,false
-    for _,buff in pairs(list)do if not buff._finished and not buff.__deleted then
-     local name=buff._template_name or buff._template and buff._template.name
-     if b.templates[name]then found=true else
-      local template=buff._template
-      if not template then conflict=true else
-       local provider=man_provider_cache[template]
-       if provider==nil then
-        provider=false
-        for _,field in ipairs(bypass_fields)do local values=template[field]
-         if type(values)=='table'then for _,key in ipairs(values)do if man_keywords[key]then provider=true end end end
-        end
-        man_provider_cache[template]=provider
-       end
-       conflict=conflict or provider
-      end
-     end
-    end end
-    out[b.key]=found and not conflict and true or 'unknown'
+    local found,conflict,missing=scan(list,b,man_keywords)
+    out[b.key]=found and not conflict and not missing and true or 'unknown'
    end
   end end;return out
  end
- function G.penetration_wants()
-  for _,b in ipairs(bindings)do if b.penetration and options:get('direct_ranged')==true and enabled(b,'out','local')then return true end end;return false
- end
+ function G.penetration_wants()return has.penetration==true end
  function G.penetration_keys()
-  local out={};for _,b in ipairs(bindings)do if b.penetration and options:get('direct_ranged')==true and enabled(b,'out','local')then out[b.key]=true end end;return out
- end;function G.penetration_budgets(stats) local out,snapshot;for _,b in ipairs(bindings)do if b.penetration=='budget'and options:get('direct_ranged')==true and enabled(b,'out','local')then snapshot=snapshot or G.snapshot(own,false,nil,nil,nil,'penetration');local s=snapshot[b.key];local share=s and s.known and (s.values.ranged_max_hit_mass_attack_modifier or 0);local mod=type(stats)=='table'and (stats.max_hit_mass_attack_modifier or 1)+(stats.ranged_max_hit_mass_attack_modifier or 1)-1;out=out or {};out[b.key]=type(share)=='number'and type(mod)=='number'and mod>0 and mod-share>0 and (mod-share)/mod or false end end;return out end -- Withering Fire (139): the ray's attack budget without the binding's own ranged share, as a scale on the native budget.
+  local out={};for _,b in ipairs(bindings)do if b.penetration then out[b.key]=true end end;return out
+ end;function G.penetration_budgets(stats) local out,snapshot;for _,b in ipairs(bindings)do if b.penetration=='budget'then snapshot=snapshot or G.snapshot(own,false,nil,nil,nil,'penetration');local s=snapshot[b.key];local share=s and s.known and (s.values.ranged_max_hit_mass_attack_modifier or 0);local mod=type(stats)=='table'and (stats.max_hit_mass_attack_modifier or 1)+(stats.ranged_max_hit_mass_attack_modifier or 1)-1;out=out or {};out[b.key]=type(share)=='number'and type(mod)=='number'and mod>0 and mod-share>0 and (mod-share)/mod or false end end;return out end -- Withering Fire (139): the ray's attack budget without the binding's own ranged share, as a scale on the native budget.
  function G.penetration_factors(weak,override,reducible)
   local snapshot=weak and not override and G.snapshot(own,false,nil,nil,nil,'penetration');local out={};local owners
-  for _,b in ipairs(bindings)do if b.penetration=='reduced_keyword'and reducible and not override and options:get('direct_ranged')==true and enabled(b,'out','local')then
+  for _,b in ipairs(bindings)do if b.penetration=='reduced_keyword'and reducible and not override then
    local ext=ScriptUnit.has_extension(own,'buff_system');owners=G.cleave_bypasses(ext,true,'slot_secondary');break
   end end
-  for _,b in ipairs(bindings)do if b.penetration and options:get('direct_ranged')==true and enabled(b,'out','local')then
+  for _,b in ipairs(bindings)do if b.penetration then
    if b.penetration_infinite or b.penetration=='budget'then out[b.key]=1
    elseif b.penetration=='reduced_keyword'then
     local owner=owners and owners[b.key]
@@ -396,107 +482,48 @@ return function(options,reader,settings,roster,effects,explicit)
  end
  function G.penetration_close(results)
   if not run then return end
-  for _,b in ipairs(bindings)do if b.penetration and options:get('direct_ranged')==true and enabled(b,'out','local')then
+  for _,b in ipairs(bindings)do if b.penetration then
    local c=results and results[b.key]
    if c and c.measured then local r=row(b,'penetration_reach','local','out');r.total=r.total+1;r.known=r.known+1;r.actual_targets=(r.actual_targets or 0)+c.actual;r.baseline_targets=(r.baseline_targets or 0)+c.baseline
-   else run.exclusions=run.exclusions or {};local reason=c and c.invalid and 'penetration_unreadable'or 'penetration_unused_or_no_contacts';run.exclusions[reason]=(run.exclusions[reason]or 0)+1 end
+   else exclude(c and c.invalid and 'penetration_unreadable'or 'penetration_unused_or_no_contacts')end
   end end
  end
  function G.cleave_refund_keys()
-  local out={};for _,b in ipairs(cleave_bindings)do if b.cleave_refund and enabled(b,'out','local')then out[b.key]=true end end;return out
+  local out={};for _,b in ipairs(cleave_bindings)do if b.cleave_refund then out[b.key]=true end end;return out
  end
- function G.cleave_refund_wants()
-  for _,b in ipairs(cleave_bindings)do if b.cleave_refund and enabled(b,'out','local')then return true end end;return false
- end
+ function G.cleave_refund_wants()return cleave_has.cleave_refund==true end
  function G.cleave_refund_owners(ext,slot)
   local out={};local list=ext and(ext._buffs_by_index or ext._buffs)
   local active=ext and ext:has_keyword('melee_infinite_cleave_on_headshot')
-  for _,b in ipairs(cleave_bindings)do if b.cleave_refund and enabled(b,'out','local')then
+  for _,b in ipairs(cleave_bindings)do if b.cleave_refund then
    if not active then out[b.key]=false
    elseif slot~='slot_primary'or type(list)~='table'then out[b.key]='unknown'else
-    local found,conflict=false,false
-    for _,buff in pairs(list)do if not buff._finished and not buff.__deleted then
-     local name=buff._template_name or buff._template and buff._template.name
-     if b.templates[name]then found=true else
-      local template=buff._template
-      if not template then conflict=true else
-       local provider=refund_provider_cache[template]
-       if provider==nil then
-        provider=false
-        for _,field in ipairs(bypass_fields)do local values=template[field]
-         if type(values)=='table'then for _,key in ipairs(values)do if key=='melee_infinite_cleave_on_headshot'then provider=true end end end
-        end
-        refund_provider_cache[template]=provider
-       end
-       conflict=conflict or provider
-      end
-     end
-    end end
-    out[b.key]=found and not conflict and true or 'unknown'
+    local found,conflict,missing=scan(list,b,refund_keywords)
+    out[b.key]=found and not conflict and not missing and true or 'unknown'
    end
   end end
   return out
  end
- function G.cleave_unstoppable_wants()
-  for _,b in ipairs(cleave_bindings)do if b.cleave_unstoppable and enabled(b,'out','local')then return true end end
-  return false
- end
+ function G.cleave_unstoppable_wants()return cleave_has.cleave_unstoppable==true end
  function G.cleave_unstoppable_owners(ext,slot)
   local out={};local list=ext and(ext._buffs_by_index or ext._buffs)
-  for _,b in ipairs(cleave_bindings)do if b.cleave_unstoppable and enabled(b,'out','local')then
+  for _,b in ipairs(cleave_bindings)do if b.cleave_unstoppable then
    if slot~='slot_primary'or type(list)~='table'then out[b.key]='unknown'else
-    local found,conflict=false,false
-    for _,buff in pairs(list)do if not buff._finished and not buff.__deleted then
-     local name=buff._template_name or buff._template and buff._template.name
-     if b.templates[name]then found=true else
-      local template=buff._template
-      if not template then conflict=true else
-       local provider=bypass_provider_cache[template]
-       if provider==nil then
-        provider=false
-        for _,field in ipairs(bypass_fields)do local values=template[field]
-         if type(values)=='table'then for _,key in ipairs(values)do if bypass_keywords[key]then provider=true end end end
-        end
-        bypass_provider_cache[template]=provider
-       end
-       conflict=conflict or provider
-      end
-     end
-    end end
-    out[b.key]=conflict and 'unknown'or found
+    local found,conflict,missing=scan(list,b,bypass_keywords)
+    out[b.key]=(conflict or missing)and 'unknown'or found
    end
   end end
   return out
  end
- function G.cleave_bypass_wants()
-  for _,b in ipairs(cleave_bindings)do if b.cleave_bypass and enabled(b,'out','local')then return true end end
-  return false
- end
+ function G.cleave_bypass_wants()return cleave_has.cleave_bypass==true end
  function G.cleave_bypasses(ext,critical,slot)
   local out={};local list=ext and(ext._buffs_by_index or ext._buffs)
-  for _,b in ipairs(cleave_bindings)do if b.cleave_bypass and enabled(b,'out','local')then
+  for _,b in ipairs(cleave_bindings)do if b.cleave_bypass then
    local expected=b.slot=='ranged'and 'slot_secondary'or 'slot_primary'
    if b.cleave_bypass~='wielded'and critical==false then out[b.key]=false
    elseif type(critical)~='boolean'or slot~=expected or type(list)~='table'then out[b.key]='unknown'
    else
-    local found,conflict,unknown=false,false,false
-    for _,buff in pairs(list)do if not buff._finished and not buff.__deleted then
-     local name=buff._template_name or buff._template and buff._template.name
-     if b.templates[name]then found=true else
-      local template=buff._template
-      if not template then unknown=true else
-       local provider=bypass_provider_cache[template]
-       if provider==nil then
-        provider=false
-        for _,field in ipairs(bypass_fields)do local values=template[field]
-         if type(values)=='table'then for _,key in ipairs(values)do if bypass_keywords[key]then provider=true end end end
-        end
-        bypass_provider_cache[template]=provider
-       end
-       if provider then conflict=true end
-      end
-     end
-    end end
+    local found,conflict,unknown=scan(list,b,bypass_keywords)
     if not found then out[b.key]=false
     elseif b.cleave_bypass=='wielded'and not ext:has_keyword('use_reduced_hit_mass')and not ext:has_keyword('ignore_armor_aborts_attack')then out[b.key]=false
     elseif conflict or unknown or not ext:has_keyword('use_reduced_hit_mass')or not ext:has_keyword('ignore_armor_aborts_attack')then out[b.key]='unknown'
@@ -505,10 +532,7 @@ return function(options,reader,settings,roster,effects,explicit)
   end end
   return out
  end
- function G.cleave_cost_wants()
-  for _,b in ipairs(cleave_bindings)do if b.cleave_consumption and enabled(b,'out','local')then return true end end
-  return false
- end
+ function G.cleave_cost_wants()return cleave_has.cleave_consumption==true end
  function G.cleave_factors()
   local snapshot=G.snapshot(own,false,nil,nil,nil,'cleave_consumption');local out={}
   for _,b in ipairs(cleave_bindings)do if b.cleave_consumption then
@@ -518,28 +542,27 @@ return function(options,reader,settings,roster,effects,explicit)
  end
  function G.cleave_close(results,reason)
   if not run then return end
-  for _,b in ipairs(cleave_bindings)do if enabled(b,'out','local')then
+  for _,b in ipairs(cleave_bindings)do
    local r=row(b,'cleave_reach','local','out');local c=results and results[b.key]
    if c and c.measured then
     r.total=r.total+1;r.known=r.known+1
     r.actual_targets=(r.actual_targets or 0)+c.actual;r.baseline_targets=(r.baseline_targets or 0)+c.baseline
    else
-    run.exclusions=run.exclusions or {};local key=c and not c.invalid and 'cleave_unused_capacity'or 'cleave_'..(c and c.reason or reason or 'missing_baseline')
-    run.exclusions[key]=(run.exclusions[key]or 0)+1
+    exclude(c and not c.invalid and 'cleave_unused_capacity'or 'cleave_'..(c and c.reason or reason or 'missing_baseline'))
    end
-  end end
+  end
  end
  function G.heat_wants(kind)
-  for _,b in ipairs(heat_bindings)do if (not kind or b.heat_bonus[kind])and enabled(b,'out','local')then return true end end
+  for _,b in ipairs(heat_bindings)do if (not kind or b.heat_bonus[kind])then return true end end
   return false
  end
  function G.heat_inputs(kind,critical)
-  for _,b in ipairs(heat_bindings)do if b.heat_bonus[kind]and (not b.heat_bonus.critical_only or critical)and enabled(b,'out','local')then return true end end
+  for _,b in ipairs(heat_bindings)do if b.heat_bonus[kind]and (not b.heat_bonus.critical_only or critical)then return true end end
   return false
  end
  function G.heat_event(kind,critical,snapshot,actual,without)
   if not run then return end
-  for _,b in ipairs(heat_bindings)do if b.heat_bonus[kind]and enabled(b,'out','local')then
+  for _,b in ipairs(heat_bindings)do if b.heat_bonus[kind]then
    local r=row(b,'heat_saved','local','out');r.total=r.total+1
    if b.heat_bonus.critical_only and critical==false then r.known=r.known+1
    else
@@ -551,13 +574,10 @@ return function(options,reader,settings,roster,effects,explicit)
    end
   end end
  end
- function G.guarantee_wants()
-  for _,b in ipairs(guarantee_bindings)do if b.constant_guarantee and enabled(b,'out','local')then return true end end
-  return false
- end
+ function G.guarantee_wants()return #guarantee_bindings>0 end
  function G.guarantee_check(e,pre,bypassed)
   if not run or e.attack_type~='melee'then return end
-  for _,b in ipairs(guarantee_bindings)do if b.constant_guarantee and (b.slot==e.slot or b.crit_any_melee)and enabled(b,'out','local')then
+  for _,b in ipairs(guarantee_bindings)do if b.slot==e.slot or b.crit_any_melee then
    local r=row(b,'guarantee_checks','local','out');r.total=r.total+1
    local state=pre and pre.effects and pre.effects[b.key]
    if not bypassed or pre and pre.prevented==true or state and state.known and not state.guaranteed then r.known=r.known+1
@@ -567,7 +587,7 @@ return function(options,reader,settings,roster,effects,explicit)
  end
  function G.critical_damage(e,snapshot)
   if not run or e.attack_type~='ranged'and e.attack_type~='melee'then return end
-  for _,b in ipairs(critical_damage_bindings)do if b.critical_damage and (b.slot==e.slot or not b.slot)and enabled(b,'out','local')then
+  for _,b in ipairs(critical_damage_bindings)do if b.slot==e.slot or not b.slot then
    local r=row(b,'critical_damage_bonus','local','out')
    r.hits=(r.hits or 0)+1;if not b.slot then r.any_attack=true end
    if e.crit==nil then r.classification_unknown=(r.classification_unknown or 0)+1 end
@@ -583,66 +603,54 @@ return function(options,reader,settings,roster,effects,explicit)
  end
  -- One sample at the first living-enemy contact of the native sweep/shot, before on-hit procs.
  -- The attack object owns deduplication: no timing heuristic, no retained per-swing history.
- function G.charge_wants()
-  for _,b in ipairs(bindings)do if b.charge_bonus and enabled(b,'out','local')then return true end end
-  return false
- end
+ function G.charge_wants()return has.charge_bonus==true end
  function G.charge_complete(duration,total,min,max,maths,invalid)
   if not run then return end
   local snapshot=not invalid and G.snapshot(own,false,nil,nil,nil,'charge')
-  for _,b in ipairs(bindings)do if b.charge_bonus and enabled(b,'out','local')then
+  for _,b in ipairs(bindings)do if b.charge_bonus then
    local s=snapshot and snapshot[b.key]
    local saved=s and s.known and maths.saved(duration,total,s.values.charge_up_time or 0,min,max)
    if type(saved)=='number'then local r=row(b,'charge_time_saved','local','out');r.total=r.total+1;r.known=r.known+1;r.value_sum=r.value_sum+saved
-   else run.exclusions=run.exclusions or {};run.exclusions.charge_baseline=(run.exclusions.charge_baseline or 0)+1 end
+   else exclude('charge_baseline')end
   end end
  end
  function G.activation_epoch()return special_epoch end
- function G.activation_wants()
-  for _,b in ipairs(bindings)do if b.activation_bonus and enabled(b,'out','local')then return true end end
-  return false
- end
+ function G.activation_wants()return has.activation_bonus==true end
  function G.activation_delta()
   local snapshot=G.snapshot(own,false,nil,nil,nil,'activation')
-  for _,b in ipairs(bindings)do if b.activation_bonus and enabled(b,'out','local')then
+  for _,b in ipairs(bindings)do if b.activation_bonus then
    local s=snapshot[b.key];return s and s.known and (s.values.weapon_special_max_activations or 0)or nil
   end end
  end
  function G.activation_result(s)
   if not run then return end
-  for _,b in ipairs(bindings)do if b.activation_bonus and enabled(b,'out','local')then
+  for _,b in ipairs(bindings)do if b.activation_bonus then
    if not s.invalid then local r=row(b,'extra_powered_attacks','local','out');r.total=r.total+s.used;r.known=r.known+s.used;r.value_sum=r.value_sum+s.extra
-   else run.exclusions=run.exclusions or {};run.exclusions.activation_baseline=(run.exclusions.activation_baseline or 0)+1 end
+   else exclude('activation_baseline')end
   end end
  end
- function G.wind_wants()
-  for _,b in ipairs(bindings)do if b.wind_slash and enabled(b,'out','local')then return true end end
-  return false
- end
+ function G.wind_wants()return has.wind_slash==true end
  function G.wind_result(guaranteed,critical)
   if not run then return end
-  for _,b in ipairs(bindings)do if b.wind_slash and enabled(b,'out','local')then
+  for _,b in ipairs(bindings)do if b.wind_slash then
    local r=row(b,'wind_slash','local','out');r.total=r.total+1
    if type(guaranteed)=='boolean'and type(critical)=='boolean'and(not guaranteed or critical)then
     r.known=r.known+1;if guaranteed then r.present=r.present+1 end
    else r.unreadable=r.unreadable+1 end
   end end
  end
- function G.ammo_wants()
-  for _,b in ipairs(bindings)do if b.ammo_saved and enabled(b,'out','local')then return true end end
-  return false
- end
+ function G.ammo_wants()return has.ammo_saved==true end
  function G.ammo_result(saved,crit,crit_saved)
   if not run then return end
-  for _,b in ipairs(bindings)do if b.ammo_saved=='crit'and enabled(b,'out','local')then local r=row(b,'ammo_saved','local','out');r.free_shots=true;r.total=r.total+1;if crit==nil then r.unreadable=r.unreadable+1 else r.known=r.known+1;if crit then r.present=r.present+1;r.value_sum=r.value_sum+(type(crit_saved)=='number'and crit_saved or 0)end end elseif b.ammo_saved==true and enabled(b,'out','local')then
+  for _,b in ipairs(bindings)do if b.ammo_saved=='crit'then local r=row(b,'ammo_saved','local','out');r.free_shots=true;r.total=r.total+1;if crit==nil then r.unreadable=r.unreadable+1 else r.known=r.known+1;if crit then r.present=r.present+1;r.value_sum=r.value_sum+(type(crit_saved)=='number'and crit_saved or 0)end end elseif b.ammo_saved==true then
    if type(saved)=='number'and saved>=0 then local r=row(b,'ammo_saved','local','out');r.total=r.total+1;r.known=r.known+1;r.value_sum=r.value_sum+saved
-   else run.exclusions=run.exclusions or {};run.exclusions.ammo_saved_unreadable=(run.exclusions.ammo_saved_unreadable or 0)+1 end
+   else exclude('ammo_saved_unreadable')end
   end end
  end
  function G.special_begin(slot)
   if not run then return end
   local selected={}
-  for _,b in ipairs(bindings)do if b.special_reach and b.slot==slot and enabled(b,'out','local')then selected[#selected+1]=b end end
+  for _,b in ipairs(bindings)do if b.special_reach and b.slot==slot then selected[#selected+1]=b end end
   if #selected==0 then return end
   for _,b in ipairs(selected)do local r=row(b,'special_reach','local','out');r.total=r.total+1;r.known=r.known+1 end
   return {run=run,epoch=special_epoch,bindings=selected,seen={}}
@@ -650,32 +658,30 @@ return function(options,reader,settings,roster,effects,explicit)
  function G.special_target(context,target)
   if not context or context.run~=run or context.epoch~=special_epoch or context.seen[target]then return end
   context.seen[target]=true
-  for _,b in ipairs(context.bindings)do if enabled(b,'out','local')then
-   local r=row(b,'special_reach','local','out');r.targets=(r.targets or 0)+1
-  end end
+  for _,b in ipairs(context.bindings)do local r=row(b,'special_reach','local','out');r.targets=(r.targets or 0)+1 end
  end
  -- Psyker Peril (174): whether any enabled binding reads this Peril event kind, so the resource hooks snapshot only when needed.
  function G.peril_wants(kind)
   if not run then return false end
-  for _,b in ipairs(bindings)do if b.kinds and b.kinds[kind]and enabled(b,'out','local')then return true end end
+  for _,b in ipairs(bindings)do if b.kinds and b.kinds[kind]then return true end end
   return false
  end
  function G.strength_wants(attack_type)
-  for _,b in ipairs(bindings)do if b.connected_strength and (not attack_type or (b.strength_attack_type=='both'or (b.strength_attack_type or 'melee')==attack_type))and enabled(b,'out','local')then return true end end
+  for _,b in ipairs(bindings)do if b.connected_strength and (not attack_type or (b.strength_attack_type=='both'or (b.strength_attack_type or 'melee')==attack_type))then return true end end
   return false
  end
  function G.connected_strength(attack,e,snapshot)
   if not run or not G.strength_wants(e.attack_type)or (e.attack_type~='melee'and e.attack_type~='ranged')or (e.slot~='melee'and e.slot~='ranged'and not (e.ability_slot and e.attack_type=='melee'))then return end
   if not attack then
-   run.exclusions=run.exclusions or {};run.exclusions.strength_ungrouped=(run.exclusions.strength_ungrouped or 0)+1;return
+   exclude('strength_ungrouped');return
   end
   if attack.strength_counted then return end
   attack.strength_counted=true
-  for _,b in ipairs(bindings)do if b.connected_strength and (b.strength_attack_type=='both'or (b.strength_attack_type or 'melee')==e.attack_type) and (not b.slot or b.slot==e.slot) and enabled(b,'out','local')then
+  for _,b in ipairs(bindings)do if b.connected_strength and (b.strength_attack_type=='both'or (b.strength_attack_type or 'melee')==e.attack_type) and (not b.slot or b.slot==e.slot) and (not b.ability_attacks or e.ability_slot)then
    local r=row(b,b.connected_stat and 'connected_bonus'or e.attack_type=='ranged'and 'connected_strength_ranged'or 'connected_strength','local','out');r.total=r.total+1;r.attack_type=b.strength_attack_type=='both'and 'melee/ranged'or e.attack_type
    local state=snapshot and snapshot[b.key]
    if state and state.known then
-    local value=b.connected_stat and (state.values[b.connected_stat]or 0)or (state.values[e.attack_type=='ranged'and 'ranged_power_level_modifier'or 'melee_power_level_modifier']or 0)+(state.values.power_level_modifier or 0);if b.out_of_melee and run.last_melee_in and now-run.last_melee_in<=b.out_of_melee then value=0 end
+    local value=b.connected_stat and (state.values[b.connected_stat]or 0)or (state.values[e.attack_type=='ranged'and 'ranged_power_level_modifier'or 'melee_power_level_modifier']or 0)+(state.values.power_level_modifier or 0);if b.out_of_melee and last_melee_in and now-last_melee_in<=b.out_of_melee then value=0 end
     if value==value and value~=math.huge and value~=-math.huge then
      r.known=r.known+1;r.value_sum=r.value_sum+value;if value>0 then r.present=r.present+1 end
     else r.unreadable=r.unreadable+1 end
@@ -688,7 +694,7 @@ return function(options,reader,settings,roster,effects,explicit)
   for _,b in ipairs(coverage_bindings[direction]or {})do local coverage=b.enemy_coverage
    -- Empyric Shock (169): a warp-flagged coverage binding counts only warp hits (true) or non-warp hits (false); an unknown damage type is unreadable.
    local warp_unknown=b.warp~=nil and e.warp==nil
-   if coverage and enemy_route(b,direction,scope,e.attack_type)and (b.warp==nil or warp_unknown or e.warp==b.warp)then
+   if coverage and enemy_route(b,direction,e.attack_type)and (b.warp==nil or warp_unknown or e.warp==b.warp)then
     local r=row(b,direction=='out'and 'debuff_target'or 'debuff_attacker',scope,direction)
     r.coverage=true;r.attack_type=coverage.attack_type;r.total=r.total+1
     local state=snapshot and snapshot[b.key]
@@ -715,35 +721,47 @@ return function(options,reader,settings,roster,effects,explicit)
    end
   end
  end
- function G.block_source_wants()
-  for _,b in ipairs(bindings)do if b.block_coverage and enabled(b,'in','local')then return true end end
-  return false
- end
- function G.observe(event,scope,e,snapshot)if run and scope=='local'and (event=='incoming'or event=='block')and e and e.attack_type=='melee'then run.last_melee_in=now end -- Kill Zone (139): the wearer's last incoming melee attack, hit or blocked.
+ function G.block_source_wants()return has.block_coverage==true end
+ -- Chordclaw attacks by damage profile (cryptic_transonic_claw.lua): the heavy's latch and its rip (dodging out rips with its own profile), Axial Slash's swipe and Probing Strikes' stabs.
+ local claw_kinds={chordclaw_main='latch',chordclaw_sticky='rip',chordclaw_sticky_dodge='rip',chordclaw_horizontal='swipe',chordclaw_stab_bleed='stab'}
+ function G.observe(event,scope,e,snapshot)
+  if not run then return end
+  -- Kill Zone (139): the wearer's last incoming melee attack, hit or blocked.
+  if scope=='local'and (event=='incoming'or event=='block')and e and e.attack_type=='melee'then last_melee_in=now end
   -- Empowered Psionics (174): the synced empowered stack count, compared tick to tick; a rise is a stack gained, a drop a stack spent on a blitz. An unreadable
   -- tick forgets the previous count, so nothing is inferred across it.
-  if run and event=='uptime'and scope=='local'then
-   for _,b in ipairs(bindings)do if b.stack_changes and enabled(b,'out','local')then
+  if event=='uptime'and scope=='local'then
+   for _,b in ipairs(bindings)do if b.stack_changes then
     local s=snapshot and snapshot[b.key];local now_stacks=s and s.known and not s.raw_unknown and (s.raw_stacks or 0)or nil
-    run.stack_seen=run.stack_seen or {};local last=run.stack_seen[b.key]
+    local last=stack_seen[b.key]
     if type(now_stacks)=='number'and type(last)=='number'then
      if now_stacks>last then local r=row(b,'stacks_gained','local','out');r.total=r.total+now_stacks-last;r.known=r.known+now_stacks-last;r.present=r.present+now_stacks-last
+      local share=b.gain_share;if share then r.gain_share=(share.chance-share.base)/share.chance;r.gain_mixed=nil
+       for _,t in ipairs(type(loadout)=='table'and loadout.talents or {})do if type(t)=='table'and t.id==share.mixed then r.gain_mixed=true end end
+      end
      elseif now_stacks<last and b.stack_changes=='both'then local r=row(b,'stacks_spent','local','out');r.total=r.total+last-now_stacks;r.known=r.known+last-now_stacks;r.present=r.present+last-now_stacks end
     end
-    run.stack_seen[b.key]=now_stacks
+    stack_seen[b.key]=now_stacks
    end end
   end
-  if run and event=='uptime'and scope=='local'and type(e.elapsed)=='number'and e.elapsed>0 and e.elapsed<=1 then
-   for _,b in ipairs(bindings)do if b.stack_time and enabled(b,'out','local')then
+  if event=='uptime'and scope=='local'and type(e.elapsed)=='number'and e.elapsed>0 and e.elapsed<=1 then
+   for _,b in ipairs(bindings)do if b.stack_time then
     local r=row(b,'stack_time','local','out');r.stack_level=b.stack_time;local s=snapshot and snapshot[b.key];r.total=r.total+e.elapsed
     if s and s.known then r.known=r.known+e.elapsed;if s.stacks==b.stack_time then r.present=r.present+e.elapsed end
     else r.unreadable=r.unreadable+e.elapsed end
    end end
   end
-  if not run then return end
+  -- Slice and Dice: Chordclaw hits by the stack count of its own buff, from the wearer's synced buff state.
+  if event=='impact'and scope=='local'and e and type(e.profile)=='table'and claw_kinds[e.profile.name]then
+   for _,b in ipairs(bindings)do if b.claw_stacks then
+    local s=snapshot and snapshot[b.key];local r=row(b,'claw_stacks','local','out');r.total=r.total+1
+    if s and s.known then local k=tostring(s.stacks or 0);r.known=r.known+1;r.buckets[k]=(r.buckets[k]or 0)+1;if (s.stacks or 0)>0 then r.present=r.present+1 end
+    else r.unreadable=r.unreadable+1 end
+   end end
+  end
   -- True Grit (145): the wearer's health-damaging incoming hits, and those whose reported damage equals the per-hit cap its own buff holds.
   if event=='incoming'and scope=='local'and type(e.damage)=='number'and e.damage>0 and e.damage<math.huge then
-   for _,b in ipairs(bindings)do if b.observation=='health_cap'and enabled(b,'in','local')then
+   for _,b in ipairs(bindings)do if b.observation=='health_cap'then
     local state=snapshot and snapshot[b.key];local r=row(b,'capped_incoming','local','in');r.total=r.total+1
     local cap=state and state.known and state.values.max_health_damage_taken_per_hit
     -- Exactly twice the cap: health and permanent damage were both capped (160); between the two, the report cannot tell.
@@ -753,60 +771,61 @@ return function(options,reader,settings,roster,effects,explicit)
   end
   -- The Emperor's Fist (159): its first-target state is server-only, so the native rule is read from the hit itself: the first target of each melee attack.
   if event=='impact'and scope=='local'then
-   for _,b in ipairs(bindings)do if b.observation=='first_target'and enabled(b,'out','local')then
+   for _,b in ipairs(bindings)do if b.observation=='first_target'then
     local r=row(b,'first_target_hits','local','out');r.total=r.total+1
     if type(e.target_index)~='number'then r.unreadable=r.unreadable+1 else r.known=r.known+1;if e.target_index==1 then r.present=r.present+1 end end
    end end
   end
   -- Abilities that extend themselves by moving their start time: each activation's observed active time, and the part past the base duration.
   if event=='uptime'and scope=='local'and type(e.elapsed)=='number'and e.elapsed>0 and e.elapsed<=1 then
-   for _,b in ipairs(bindings)do if b.window and b.window.activation and enabled(b,'out','local')then
+   for _,b in ipairs(bindings)do if b.window and b.window.activation then
     local s=snapshot and snapshot[b.key];local live=live_activations[b.key]
-    if s and s.known and s.window_active or not (s and s.known)and live then
-     live=live or {time=0};live_activations[b.key]=live;live.time=live.time+e.elapsed;if not (s and s.known)then live.unknown=true end
-    elseif live then
-     live_activations[b.key]=nil
-     local r=row(b,'activation_time','local','out');r.baseline=b.window.baseline;r.total=r.total+1
-     if live.unknown then r.unreadable=r.unreadable+1
-     else
-      local extra=math.max(0,live.time-b.window.baseline)
-      r.known=r.known+1;r.value_sum=r.value_sum+live.time;r.extended_sum=(r.extended_sum or 0)+extra;if extra>0 then r.present=r.present+1 end
-     end
-    end
+    -- an activation closed by G.flush stays closed until its window is seen to end
+    if s and s.known and not s.window_active then held[b.key]=nil end
+    if held[b.key]then live=nil
+    elseif s and s.known and s.window_active or not (s and s.known)and live then
+     live=live or {time=0,base=0};live_activations[b.key]=live;live.time=live.time+e.elapsed;if not (s and s.known)then live.unknown=true end
+    elseif live then live_activations[b.key]=nil;close_activation(b,live)end
    end end
   end
+  -- Boiling Blood (7): base Rampage's own per-hit extension, while base Rampage alone would still be running.
+  if event=='impact'and scope=='local'and e.attack_type=='melee'then
+   for _,b in ipairs(bindings)do local base=b.window and b.window.base_extend;local live=base and live_activations[b.key]
+    if live and live.time<live.base+b.window.baseline then live.base=math.min(live.time,live.base+base.per_hit/base.divisor^math.floor(live.time/base.step))end
+   end
+  end
   if event=='impact'or event=='ranged_impact'or event=='uptime'or event=='incoming'then G.window(event,e,snapshot)end
-  if event=='impact'and scope=='local'and e.attack_type=='melee'then for _,b in ipairs(bindings)do if b.hit_strength and enabled(b,'out','local')then
+  if event=='impact'and scope=='local'and e.attack_type=='melee'then for _,b in ipairs(bindings)do if b.hit_strength then
    local r=row(b,'hit_counts','local','out');r.total=r.total+1;r.categories=r.categories or {}
    local strength=type(e.profile)=='table'and e.profile.melee_attack_strength
    if type(strength)=='string'then r.categories[strength]=(r.categories[strength]or 0)+1 else r.category_unreadable=(r.category_unreadable or 0)+1 end
   end end end
   if event=='block'then
-   for _,b in ipairs(bindings)do if b.block_coverage and scope=='local'and enabled(b,'in',scope)and (not e.slot or b.slot==e.slot)then
+   for _,b in ipairs(bindings)do if b.block_coverage and scope=='local'and (not e.slot or b.slot==e.slot)then
     local r=row(b,'blocked_attacks',scope,'in');r.total=r.total+1
     if not e.slot or (e.attack_type~='melee'and e.attack_type~='ranged')then r.unreadable=r.unreadable+1
     else r.known=r.known+1;r.present=r.present+1;r.buckets[e.attack_type]=(r.buckets[e.attack_type]or 0)+1 end
    end end
    -- One perfect-block row per modifier, however many components it has (Retaliatory Force, 153).
    local perfect_once={}
-   for _,b in ipairs(bindings)do if b.perfect_blocks and not perfect_once[b.id]and enabled(b,'in',scope)then
+   for _,b in ipairs(bindings)do if b.perfect_blocks and not perfect_once[b.id]then
     perfect_once[b.id]=true
     local r=row(b,'perfect_blocks',scope,'in');r.total=r.total+1
     if e.perfect==nil then r.unreadable=r.unreadable+1 else r.known=r.known+1;if e.perfect then r.present=r.present+1 end end
    end end
   end
   if event=='crit_check_ranged'and not e.crit_bonus_only then
-   for _,b in ipairs(bindings)do if b.guaranteed and enabled(b,'out',scope)then
+   for _,b in ipairs(bindings)do if b.guaranteed then
     local s=snapshot and snapshot[b.key];local r=row(b,'guaranteed_crit_checks',scope,'out');r.total=r.total+1
     if not s or not s.known then r.unreadable=r.unreadable+1 else r.known=r.known+1;if s.guaranteed then r.present=r.present+1 end end
    end end
   end
   local target=event=='enemy_target' or event=='enemy_attacker'
-  local kind=(event=='reload'or event=='swap'or event=='movement'or event=='support'or event=='peril_gain'or event=='peril_quell'or event=='peril_vent')and event or event=='incoming'and 'in'or event=='block'and 'block'or (event=='crit_check'or event=='crit_check_ranged')and 'crit'or event=='uptime'and 'uptime'or 'out'
+  local kind=(event=='reload'or event=='swap'or event=='support'or event=='peril_gain'or event=='peril_quell'or event=='peril_vent')and event or event=='incoming'and 'in'or event=='block'and 'block'or (event=='crit_check'or event=='crit_check_ranged')and 'crit'or event=='uptime'and 'uptime'or 'out'
   local direction=(kind=='in'or kind=='block'or event=='enemy_attacker')and 'in'or 'out'
   for _,b in ipairs(bindings)do
    local restrictions=b.relevance and b.relevance[direction]
-   if restrictions and next(restrictions)and (event=='impact'or event=='ranged_impact'or event=='incoming'or event=='companion_hit')and enabled(b,direction,scope)and (not b.slot or direction=='in'or b.slot==(e.slot or (e.attack_type=='ranged'and 'ranged'or 'melee')))then
+   if restrictions and next(restrictions)and (event=='impact'or event=='ranged_impact'or event=='incoming'or event=='companion_hit')and (not b.slot or direction=='in'or b.slot==(e.slot or (e.attack_type=='ranged'and 'ranged'or 'melee')))then
     for _,measurement in ipairs(relevance_modes)do
     local matched,unknown,applicable=false,false,false
     for stat,mode in pairs(restrictions)do if mode==measurement and (event=='companion_hit')==(stat:find('^companion_')~=nil)then
@@ -848,7 +867,7 @@ return function(options,reader,settings,roster,effects,explicit)
     end end
    end
    local direction=event=='uptime'and b.kinds['in']and not (b.kinds.out or b.kinds.crit or b.kinds.uptime)and 'in'or direction
-   if (not e.crit_bonus_only or b.crit_bonus)and (not b.crit_bonus or e.crit_bonus_only)and not b.lucky_bonus and not b.penetration and not b.stack_time and not b.charge_bonus and not b.activation_bonus and not b.wind_slash and not b.ammo_saved and not b.special_reach and not b.cleave_bonus and not b.heat_bonus and not b.connected_strength and not b.critical_damage and not b.impact_bonus and not b.reload_bonus and not b.block_coverage and not b.proc_resource and not b.constant_guarantee and not b.enemy_coverage and not b.window and not b.resource and (not b.observation or b.observation=='presence_only')and (target and next(b.enemy)or not target and (b.kinds[kind]or kind=='out'and b.kinds.crit or event=='uptime'and (b.uptime or b.kinds['in']or b.kinds.out or b.kinds.crit)))and enabled(b,direction,scope)and not explicit_rule(b,event)and (target or not b.slot or b.crit_any_melee and e.attack_type=='melee'or event=='incoming'or event=='block'or event=='uptime'or b.slot==(e.slot or (e.attack_type=='ranged'and 'ranged'or 'melee')))then
+   if (not e.crit_bonus_only or b.crit_bonus)and (not b.crit_bonus or e.crit_bonus_only)and not skip_observe[b]and (not b.observation or b.observation=='presence_only')and (target and next(b.enemy)or not target and (b.kinds[kind]or kind=='out'and b.kinds.crit or event=='uptime'and (b.uptime or b.kinds['in']or b.kinds.out or b.kinds.crit)))and (target or not b.slot or b.crit_any_melee and e.attack_type=='melee'or event=='incoming'or event=='block'or event=='uptime'or b.slot==(e.slot or (e.attack_type=='ranged'and 'ranged'or 'melee')))then
     local state=snapshot and snapshot[b.key];local qualifies=false;local unknown=false;local active=false;local values={};local crit=0
     for stat in pairs(target and b.enemy_stats or b.own_stats or b.stats)do
      local sk=effects.kind(stat)
@@ -881,18 +900,28 @@ return function(options,reader,settings,roster,effects,explicit)
        local r=row(b,'protected_incoming',scope,direction);r.total=r.total+1
        if unknown then r.unreadable=r.unreadable+1 else r.known=r.known+1;if protected then r.present=r.present+1 end end
       elseif unknown or not health_known then
-       run.exclusions=run.exclusions or {};run.exclusions.protection_eligibility_unknown=(run.exclusions.protection_eligibility_unknown or 0)+1
+       exclude('protection_eligibility_unknown')
       end
      end
     elseif qualifies or unknown then
      -- Peril events (174) weigh by the Peril moved, in percentage points.
      local r=row(b,event,scope,direction);local weight=event=='uptime'and (e.elapsed or 0)or (event=='peril_gain'or event=='peril_quell'or event=='peril_vent')and (e.amount or 0)or 1
      r.total=r.total+weight
-     if unknown then r.unreadable=r.unreadable+weight
+     if unknown then r.unreadable=r.unreadable+weight;if b.movement and move_runs[b.key]then move_runs[b.key]={zero=0,top=0}end
      else
       r.known=r.known+weight;if active then r.present=r.present+weight end
       if (event=='crit_check'or event=='crit_check_ranged')and not b.observation then r.value_sum=r.value_sum+crit*100*weight end
       if not b.crit_bonus then local bucket=tostring(state and state.stacks or 0);r.buckets[bucket]=(r.buckets[bucket]or 0)+weight end
+      -- Movement speed (182): the longest unbroken time with no stacks and at the buff's ceiling. A tick that could not be read ends both runs.
+      if b.movement and b.own_stats.movement_speed and event=='uptime'and not b.crit_bonus then
+       local m=move_runs[b.key]or {zero=0,top=0};move_runs[b.key]=m;local n=state and state.stacks or 0
+       local ceiling=math.max(b.max_stacks or 0,r.max_stacks or 0,n)
+       if ceiling>(r.max_stacks or 0)then r.max_stacks=ceiling;if (b.max_stacks or 0)<ceiling then m.top=0 end end
+       if n<=0 then m.zero=m.zero+weight else m.zero=0 end
+       if ceiling>1 and n>=ceiling then m.top=m.top+weight else m.top=0 end
+       if m.zero>(r.longest_zero or 0)then r.longest_zero=m.zero end
+       if m.top>(r.longest_max or 0)then r.longest_max=m.top end
+      end
       if not b.crit_bonus and not b.observation then for stat,value in pairs(values)do local v=r.effects[stat]or {sum=0,known=0,present=0};r.effects[stat]=v;v.sum=v.sum+value*weight;v.known=v.known+weight;if math.abs(value)>1e-9 then v.present=(v.present or 0)+weight end end end
      end
     end
@@ -901,7 +930,7 @@ return function(options,reader,settings,roster,effects,explicit)
  end
  function G.window(event,e,snapshot)
   if not run then return end
-  for _,b in ipairs(bindings)do if b.window and not b.window.activation and enabled(b,b.window.incoming and 'in'or 'out','local')and (event=='incoming')==(b.window.incoming==true)and (event=='uptime'or not b.window.uptime and (not b.window.attack_type or e.attack_type==b.window.attack_type))then
+  for _,b in ipairs(bindings)do if b.window and not b.window.activation and (event=='incoming')==(b.window.incoming==true)and (event=='uptime'or not b.window.uptime and (not b.window.attack_type or e.attack_type==b.window.attack_type))then
    local state=snapshot and snapshot[b.key];local weight=event=='uptime'and (e.elapsed or 0)or 1
    local r=row(b,event=='uptime'and 'extra_duration_time'or event=='incoming'and 'window_incoming'or 'extra_duration_hits','local',b.window.incoming and 'in'or 'out');r.total=r.total+weight;if b.window.uptime then r.window_uptime=true end
    if not state or not state.known then r.unreadable=r.unreadable+weight else r.known=r.known+weight;if state.extra_window then r.present=r.present+weight end end
@@ -909,12 +938,11 @@ return function(options,reader,settings,roster,effects,explicit)
  end
  -- Native action scale is frozen at action start. Remove only this rule's reducer delta.
  function G.reload_wants()
-  for _,b in ipairs(reload_bindings)do if enabled(b,'out','local')then return true end end
-  return false
+  return #reload_bindings>0
  end
  function G.reload(elapsed,snapshot,scale)
   if not run or elapsed<=0 then return end
-  for _,b in ipairs(reload_bindings)do if enabled(b,'out','local')then
+  for _,b in ipairs(reload_bindings)do
    local state=snapshot and snapshot[b.key];local r=row(b,'reload_time_saved','local','out');r.total=r.total+elapsed
    local contribution=state and state.values and state.values.reload_speed or 0
    if not state or not state.known or type(contribution)~='number'or contribution~=contribution or math.abs(contribution)==math.huge then r.unreadable=r.unreadable+elapsed
@@ -922,7 +950,7 @@ return function(options,reader,settings,roster,effects,explicit)
     local baseline=math.max(scale.min,math.min(scale.max,scale.handling*(scale.modifier-contribution)))
     r.known=r.known+elapsed;r.value_sum=r.value_sum+(contribution==0 and 0 or elapsed*(scale.actual/baseline-1))
    end
-  end end
+  end
  end
  function G.resource(buff,kind,requested,actual)
   if not run or not buff then return end
@@ -931,7 +959,7 @@ return function(options,reader,settings,roster,effects,explicit)
   local name=buff._template_name or buff._template and buff._template.name
   -- A component is one stat of a split binding, and a duration window measures time; neither owns its template's resource actions (a component would repeat them per component).
   for _,b in ipairs(by_template[name]or {})do
-   if (not b.stimm or context.from_talent==b.id)and enabled(b,'out','local')and (b.resource==kind or not b.observation and not b.resource and not b.component and not b.window and b.has_resources)then
+   if (not b.stimm or context.from_talent==b.id)and (b.resource==kind or not b.observation and not b.resource and not b.component and not b.window and b.has_resources)then
     local r=row(b,kind..'_restored','local','out');r.total=r.total+1;r.known=r.known+1;r.present=r.present+1;r.value_sum=r.value_sum+(actual or 0);r.requested=(r.requested or 0)+(requested or 0)
    end
   end
@@ -943,7 +971,7 @@ return function(options,reader,settings,roster,effects,explicit)
   local name=buff._template_name or buff._template and buff._template.name
   for _,b in ipairs(by_template[name]or {})do
    local direction=(b.kinds['in']or b.kinds.block)and not (b.kinds.out or b.kinds.crit or b.kinds.uptime)and 'in'or 'out'
-   if not b.penetration and not b.stack_time and not b.charge_bonus and not b.activation_bonus and not b.wind_slash and not b.ammo_saved and not b.special_reach and not b.cleave_bonus and not b.heat_bonus and not b.connected_strength and not b.crit_bonus and not b.critical_damage and not b.impact_bonus and not b.reload_bonus and not b.block_coverage and not b.proc_resource and not b.constant_guarantee and not b.enemy_coverage and not b.health_damage_coverage and not b.hit_strength and enabled(b,direction,'local')then
+   if not b.penetration and not b.stack_time and not b.charge_bonus and not b.activation_bonus and not b.wind_slash and not b.ammo_saved and not b.special_reach and not b.cleave_bonus and not b.heat_bonus and not b.connected_strength and not b.crit_bonus and not b.critical_damage and not b.impact_bonus and not b.reload_bonus and not b.block_coverage and not b.proc_resource and not b.constant_guarantee and not b.enemy_coverage and not b.health_damage_coverage and not b.hit_strength then
     local r=row(b,event,'local',direction);r.total=r.total+(count or 1);r.present=r.present+(count or 1);r.known=r.known+(count or 1)
    end
   end
@@ -955,17 +983,18 @@ return function(options,reader,settings,roster,effects,explicit)
   -- One use row per ability: its components share the cast.
   name=ability_aliases[name]or name
   local counted={}
-  for _,b in ipairs(bindings)do if b.ability_name==name and not counted[b.id]and enabled(b,'out','local')then
+  for _,b in ipairs(bindings)do if b.ability_name==name and not counted[b.id]then
    counted[b.id]=true;local r=row(b,'ability_use','local','out');r.total=r.total+1;r.present=r.present+1;r.known=r.known+1
   end end
  end
  function G.metric(metric,event,present)
   if not run then return end
-  for _,b in ipairs(bindings)do if b.metric==metric and enabled(b,'out','local')then
+  for _,b in ipairs(bindings)do if b.metric==metric then
    local r=row(b,event,'local','out');r.total=r.total+1;r.known=r.known+1;if present then r.present=r.present+1 end
   end end
- end;local last_throw={};function G.throw_spawn(name,t) if not run or type(t)~='number'then return end;local last=last_throw[name];local extra=last and last.run==run and t-last.t>=0 and t-last.t<=.1 and not last.extra;last_throw[name]={t=t,run=run,extra=extra} for _,b in ipairs(bindings)do if b.metric=='extra_grenade'and enabled(b,'out','local')then local r=row(b,'extra_throws','local','out');if extra then r.present=r.present+1 else r.total=r.total+1;r.known=r.known+1 end end end end -- Grenadier (139): a second own spawn of the same grenade within 0.1 s is the extra throw.
- function G.blitz(family,result,target,amount)
+ end;function G.throw_spawn(name,t) if not run or type(t)~='number'then return end;local last=last_throw[name];local extra=last and t-last.t>=0 and t-last.t<=.1 and not last.extra;last_throw[name]={t=t,extra=extra} for _,b in ipairs(bindings)do if b.metric=='extra_grenade'then local r=row(b,'extra_throws','local','out');if extra then r.present=r.present+1 else r.total=r.total+1;r.known=r.known+1 end end end end -- Grenadier (139): a second own spawn of the same grenade within 0.1 s is the extra throw.
+ function G.blitz(family,result,target,amount,profile_name)
+  local reported=report_target~=nil and report_target==target;local kill=reported and report_kill;report_target,report_kill=nil,nil
   if not run or not family then return end
   if family=='companion'and own then
    -- The target's breed classifies the mastiff's hit for its type bonuses (147, 150); a missing breed stays unknown.
@@ -973,29 +1002,46 @@ return function(options,reader,settings,roster,effects,explicit)
    local ranged;if breed then ranged=(breed.tags and breed.tags.far or breed.ranged)and true or false end
    G.observe('companion_hit','local',{attack_type='companion',companion=true,tags=breed and breed.tags,ranged_target=ranged},G.snapshot(own,false))
   end
-  local kill=result=='died'and not killed[target]
-  if kill then killed[target]=true end
-  for _,b in ipairs(bindings)do if b.blitz==family and enabled(b,'out','local')then
+  if not reported then kill=new_kill(target,result)end
+  -- One blitz row per talent or blessing: its components (Chordclaw Strike's damage and rending) share the hit.
+  local counted={}
+  for _,b in ipairs(bindings)do local owner=b.group..'/'..b.id..'/'..tostring(b.slot or '')
+   if b.blitz==family and not counted[owner]then counted[owner]=true
    local r=row(b,'blitz_hits','local','out');r.total=r.total+1;r.present=r.present+1;r.known=r.known+1
    if type(amount)=='number'and amount>0 then local d=row(b,'blitz_damage','local','out');d.total=d.total+1;d.known=d.known+1;d.present=d.present+1;d.value_sum=d.value_sum+amount end
    if kill then local k=row(b,'blitz_kills','local','out');k.total=k.total+1;k.present=k.present+1;k.known=k.known+1 end
+   -- Each Chordclaw attack type: hits, the damage reported for them and kills.
+   local kind=family=='chordclaw'and claw_kinds[profile_name]
+   if kind then local c=row(b,'claw_'..kind,'local','out');c.total=c.total+1;if type(amount)=='number'and amount>0 then c.known=c.known+1;c.value_sum=c.value_sum+amount end;if kill then c.present=c.present+1 end end
   end end
  end
- local execution_seen=setmetatable({},{__mode="k"});local execution_run
- function G.report(profile,result,breed,target,attack_type)
+ -- Capacitor Reclamation Loop (178): on_hit with target_number>0 and target_number or target_index equal to 3, at most once per 0.25 s window
+ -- that only a proc opens (cryptic_buff_templates.lua:2035-2072, talent_settings_cryptic.lua:447-451). procs is false for a hit that cannot raise on_hit.
+ function G.multi_hit(number,index,t,procs)
+  if not run or procs==false then return end
+  local target=type(number)=='number'and number>0 and number or index
+  local condition=target==3;local timed=type(t)=='number'
+  local eligible=condition and timed and (not multi_hit_end or t>=multi_hit_end)
+  if eligible then multi_hit_end=t+0.25 end
+  for _,b in ipairs(bindings)do if b.metric=='multi_hit'then
+   local r=row(b,'multi_hit_trigger','local','out');r.total=r.total+1
+   if condition and not timed then r.unreadable=r.unreadable+1 else r.known=r.known+1;if eligible then r.present=r.present+1 end end
+  end end
+ end
+ function G.report(profile,result,breed,target,attack_type,weakspot)
   if not run then return end
+  local kill=new_kill(target,result);report_target,report_kill=target,kill
   local name=profile and profile.name or ''
-  if name=='killing_blow'and result=='died'and attack_type=='melee'and target then
-   if execution_run~=run then execution_run=run;execution_seen=setmetatable({},{__mode='k'})end
+  if name=='killing_blow'and kill and attack_type=='melee'and target then
    local tags=breed and breed.tags or {}
-   if not execution_seen[target]and breed and not breed.is_boss and not(tags.ogryn or tags.monster or tags.captain or tags.cultist_captain)then
+   if breed and not breed.is_boss and not(tags.ogryn or tags.monster or tags.captain or tags.cultist_captain)then
     local ext=own and ScriptUnit.has_extension(own,'buff_system');local equipped=false
     if ext and type(ext.has_buff_using_buff_template)=='function'then
-     for _,b in ipairs(bindings)do if b.metric=='haymaker'and enabled(b,'out','local')then
+     for _,b in ipairs(bindings)do if b.metric=='haymaker'then
       for template in pairs(b.templates)do if ext:has_buff_using_buff_template(template)then equipped=true end end
      end end
     end
-    if equipped then execution_seen[target]=true;G.metric('haymaker','haymaker_kills',true)end
+    if equipped then G.metric('haymaker','haymaker_kills',true)end
    end
   end
   if name:find('^chordclaw_')then
@@ -1015,9 +1061,9 @@ return function(options,reader,settings,roster,effects,explicit)
   -- Crystalline Will (175): the wearer's own Perils explosion (plasma_overheat, its +100% damage and +25% radius); an elite kill by it spares the corruption.
   if name=='plasma_overheat'then
    G.metric('crystalline_will','explosion_hits',true)
-   if result=='died'then local tags=breed and breed.tags or {};G.metric('crystalline_will','explosion_kills',tags.elite==true)end
+   if kill then local tags=breed and breed.tags or {};G.metric('crystalline_will','explosion_kills',tags.elite==true)end
   end
-  if result=='died'then
+  if kill then
    local tags=breed and breed.tags or {};local eligible=tags.elite==true or tags.special==true
    -- Higher Purpose rides the base kill recharge, which restores nothing in Precision Stance.
    local ext=own and ScriptUnit.has_extension(own,'buff_system')
@@ -1025,18 +1071,22 @@ return function(options,reader,settings,roster,effects,explicit)
    G.metric('resource_kill','resource_kill',eligible and not stance)
    -- Arc Grenades: Capacitance on elite/specialist kills by the grenade's own profiles.
    if name=='arc_grenade'or name=='arc_grenade_chain_jump_damage'or name=='cryptic_arc_grenade_shock_damage'then G.metric('arc_grenade_kill','resource_kill',eligible)end
+   -- Reactor Coil Recharge (178): CheckProcFunctions.on_weakspot_kill reads the hit_weakspot this report carries (attack.lua:383, :387).
+   G.metric('weakspot_kill','resource_kill',weakspot==true)
+   -- Satiated Steel (178): a melee kill with a transonic_claw damage type, which every Chordclaw action passes (cryptic_transonic_claw.lua:268-999).
+   G.metric('chordclaw_kill','resource_kill',attack_type=='melee'and claw_kinds[name]~=nil)
   end
  end
  reader.on_proc=function(buff,events)for _,count in pairs(events)do if type(count)=='number'and count>0 then G.buff_event(buff,'trigger',count)end end end
  reader.on_refresh=function(buff)G.buff_event(buff,'refresh',1)end
  reader.on_stack=function(buff,count)G.buff_event(buff,'stacks_applied',count)end
- function G.coverage_wants(direction,scope,attack_type)
-  for _,b in ipairs(coverage_bindings[direction]or {})do if enemy_route(b,direction,scope,attack_type)then return true end end
+ function G.coverage_wants(direction,attack_type)
+  for _,b in ipairs(coverage_bindings[direction]or {})do if enemy_route(b,direction,attack_type)then return true end end
   return false
  end
- function G.wants(event,scope,attack_type,exclude_coverage)
+ function G.wants(event,attack_type,exclude_coverage)
   for _,b in ipairs(bindings)do
-   if not (exclude_coverage and b.enemy_coverage)and (event=='enemy_target'and enemy_route(b,'out',scope,attack_type)or event=='enemy_attacker'and enemy_route(b,'in',scope,attack_type))then return true end
+   if not (exclude_coverage and b.enemy_coverage)and (event=='enemy_target'and enemy_route(b,'out',attack_type)or event=='enemy_attacker'and enemy_route(b,'in',attack_type))then return true end
   end
   return false
  end

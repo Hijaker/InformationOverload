@@ -1,5 +1,5 @@
 -- Information Overload: the scoreboard's two pages, its mouse and its pad. With the key held in a mission a left click flips Combat and Support and a
--- right click brings up a cursor to hover with while walking still works; over the Esc menu and on the end screen a click on the board flips it.
+-- right click brings up a cursor to hover with while walking still works; on the end screen a click on the board flips it.
 -- On a pad the held board flips on the game's own Tab overlay swap button (X, Square), and on the end screen on Y (Triangle), which the end screen leaves free.
 return function(mod,SB,S)
  local I={}
@@ -30,7 +30,7 @@ return function(mod,SB,S)
   return pkeys
  end
  -- the key held past S.HOLD; a tapped-on board stays up with the weapon still the player's, so its clicks are never taken
- local function key_held()local s=SB.state;return not s.idle and s.t0~=nil and (s.mode==nil or s.mode=="hold_board"or s.mode=="hold_only")and os.clock()-s.t0>=S.HOLD end
+ local function key_held()return S.holding(SB.state,os.clock())end
  -- the clicks are the board's while its pages are drawn in a mission with the key held, and never while spectating, where a click is the next player
  local function active()local ui=Managers.ui;return st.ctx=="hud"and os.clock()-st.drawn<.2 and key_held()and ui~=nil and not ui._spectator_hud end
  local function busy()local ui=Managers.ui;if not ui or not ui.using_input then return false end;local ok,v=pcall(ui.using_input,ui);return ok and v==true end
@@ -92,7 +92,7 @@ return function(mod,SB,S)
   local ok,c=pcall(input.get,input,"cursor");if not ok or not c then return nil end
   AT.x,AT.y=c[1]/(k or 1),c[2]/(k or 1);return AT
  end
- -- where to hover: in a mission only with I/O's cursor up, over the Esc menu and on the end screen wherever the view's own cursor is
+ -- where to hover: in a mission only with I/O's cursor up, on the end screen wherever the view's own cursor is
  function I.hover(ctx,input,k,sw,sh)
   if ctx=="hud"and not P.cursor then return nil end
   local p=I.cursor(input,k);if p then p.sw,p.sh=sw,sh end;return p
@@ -117,8 +117,11 @@ return function(mod,SB,S)
   st.vlatch=held
   if gamepad()and read(input,END_FLIP)then S.flip(SB.state)end
  end
- -- each frame: the cursor goes with the board, a pad or anything else that ends the hold
- function I.tick()if P.cursor and (not active()or gamepad())then pop();st.mode=false end end
+ -- each frame: the cursor goes with the board, a pad or anything else that ends the hold, and a click taken as the board went is dropped
+ function I.tick()
+  local on=active();if not on then st.fresh.mouse_left,st.fresh.mouse_right=nil,nil end
+  if P.cursor and (not on or gamepad())then pop();st.mode=false end
+ end
  function I.release()pop();st.mode=false;st.fresh.mouse_left,st.fresh.mouse_right=nil,nil;st.ptaken=nil end
  return I
 end

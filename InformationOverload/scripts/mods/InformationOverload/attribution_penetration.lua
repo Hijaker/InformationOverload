@@ -12,8 +12,6 @@ return function(observer,engine,maths,own,active,mod,native_budgets)
  end
  local function eligible(action)
   if not active()or not engine.penetration_wants()or action._player_unit~=own()or(action._inventory_component or {}).wielded_slot~='slot_secondary'then return false end
-  local name=(action._weapon_template or {}).name
-  if type(name)=='string'and (name:find('force_staff',1,true)or name:find('forcestaff',1,true))then return false end
   local data=action._unit_data_extension or ScriptUnit.has_extension(own(),'unit_data_system')
   return not(data and data.is_resimulating)
  end
@@ -22,13 +20,12 @@ return function(observer,engine,maths,own,active,mod,native_budgets)
   s.ray=nil;s.pending=nil
  end
  local function scope(func,action,...)
-  if not eligible(action)then return func(action,...)end
-  local previous=shot;local s={action=action,model=maths.new(engine.penetration_keys()),epoch=engine.activation_epoch()};shot=s
+  local s=safe('shot start',function()if eligible(action)then return {action=action,model=maths.new(engine.penetration_keys()),epoch=engine.activation_epoch()}end end)
+  if not s then return func(action,...)end
+  local previous=shot;shot=s
   local result=pack(pcall(func,action,...));shot=previous
   if not result[1]then error(result[2],0)end
-  if s.epoch==engine.activation_epoch()and eligible(action)then
-   safe('shot close',function()close_ray(s);engine.penetration_close(maths.finish(s.model))end)
-  end
+  safe('shot close',function()if s.epoch==engine.activation_epoch()and eligible(action)then close_ray(s);engine.penetration_close(maths.finish(s.model))end end)
   return unpack(result,2,result.n)
  end
  observer:wrap('ActionShootHitScan','_shoot',scope)
@@ -45,7 +42,7 @@ return function(observer,engine,maths,own,active,mod,native_budgets)
     local owners=engine.manstopper_owners(ScriptUnit.has_extension(unit,'buff_system'),(shot.action._inventory_component or {}).wielded_slot,critical,'ranged')
     if c then for key,owned in pairs(owners)do if owned==true then overrides[key]={attack=c.attack,impact=c.impact}end end end
    end
-   local ext=ScriptUnit.has_extension(unit,'buff_system');local budgets=engine.penetration_budgets and engine.penetration_budgets(ext and ext:stat_buffs())
+   local ext=ScriptUnit.has_extension(unit,'buff_system');local budgets=engine.penetration_budgets(ext and ext:stat_buffs())
    if budgets then for key,scale in pairs(budgets)do overrides[key]={attack=scale and result[1]*scale or -1,impact=result[2]}end end
    shot.ray=maths.ray(shot.model,result[1],result[2],overrides);shot.attack=result[1];shot.impact=result[2]
   end)end

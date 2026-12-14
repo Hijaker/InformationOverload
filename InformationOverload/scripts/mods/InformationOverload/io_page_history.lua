@@ -24,12 +24,11 @@ local TIP_IMPORTED,TIP_PARTIAL,TIP_ESTIMATED={"Imported",build=small_tip},{"Part
 -- an imported match names the mod it came from, DOPAMINE when its class was taken from a DOPAMINE copy, and Scoreboard when its squad came from a
 -- Scoreboard save of the same mission
 local SOURCES,TIPS={power_di="Power DI",scores="Scores",dopamine="DOPAMINE"},{}
-local function imported_tip(run)local i=type(run)=="table"and type(run.imported)=="table"and run.imported;local name=i and SOURCES[i.source or i.from]
+local function imported_tip(run)local i=type(run)=="table"and type(run.imported)=="table"and run.imported;local name=i and SOURCES[i.from]
  if not name then return TIP_IMPORTED end;local class,squad=i.class_from=="dopamine",i.squad_from=="scoreboard";local key=name..(class and "+c"or "")..(squad and "+s"or "")
  if not TIPS[key]then local t={"Imported From "..name,build=small_tip};if class then t[#t+1]="Class From DOPAMINE"end;if squad then t[#t+1]="Squad From Scoreboard"end;TIPS[key]=t end
  return TIPS[key]end
 local PAGE,RH=100,26
-local ARMOUR={unarmored="Unarmoured",disgustingly_resilient="Infested",berserker="Maniac",resistant="Unyielding",armored="Flak",super_armor="Carapace",unknown="Unknown"}
 local COLS={date=120,id=246,map=304,diff=568,result=674,class=841,kills=1033,dmg=1147,time=D.right-20}
 -- the top row's right end holds Filters, with Sort or the Summary's Statistic beside it; the second row's right end holds Delete or Your Class
 local FILTER_X=D.right-280
@@ -37,18 +36,22 @@ local SORT_X=FILTER_X-10-200
 local CLASS_X=D.right-280
 local function pct0(n,d)if not d or d<=0 then return DASH end;return (string.format("%.1f",100*n/d):gsub("%.0$","")).."%"end
 local function card_h(n)return 52+n*26 end
--- the scope Match History lists: on its own Private entry its own Difficulty, the Patch shared
-local function scope_of(view)local s=view.scope or {};if s.private or s.mode=="private"then return {mode="private",diff=s.pdiff or "all",patch=s.patch}end;return s end
+-- the scope Match History lists: on its own Private entry its own Difficulty, the Patch shared; on All Patches no patch, with This Patch the current one
+local function scope_of(view)local s=view.scope or {};local all=s.all_patches==true;local m=view.model or {}
+ local out={mode=s.mode,diff=s.diff,patch=not all and s.patch or nil,all_patches=all,this=all and (m.current_patch or s.patch)or s.patch}
+ if D.history_private(view)then out.mode,out.diff="private",s.pdiff or "all"end;return out end
+-- a new filter, sort or scope starts the list on its first page, scrolled to the top
+local function restart(view,st)st.page=1;if view.scroll then view.scroll[view.page]=0 end end
 local function state(view)
  local st=view.io_hist;if not st then st={sort="new",measure="average",f=Data.blank_filters(),page=1,fp={}};view.io_hist=st end
  st.measure=st.measure or "average"
- local s=scope_of(view);local key=tostring(s.mode)..":"..tostring(s.diff)..":"..tostring(s.patch)
- if st.key~=key then st.key=key;st.page=1;if view.scroll then view.scroll[view.page]=0 end;st.fp={}end
+ local s=scope_of(view);local key=tostring(s.mode)..":"..tostring(s.diff)..":"..tostring(s.patch)..":"..tostring(s.all_patches)
+ if st.key~=key then st.key=key;restart(view,st);st.fp={}end
  return st
 end
--- on a scope change, drop picks the new scope's panel has no row for, so no filter stays on out of sight
-local function prune(st,rows,mode,patch_label)
- if st.pruned==st.key then return end;st.pruned=st.key;if Data.filter_count(st.f,mode)==0 then return end
+-- on a scope or history change, drop picks the panel has no row for, so no filter stays on out of sight
+local function prune(st,rows,rows_key,mode,patch_label)
+ local key=st.key.."|"..rows_key;if st.pruned==key then return end;st.pruned=key;if Data.filter_count(st.f,mode)==0 then return end
  local o,f=Data.options(rows,mode,patch_label,Data.blank_filters(),true),st.f
  for _,k in ipairs({"res","date","cls","faction","team","mods","maps","players"})do
   local list=o[k]or k=="mods"and {}or nil -- modifiers have no row outside havoc but still count
@@ -93,7 +96,7 @@ local function filters(view,popup,st,opts,matched,mode)
    popup:text(title,cx+12,by+6,cw-80,28,14,C.gold)
    local laid=lay(items,n,span);local pages=#laid;local p=math.min(st.fp[key]or 1,pages)
    if how=="except"and next(f[key])then local bx=cx+lw-(pages>1 and 152 or 92)
-    view:_ctl(popup,"popup",bx,by+9,80,22,function()for k in pairs(f[key])do f[key][k]=nil end;st.page=1;if view.scroll then view.scroll[view.page]=0 end end);popup:text("All Maps",bx,by+9,80,22,14,C.value,"center")end
+    view:_ctl(popup,"popup",bx,by+9,80,22,function()for k in pairs(f[key])do f[key][k]=nil end;restart(view,st) end);popup:text("All Maps",bx,by+9,80,22,14,C.value,"center")end
    if pages>1 then
     for j,dir in ipairs({"left","right"})do local bx=cx+lw-64+(j-1)*28;local ok=dir=="left"and p>1 or dir=="right"and p<pages
      view:_ctl(popup,"popup",bx,by+9,22,22,function()st.fp[key]=p+(dir=="left"and -1 or 1)end,{dis=not ok});popup:chevron(bx+8,by+15,dir,8,C.value,ok and 1 or .38)end
@@ -110,9 +113,9 @@ local function filters(view,popup,st,opts,matched,mode)
      local only=how=="except"and "io_only|"..tostring(o.v)or nil;local lit=only and view.io_hkey==only
      if not lit then popup:text(tostring(o.n or ""),sx+cw-72,ry,60,RH,14,C.muted,"right")end
      view:_hit("popup",sx+1,ry,cw-2,RH,function()
-      if how=="one"then f[key]=o.v elseif f[key][o.v]then f[key][o.v]=nil else f[key][o.v]=true end;st.page=1;if view.scroll then view.scroll[view.page]=0 end
+      if how=="one"then f[key]=o.v elseif f[key][o.v]then f[key][o.v]=nil else f[key][o.v]=true end;restart(view,st)
      end,{bg=C.fill_h},nil,nil,only)
-     if lit then local _,h=view:_ctl(popup,"popup",sx+cw-62,ry+2,50,RH-4,function()Data.only_map(f,items,o.v);st.page=1;if view.scroll then view.scroll[view.page]=0 end end)
+     if lit then local _,h=view:_ctl(popup,"popup",sx+cw-62,ry+2,50,RH-4,function()Data.only_map(f,items,o.v);restart(view,st) end)
       if h then h.key=only end;popup:text("Only",sx+cw-62,ry+2,50,RH-4,14,C.value,"center")end
     end
    end
@@ -121,7 +124,7 @@ local function filters(view,popup,st,opts,matched,mode)
  block(top,y0,nt);block(bottom,y0+th,nb)
  local fy=y0+th+bh
  popup:text(matched..(matched==1 and " Run Matches"or " Runs Match"),x0+12,fy+8,400,34,14,C.muted)
- view:_ctl(popup,"popup",x0+W-226,fy+8,120,34,function()st.f=Data.blank_filters();st.fp={};st.page=1;if view.scroll then view.scroll[view.page]=0 end end);popup:text("Clear All",x0+W-226,fy+8,120,34,16,C.value,"center")
+ view:_ctl(popup,"popup",x0+W-226,fy+8,120,34,function()st.f=Data.blank_filters();st.fp={};restart(view,st) end);popup:text("Clear All",x0+W-226,fy+8,120,34,16,C.value,"center")
  view:_ctl(popup,"popup",x0+W-96,fy+8,84,34,function()view.dd=nil end,{sel=true});popup:text("Done",x0+W-96,fy+8,84,34,16,C.gold_hi,"center")
 end
 local function tag(cv,x,y,win,w,k)
@@ -134,6 +137,8 @@ local function download(cv,x,y,k)
  for i=0,2 do cv:rect(x+1+i,y+3+i,2,2,STEEL,true,k);cv:rect(x+7-i,y+3+i,2,2,STEEL,true,k)end
  cv:rect(x,y+7,2,4,STEEL,true,k);cv:rect(x+8,y+7,2,4,STEEL,true,k);cv:rect(x+2,y+9,6,2,STEEL,true,k)
 end
+-- whether a match is still in the history it is listed from
+local function listed(view,key)local t,id=Overview.owner(view:_tracker(),key);for _,r in ipairs(t and t.data and t.data.run_history or {})do if r.id==id then return true end end;return false end
 -- Delete's tick box, filled red once ticked
 local TICKED=D.rgba(205,120,96,.14)
 local function tick(cv,x,y,on)
@@ -145,19 +150,19 @@ local function filter_button(view,cv,popup,st,rows,mode,matched)
  local nf=Data.filter_count(st.f,mode);local open=view.dd=="io_hist_filters"
  view:_ctl(cv,"base",FILTER_X,D.top,280,34,function()view.dd=not open and "io_hist_filters"or nil end,{open=open,sel=nf>0 and not open})
  cv:text("Filters"..(nf>0 and " ("..nf..")"or ""),FILTER_X+12,D.top,220,34,16,nf>0 and C.gold_hi or C.value);cv:chevron(FILTER_X+256,D.top+13,"down",10,C.value)
- if open then filters(view,popup,st,Data.options(rows,mode,view.scope.patch and Patch.display(view.scope.patch)or DASH,st.f,true),matched,mode)end
+ if open then local s=scope_of(view);filters(view,popup,st,Data.options(rows,mode,s.this and Patch.display(s.this)or DASH,st.f,true),matched,mode)end
 end
 -- with nothing in the mode at all, or no filter set, it says so plainly; Clear Filters only where clearing them would show something
 local NONE={havoc="No Havoc Matches",["non-havoc"]="No Non-Havoc Matches",expedition="No Expedition Matches",mortis="No Mortis Trial Matches",private="No Private Matches"}
 local function no_match(view,cv,st,rows,mode)
  if #rows==0 or Data.filter_count(st.f,mode)==0 then view:_card(cv,D.left,D.sheet,D.width,70,NONE[mode]or "No Matches");return end
  view:_card(cv,D.left,D.sheet,D.width,110,"No Runs Match These Filters")
- view:_ctl(cv,"base",136,210,200,34,function()st.f=Data.blank_filters();st.page=1;if view.scroll then view.scroll[view.page]=0 end end);cv:text("Clear Filters",136,210,200,34,16,C.value,"center")
+ view:_ctl(cv,"base",136,210,200,34,function()st.f=Data.blank_filters();restart(view,st) end);cv:text("Clear Filters",136,210,200,34,16,C.value,"center")
 end
 local function runs(view,cv,popup,st,rows,mode)
  local f=st.f
  local sorts={};local shown="Newest";for _,s in ipairs(Data.sorts)do sorts[#sorts+1]={value=s[1],label=s[2],current=st.sort};if s[1]==st.sort then shown=s[2]end end
- Data.dropdown(view,cv,popup,"io_hist_sort",SORT_X,D.top,200,"Sort:",shown,sorts,function(v)st.sort=v;st.page=1;if view.scroll then view.scroll[view.page]=0 end end)
+ Data.dropdown(view,cv,popup,"io_hist_sort",SORT_X,D.top,200,"Sort:",shown,sorts,function(v)st.sort=v;restart(view,st) end)
  local list=Data.apply(rows,f,mode,st.sort)
  filter_button(view,cv,popup,st,rows,mode,#list)
  -- Delete brings up a tick box on every row; the ticked ones the filters still show are the ones deleted. A plain value on the view, so Back leaves it
@@ -173,24 +178,22 @@ local function runs(view,cv,popup,st,rows,mode)
   local n=#doomed;local lab=n>0 and "Delete "..n or "Delete";local bw=math.max(150,view:_w(lab,16)+32)
   P.button(view,cv,D.right-120-bw,D.row2,bw,34,lab,function()
    local event=Managers.event;if not event or not mod.io_delete_matches then return end
-   local one=n==1
-   -- SoloPlay's matches count for nothing and no backup holds them
+   -- the older SoloPlay matches count for nothing and no backup holds them
    local solo=0;for _,id in ipairs(doomed)do local _,_,s=Overview.owner(nil,id);if s then solo=solo+1 end end
-   local said=solo==n and (one and "Delete this SoloPlay match?"or "Delete these "..n.." SoloPlay matches?").."\n\nThis cannot be undone."
-    or (one and "Delete this match"or "Delete these "..n.." matches").." and rebuild records and streaks from the remaining Match History?\n\nA backup is made first, which Restore Latest Backup uses to bring "..(one and "it"or "them").." back."..(solo>0 and " SoloPlay matches cannot be brought back."or "")
-   event:trigger("event_show_ui_popup",{title_text_unlocalized=one and "Delete Match"or "Delete "..n.." Matches",
+   local title,said,button=view:_delete_said(n,solo)
+   event:trigger("event_show_ui_popup",{title_text_unlocalized=title,
     description_text_unlocalized=said,options={
-    {text=one and "Delete Match"or "Delete "..n.." Matches",no_localization=true,close_on_pressed=true,callback=function()
+    {text=button,no_localization=true,close_on_pressed=true,callback=function()
+     -- an answer from before a mods reload belongs to the old load
+     if not mod.io_current()then return end
      local ok,reason=mod.io_delete_matches(doomed)
-     if not ok then mod:echo("%s",reason or "The matches could not be deleted.");return end
+     -- a mixed delete commits the main matches before SoloPlay's, so a failure can still have taken some
+     local gone,left={},false;for _,id in ipairs(doomed)do if ok or not listed(view,id)then gone[id]=true else left=true end end
+     if not ok then mod:echo("%s",reason or "The matches could not be deleted.")end
      -- nothing behind or ahead may lead back to a deleted mission
-     local gone={};for _,id in ipairs(doomed)do gone[id]=true end
-     local keep,rb={},{};for i,p in ipairs(view.stack or {})do local r=view.io_run_back and view.io_run_back[i];if not (p=="run"and gone[r])then keep[#keep+1]=p;rb[#keep]=r end end;view.stack,view.io_run_back=keep,rb
-     -- and with those gone, two of one page in a row, or the page this is, would make a Back that does nothing
-     local k2,r2={},{};for i,p in ipairs(keep)do if not (p~="run"and p==k2[#k2])then k2[#k2+1]=p;r2[#k2]=rb[i]end end
-     while #k2>0 and k2[#k2]==view.page and k2[#k2]~="run"do r2[#k2]=nil;k2[#k2]=nil end;view.stack,view.io_run_back=k2,r2
-     for _,l in ipairs({view.io_steps or {},view.io_fwd or {}})do for i=#l,1,-1 do if l[i].page=="run"and gone[l[i].v["@run"]]then table.remove(l,i)end end end
-     view.io_hist_deleting=nil;view.io_hist_del=nil;view:_refresh()end},
+     if next(gone)then view:_forget_runs(gone,true)end
+     if left then for id in pairs(gone)do if view.io_hist_del then view.io_hist_del[id]=nil end end else view.io_hist_deleting=nil;view.io_hist_del=nil end
+     if next(gone)then view:_refresh()end end},
     {text="Cancel",no_localization=true,close_on_pressed=true,hotkey="back"}}})
   end,{dis=n==0 or held,danger=n>0 and not held})
  else
@@ -211,7 +214,7 @@ local function runs(view,cv,popup,st,rows,mode)
   if on then local ax=right and x-13 or x+w+6;for i=0,3 do local yy=st.sort=="old"and y+12+i or y+15-i;cv:rect(ax+3-i,yy,1+2*i,1,C.value,true)end end
   -- in Delete mode the tick box owns the strip left of Date
   local hx=key=="date"and del and D.left+16 or x-16
-  if sort then view:_hit("base",hx,y,w+14+(x-hx),30,function()if key=="date"then st.sort=st.sort=="new"and "old"or "new"else st.sort=sort end;st.page=1;if view.scroll then view.scroll[view.page]=0 end end,{under=C.value})end
+  if sort then view:_hit("base",hx,y,w+14+(x-hx),30,function()if key=="date"then st.sort=st.sort=="new"and "old"or "new"else st.sort=sort end;restart(view,st) end,{under=C.value})end
  end
  cv:rect(D.left,y+29,D.width,1,C.frame,true)
  if del then local all=#list>0;for _,r in ipairs(list)do if not del[r.id]then all=false;break end end
@@ -297,19 +300,19 @@ local function averages(view,cv,popup,st,rows,mode)
  local label=selection=="highest"and "Max"or selection=="lowest"and "Min"or "Average"
  local metric_label=selection=="highest"and "Maximum"or selection=="lowest"and "Minimum"or "Average"
  local measures={{value="highest",label="Max",current=selection},{value="average",label="Average",current=selection},{value="lowest",label="Min",current=selection}}
- Data.dropdown(view,cv,popup,"io_hist_measure",SORT_X,D.top,200,"Statistic:",label,measures,function(v)st.measure=v;st.page=1;if view.scroll then view.scroll[view.page]=0 end end)
+ Data.dropdown(view,cv,popup,"io_hist_measure",SORT_X,D.top,200,"Statistic:",label,measures,function(v)st.measure=v;restart(view,st) end)
  local classes={};for _,c in ipairs(Data.class_order)do for _,r in ipairs(rows)do if r.cls==c then classes[#classes+1]=c;break end end end
  local cls=st.f.cls~="all"and st.f.cls or nil
  local opts={{value="all",label="Overall",current=cls or "all"}};for _,c in ipairs(classes)do opts[#opts+1]={value=c,label=Overview.class_names[c],current=cls or "all"}end
- Data.dropdown(view,cv,popup,"io_hist_cls",CLASS_X,D.row2,280,"Your Class:",cls and Overview.class_names[cls]or "Overall",opts,function(v)st.f.cls=v;st.page=1;if view.scroll then view.scroll[view.page]=0 end end)
+ Data.dropdown(view,cv,popup,"io_hist_cls",CLASS_X,D.row2,280,"Your Class:",cls and Overview.class_names[cls]or "Overall",opts,function(v)st.f.cls=v;restart(view,st) end)
  local kept=Data.apply(rows,st.f,mode,"new");local nf=Data.filter_count(st.f,mode)
  filter_button(view,cv,popup,st,rows,mode,#kept)
  if #kept==0 and nf>0 then return no_match(view,cv,st,rows,mode)end
- -- on Private only the counted games, of every mode, a SoloPlay match being in no figure
+ -- on Private only the counted games, of every mode, an older SoloPlay match being in no figure
  local private=mode=="private";local am=not private and mode or nil
- local list={};for _,r in ipairs(kept)do if (not private or not r.run.data_only and not r.solo)and (selection=="average"or Averages.extreme_eligible(r.run))then list[#list+1]=r.run end end
- local counted=0;if private then for _,r in ipairs(kept)do if not r.run.data_only and not r.solo then counted=counted+1 end end end
- if private and counted==0 then view:_card(cv,D.left,D.sheet,D.width,92,"No Counted Matches","SoloPlay matches never count.");return end
+ local list,counted={},0;for _,r in ipairs(kept)do local ok=not private or not r.run.data_only and not r.solo;if ok then counted=counted+1 end
+  if ok and (selection=="average"or Averages.extreme_eligible(r.run))then list[#list+1]=r.run end end
+ if private and counted==0 then view:_card(cv,D.left,D.sheet,D.width,92,"No Counted Matches","Older SoloPlay matches do not count.");return end
  local a,wait,extremes=nil,0,nil
  if selection=="average"then a,wait=averaged(view,list,am)
  else
@@ -332,8 +335,8 @@ local function averages(view,cv,popup,st,rows,mode)
  end
  local cn=cls and Overview.class_names[cls]or nil;local mn=private and "Private"or mode=="expedition"and "Expedition"or mode=="mortis"and "Mortis Trial"or Overview.mode_names[mode]or "";local as=cn and " As "..cn or ""
  view:_sheet(cv,D.sheet)
- local counted=private and "counted "or ""
- local over=nf>0 and "the "..counted..mn.." runs that match your filters"or "every "..counted..mn.." run in this patch"
+ local counted_word=private and "counted "or ""
+ local over=nf>0 and "the "..counted_word..mn.." runs that match your filters"or "every "..counted_word..mn.." run in "..(scope_of(view).all_patches and "every patch"or "this patch")
  local lead=selection=="average"and ("Averages over "..over..". Damage here is useful damage, without overkill.")or (metric_label.." per completed mission over "..over..". Damage here is useful damage, without overkill.")
  local cards={{wide=true,h=24,gap=6,draw=function(x,y,w)cv:text(lead,x,y,w,24,14,C.muted,"left",D.font.medium)end}}
  if wait>0 then cards[#cards+1]={wide=true,h=24,gap=6,draw=function(x,y,w)cv:text(string.format("Counting your missions, %d of %d.",#list-wait,#list),x,y,w,24,14,C.muted,"left",D.font.medium)end}end
@@ -353,13 +356,13 @@ local function averages(view,cv,popup,st,rows,mode)
    for _,b in ipairs(by)do
     local class=b.c;local share_value,share_source=selected_value("class."..class..".share",b.v.team_damage>0 and b.v.damage/b.v.team_damage or 0,function(v)return string.format("%.1f%%",100*v)end)
     local raw_value,raw_source=value("class."..class..".damage",b.v.damage,b.v.damage_games,function(v)return Overview.compact(v):gsub("%.0([KM])$","%1")end)
-    t[#t+1]={l=Overview.class_names[class]or class,parts={{v=share_value,source_id=share_source},{v=raw_value,source_id=raw_source}}}
+    t[#t+1]={l=Overview.class_names[class]or "Unknown Class",parts={{v=share_value,source_id=share_source},{v=raw_value,source_id=raw_source}}}
    end
   end
   kv("Team Damage, Useful Only",t)
  end
  if a.damage>0 then local keys={};for k,n in pairs(a.armour)do if n>0 then keys[#keys+1]=k end end;table.sort(keys,function(x,y)return a.armour[x]>a.armour[y]end)
-  local t={};for _,k in ipairs(keys)do local v,source=share("armour."..k,a.armour[k],a.damage);t[#t+1]={l=ARMOUR[k]or "Unknown",v=v,source_id=source}end
+  local t={};for _,k in ipairs(keys)do local v,source=share("armour."..k,a.armour[k],a.damage);t[#t+1]={l=P.ARMOUR_NAME[k]or "Unknown",v=v,source_id=source}end
   kv(metric_label.." Armour Breakdown",t,selection=="average"and "Everyone In Your Teams, Useful Damage"or "Each share is its own extreme.")
  end
  if a.kill_games>0 then local k=a.kills
@@ -381,12 +384,9 @@ local function averages(view,cv,popup,st,rows,mode)
 end
 return function(view,cv,popup)
  local tracker=view:_tracker();local m=view.model
- -- with no counted match, SoloPlay matches still list on Private
- local held=m and m.empty and m.private and m.private.count>0
- if not tracker or not m or m.empty and not held or not view.scope then view:_card(cv,D.left,D.row2,D.width,92,"No Missions Recorded Yet");return end
- if held then view.scope.private=true;view.scope.held=true elseif view.scope.held then view.scope.private=nil;view.scope.held=nil end
+ if not tracker or not D.history_listed(view)then view:_card(cv,D.left,D.row2,D.width,92,"No Missions Recorded Yet");return end
  local st=state(view)
- view:_scope(cv,popup,m,nil,nil,true)
+ view:_scope(cv,popup,m,true,nil,true)
  -- the tab is a plain value on the view, so right click and forward step through it too
  local cur=view.io_hist_tab or "runs"
  local function tab(v)return function()if cur~=v then view.io_hist_tab=v~="runs"and v or nil;if view.scroll then view.scroll[view.page]=0 end end end end
@@ -395,11 +395,13 @@ return function(view,cv,popup)
   or {{"Match History",cur~="runs"and tab("runs")or nil},{cur=="runs"and "Matches"or "Summary"}}
  local tx=100;for _,t in ipairs({{"runs","Matches"},{"avg","Summary"}})do local w=view:_w(t[2],16)+30;local sel=cur==t[1]
   view:_ctl(cv,"base",tx,D.row2,w,34,tab(t[1]),{sel=sel});cv:text(t[2],tx,D.row2,w,34,16,sel and C.gold_hi or C.value,"center");tx=tx+w+8 end
- -- the rows are kept until the runs or the scope change or a mission's time is typed in, so the filter counts are not worked out again every draw
+ -- the rows are kept until the runs or the scope change, so the filter counts are not worked out again every draw
  local s=scope_of(view);local o=mod.io_display_options and mod.io_display_options()or {}
- local hk=table.concat({view:_revision(),tostring(s.mode),tostring(s.diff),tostring(s.patch),tostring(o.boss_map_timing)},"|")
+ local hk=table.concat({view:_revision(),tostring(s.mode),tostring(s.diff),tostring(s.patch),tostring(s.all_patches),tostring(o.boss_map_timing)},"|")
  local hc=view.io_hist_rows;if not hc or hc.key~=hk then hc={key=hk,rows=Data.history(tracker,s)};view.io_hist_rows=hc end
  local rows=hc.rows
- prune(st,rows,s.mode,s.patch and Patch.display(s.patch)or DASH)
+ -- on All Patches the This Patch date pick keeps the current patch's runs
+ st.f.patch=s.all_patches and s.this or nil
+ prune(st,rows,hk,s.mode,s.this and Patch.display(s.this)or DASH)
  if cur=="runs"then runs(view,cv,popup,st,rows,s.mode)else averages(view,cv,popup,st,rows,s.mode)end
 end

@@ -8,14 +8,14 @@ local Records=mod:io_dofile(base.."records")
 local Warm=mod:io_dofile(base.."warm_parts")
 local Times=mod:io_dofile(base.."mission_times")
 local H=mod:io_dofile(base.."history_presentation")
+local Team=mod:io_dofile(base.."team_damage")
 local C,rgba,DASH=D.c,D.rgba,Overview.dash
 local K={dash=DASH,class_names=Overview.class_names,mode_names=Overview.mode_names,mode_of=Private.mode}
 K.c={bar=rgba(112,128,101),bar_h=rgba(142,160,128),win=rgba(221,183,99),loss=rgba(205,120,96),mate1=rgba(84,96,78),mate2=rgba(62,72,58),
- k1=rgba(118,140,112),k2=rgba(100,126,148),k3=rgba(160,138,94),k4=rgba(136,120,156),k5=rgba(164,108,96),untyped=rgba(92,92,90),down=rgba(224,164,143),death=rgba(196,88,63),
+ k0=rgba(109,133,130),k1=rgba(118,140,112),k2=rgba(100,126,148),k3=rgba(160,138,94),k4=rgba(136,120,156),k5=rgba(164,108,96),untyped=rgba(92,92,90),down=rgba(224,164,143),death=rgba(196,88,63),
  grid=rgba(169,191,153,.11),band=rgba(169,191,153,.035),ref=rgba(216,229,207,.5),track=rgba(169,191,153,.1),blue=rgba(74,136,207),amber=rgba(185,138,46),
  meter=rgba(150,166,136),surf=rgba(10,14,10),head=rgba(13,17,13)}
-K.ARM={{"unarmored","Unarmoured"},{"armored","Flak"},{"berserker","Maniac"},{"super_armor","Carapace"},{"resistant","Unyielding"},{"disgustingly_resilient","Infested"}}
-K.ARM_NAME={unknown="Unknown"};for _,a in ipairs(K.ARM)do K.ARM_NAME[a[1]]=a[2]end
+K.ARM,K.ARM_NAME=Team.ARMOUR,Team.ARMOUR_NAME
 local commas=Overview.commas
 function K.exact(n)return commas(math.floor(n+.5))end
 K.mod=Overview.compact
@@ -23,8 +23,9 @@ local function trim(x)return (string.format("%.2f",x):gsub("0+$",""):gsub("%.$",
 function K.tick(v)if v==0 then return "0"elseif v>=1e6 then return trim(v/1e6).."M"elseif v>=1e3 then return trim(v/1e3).."K"end;return trim(v)end
 function K.pc(f,d)return (string.format("%."..(d or 1).."f",f*100):gsub("%.0+$","")).."%"end
 function K.plural(n,a,b)return n.." "..(n==1 and a or b or a.."s")end
-function K.dm(day)return day:sub(9,10).."/"..day:sub(6,7)end
-function K.dmy(day)return day:sub(9,10).."/"..day:sub(6,7).."/"..day:sub(1,4)end
+-- a match with no date has no day
+function K.dm(day)if not day then return DASH end;return day:sub(9,10).."/"..day:sub(6,7)end
+function K.dmy(day)if not day then return DASH end;return day:sub(9,10).."/"..day:sub(6,7).."/"..day:sub(1,4)end
 function K.date(run)return run.started_at and H.timestamp(run.started_at)or DASH end
 function K.mmss(s)local m=math.floor(s/60);return string.format("%d:%02d",m,math.floor(s-m*60))end
 function K.nice(max,n)
@@ -40,7 +41,9 @@ local function civil(day)local y,m,d=day:match("^(%d+)%-(%d+)%-(%d+)");y,m,d=ton
 local function uncivil(z)local era=math.floor(z/146097);local doe=z-era*146097;local yoe=math.floor((doe-math.floor(doe/1460)+math.floor(doe/36524)-math.floor(doe/146096))/365)
  local y=yoe+era*400;local doy=doe-(365*yoe+math.floor(yoe/4)-math.floor(yoe/100));local mp=math.floor((5*doy+2)/153);local d=doy-math.floor((153*mp+2)/5)+1;local m=mp<10 and mp+3 or mp-9
  if m<=2 then y=y+1 end;return string.format("%04d-%02d-%02d",y,m,d)end
-function K.days(first,last)local out={};if not first then return out end;for z=civil(first),civil(last)do out[#out+1]=uncivil(z)end;return out end
+function K.days(first,last)local out={};if not first or not last then return out end;for z=civil(first),civil(last)do out[#out+1]=uncivil(z)end;return out end
+-- the first and last dated day of some matches, as a match saved with no date sorts anywhere
+function K.day_span(ms)local first,last;for _,r in ipairs(ms)do local d=K.info(r).day;if d then if not first or d<first then first=d end;if not last or d>last then last=d end end end;return first,last end
 function K.scoped(view)
  local tracker=view:_tracker();local s=view.scope;if not tracker or not s then return {}end
  local out={};for _,run in ipairs(Overview.runs(tracker))do local c=run.context
@@ -48,13 +51,7 @@ function K.scoped(view)
  return out
 end
 function K.chron(view)local list=K.scoped(view);local out={};for i=#list,1,-1 do out[#out+1]=list[i]end;return out end
-local function basis()local o=mod.io_display_options and mod.io_display_options()or {};return o.boss_map_timing and "boss"or "victory"end
-function K.clear_time(run)
- local t=run.victory and Times.completion(run);if not t or type(t.seconds)~="number"then return nil end
- if t.source=="mission_clock"then local marks=run.completion_markers or {};local chosen=basis()=="boss"and Times.boss_death(run)or marks.victory_request or marks.victory_transition or marks.win_condition~=marks.boss_death and marks.win_condition
-  return chosen and Times.marker(run,chosen)or nil end
- return t.seconds
-end
+function K.clear_time(run)return Times.clear_time(run,Times.basis())end
 local INFO=setmetatable({},{__mode="k"})
 -- a saved mission's team damage is in its match file, so K.warm reads those a draw at a time into one table every page shares
 mod.io_team_share=mod.io_team_share or setmetatable({},{__mode="k"})
@@ -63,10 +60,11 @@ local share=Warm.share
 function K.info(run)
  local o=INFO[run]
  if not o then
-  local c=run.context;o={win=run.victory==true,kills=type(run.kills)=="number"and run.kills or nil,day=H.date_key(run)or "0000-00-00",cls=c.class}
+  local c=run.context;o={win=run.victory==true,kills=type(run.kills)=="number"and run.kills or nil,day=H.date_key(run),cls=c.class}
   local dmg,hits=Records.run_mission_damage(run);if dmg then o.dmg=dmg;o.fb=hits end
   local kc=run.kill_categories
-  if type(kc)=="table"then local t={mh=kc.horde_melee or 0,rh=kc.horde_ranged or 0,el=kc.elite or 0,sp=kc.special or 0,bo=kc.boss or 0};t.sum=t.mh+t.rh+t.el+t.sp+t.bo
+  -- ho: a DOPAMINE match's horde count, which has no melee and ranged split
+  if type(kc)=="table"then local t={ho=kc.horde or 0,mh=kc.horde_melee or 0,rh=kc.horde_ranged or 0,el=kc.elite or 0,sp=kc.special or 0,bo=kc.boss or 0};t.sum=t.ho+t.mh+t.rh+t.el+t.sp+t.bo
    t.no=o.kills and math.max(0,o.kills-t.sum)or 0;t.all=t.sum+t.no;o.types=t end
   -- a saved mission whose summary has a share of yours waits for K.warm to read its file; one without has none to read
   local mt=getmetatable(run);local kept=Warm.saved(run,"share")
@@ -94,10 +92,10 @@ local warmed=setmetatable({},{__mode="k"})
 function K.prewarm(runs,at)runs=runs or {};if warmed[runs]==#runs then return true end
  if at then if Overview.accepted(at)and K.info(at).waiting then read(at)end;return false end
  for _,run in ipairs(runs)do if Overview.accepted(run)and K.info(run).waiting then read(run);return false end end;warmed[runs]=#runs;return true end
-function K.open_run(view,id)return function()view.io_params=view.io_params or {};view.io_params.run=id;view.io_tab="overview";if view.scroll then view.scroll.run=0 end;view:_go("run")end end
+function K.open_run(view,id)return function()D.open_run(view,id)end end
 function K.tabs(view,cv,list,cur,pick,y)
  local x=100;for _,t in ipairs(list)do local sel=cur==t[1];local lw=view:_w(t[2],16);local nw=t[3]and view:_w(t[3],14)+10 or 0;local w=lw+nw+30
-  view:_ctl(cv,"base",x,y or D.row2,w,34,function()pick(t[1])end,{sel=sel});cv:text(t[2],x+15,y or D.row2,lw+4,34,16,sel and C.gold_hi or C.value)
+  view:_ctl(cv,"base",x,y or D.row2,w,34,function()pick(t[1])end,{sel=sel,tab=true});cv:text(t[2],x+15,y or D.row2,lw+4,34,16,sel and C.gold_hi or C.value)
   if t[3]then cv:text(t[3],x+15+lw+8,y or D.row2,nw,34,14,sel and C.gold or C.muted)end;x=x+w+8 end
  return x
 end
@@ -156,7 +154,8 @@ function K.table(view,cv,x,y,w,cols,rows,o)
    for i,c in ipairs(cols)do local v=r[i];if v~=nil then
     local text,small,col=v,nil,i==1 and C.label or C.value;if type(v)=="table"then text,small,col=v[1],v[2],v[3]or col end
     local sw=small and view:_w(small,14)+8 or 0
-    if c[3]=="l"then local tw=math.min(view:_w(text,16),(c.max or 500));cv:text(text,x+c[2],ry,tw+6,rh,16,col)
+    -- a left column with a max cuts its text to it, small text and all, so it never runs into the next
+    if c[3]=="l"then local room=c.max and math.max(0,c.max-sw);if room then text=D.fit(view,text,16,room)end;local tw=math.min(view:_w(text,16),room or 500);cv:text(text,x+c[2],ry,tw+6,rh,16,col)
      if small then cv:text(small,x+c[2]+tw+8,ry,sw,rh,14,C.muted)end
     else if small then cv:text(small,x+c[2]-sw,ry,sw,rh,14,C.muted,"right")end;cv:text(text,x+c[2]-sw-300,ry,300,rh,16,col,"right")end
    end end

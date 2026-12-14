@@ -22,7 +22,8 @@ return function(mod,collectors,api)
   local m=api.tracker().mission
   return m~=nil and m.context~=nil and m.context.difficulty~="psykhanium"and not api.in_hub()
  end
- SB.live=live_mission
+ -- in a mission, whether or not its scoreboard model could be built
+ SB.live_mission=live_mission
  -- the mission just played, kept from its last HUD frame until the end screen closes or the hub loads
  local last
  local function end_up()local ui=Managers.ui;return ui~=nil and (ui:view_active("end_view")or ui:view_active("end_player_view"))and true or false end
@@ -36,35 +37,44 @@ return function(mod,collectors,api)
  function SB.key_choice()if mod:is_enabled()and on()then return SB.options().key end;return S.KEY_MODES[1][1]end
  -- what a tapped-on scoreboard belongs to: the live mission, or its end screen, so it goes off when the mission ends
  function SB.context()if live_mission()then return api.tracker().mission end;return SB.finished()end
- -- its saved run, the last in its history if that is this mission, or this mission merged with its part before a rejoin
+ -- a press of a key that holds the scoreboard: I/O's own (active, the panel is open) or the Scoreboard Key (own true)
+ function SB.press(active,own)local fin=SB.finished()~=nil;return S.press(SB.state,os.clock(),active,SB.in_mission(),SB.hold_layout(fin),S.key_mode(SB.key_choice(),fin,own),SB.context())end
+ -- its saved run, the last in its history if that is this mission, or this mission merged with its part before a rejoin; only a find is
+ -- kept, so a run saved after the end screen first drew is found then
  function SB.saved_run(f)
   if f.run==nil then local m=f.m;local h=m.history_recorded and f.tracker.data and f.tracker.data.run_history;local r=h and h[#h];local c=r and r.context or {}
-   f.run=r and (r.started_at==(m.started_at or "Time unavailable")or r.resumed and c.mission_instance and c.mission_instance==m.context.mission_instance)and c.mission_name==m.context.mission_name and r or false end
-  return f.run or nil
+   f.run=r and (r.started_at==(m.started_at or "Time unavailable")or r.resumed and c.mission_instance and c.mission_instance==m.context.mission_instance)and c.mission_name==m.context.mission_name and r or nil end
+  return f.run
  end
- local function final_time(f)return Times.backend(f.run or f.m)or f.m.completion_time end
+ -- the basis Boss Maps timing picks, which every clear time here is read on
+ local function basis()local o=mod.io_display_options and mod.io_display_options()or {};return o.boss_map_timing and "boss"or "victory"end
+ local function final_time(f)return f.run and Times.backend(f.run)or Times.clear(f.m,basis())or f.m.completion_time end
  local function server_timed(f)local t=final_time(f);return t~=nil and t.source=="backend"end
- function SB.final_seconds(f)local t=final_time(f);return t and t.seconds or f.seconds end
+ -- the mission's length: a server time as it is, a mission-clock win re-timed on the basis Settings has now as its saved card is, nil with no marker for it
+ function SB.final_seconds(f)
+  local t=final_time(f)
+  if t and t.source=="mission_clock"then return Times.clock_seconds(f.run or f.m,basis())end
+  return t and t.seconds or f.seconds
+ end
  -- how long a mission with no known start was tracked
  function SB.tracked_seconds(f)return f.tracked end
  -- what the model reads is loaded the first time it is needed
  local deps
  local function load()
-  if deps then return deps end
-  local Overview=mod:io_dofile(base.."io_overview")
-  deps={Team=mod:io_dofile(base.."team_damage"),Times=mod:io_dofile(base.."mission_times"),Imported=mod:io_dofile(base.."imported_records"),clean=mod:io_dofile(base.."display_name").clean,class_names=Overview.class_names,runs=Overview.runs,mode_of=Overview.mode_of,
-   title=function(tracker,c)return tracker:run_mission_name(c).." · "..Overview.diff_label(c)end,parts=function(tracker,c)return tracker:run_mission_name(c),Overview.diff_label(c)end,
-   incident_counts=function(m)return api.dashboard_tracker().incident_counts(m)end}
+  if not deps then deps=S.deps(mod,function(m)return api.dashboard_tracker().incident_counts(m)end)end
   return deps
  end
  -- the squad's sums are rebuilt twice a second at most, the bests once a mission, a finished mission's once and again when the server's time arrives
- local cache,model,model_m,model_at,warm_m,final,final_m,final_backend,final_opts={},nil,nil,-1,nil,nil,nil,nil,nil
+ local cache,model,model_m,model_at,warm_m,final,final_m,final_backend,final_opts,final_team,final_party={},nil,nil,-1,nil,nil,nil,nil,nil,nil,nil
  local function source(m,team,party,finished,exclude,backend)
   local o=mod.io_display_options and mod.io_display_options()or {}
-  return {m=m,tracker=api.dashboard_tracker(),team=team,party=party,basis=o.boss_map_timing and "boss"or "victory",overkill=o.includes_overkill==true,cache=cache,final=finished,exclude=exclude,backend=backend}
+  return {m=m,tracker=api.dashboard_tracker(),team=team,party=party,basis=basis(),overkill=o.includes_overkill==true,cache=cache,final=finished,exclude=exclude,backend=backend}
  end
- local function release()last,final,final_m,final_opts,model,model_m,warm_m,cache.mission=nil,nil,nil,nil,nil,nil,nil,nil end
+ local function release()last,final,final_m,final_opts,final_team,final_party,model,model_m,warm_m,cache.mission=nil,nil,nil,nil,nil,nil,nil,nil,nil,nil end
  function SB.end_closed()release()end
+ -- the squad's damage and kill tables the end screen's scoreboard was built from, for the End Screen card
+ -- kept when the model failed after they were read, so a merged rejoin's card still holds its whole run
+ function SB.final_tables(f)if final_m==f.m and final_team then return final_team,final_party end end
  local broken
  local function fail(err)if not broken then mod:error("I/O scoreboard: %s",tostring(err))end;broken=true end
  -- a model that fails is told once and stops the overlays, and its callers, Move among them, get no scoreboard rather than the error
@@ -80,12 +90,17 @@ return function(mod,collectors,api)
    return model,collectors:timer_seconds()
   end
   local f=SB.finished();if not f then return nil end
-  local backend=server_timed(f);local o=mod.io_display_options and mod.io_display_options()or {};local opts=(o.boss_map_timing and "boss"or "victory")..":"..tostring(o.includes_overkill==true)
+  -- its saved run first, which the server's time may be read from; a SoloPlay tracker reads the same saved history
+  local ok,run=pcall(SB.saved_run,f);if not ok then fail(run);return nil end
+  -- built again when the run is saved after the end screen first drew, as well as when the server's time or the options change
+  local backend=server_timed(f);local o=mod.io_display_options and mod.io_display_options()or {};local opts=basis()..":"..tostring(o.includes_overkill==true)..":"..tostring(run and run.id)
   if final_m~=f.m or final_backend~=backend or final_opts~=opts then
    -- a rejoin merged through the Mourningstar is read from its saved run, the only place that holds the part before the rejoin
-   final=made(pcall(function()local run=f.tracker==api.dashboard_tracker()and SB.saved_run(f);local team,party=collectors:live_squad(f.m)
+   final_team,final_party=nil,nil
+   final=made(pcall(function()local team,party=collectors:live_squad(f.m)
     local whole=run and run.merged_segment_ids and run or f.m;if whole~=f.m then team,party=load().Team.from_run(run),run.party_records end
-    backend=server_timed(f);local src=source(whole,team,party,true,run and run.id or nil,backend);src.saved=whole~=f.m
+    final_team,final_party=team,party
+    local src=source(whole,team,party,true,run and run.id or nil,backend);src.saved=whole~=f.m
     return S.model(src,load())end));final_m,final_backend,final_opts=f.m,backend,opts
   end
   if not final then return nil end
@@ -153,20 +168,22 @@ return function(mod,collectors,api)
   pen.r,pen.z,pen.k,pen.oy=renderer,z,k,0
   -- while a cutscene plays the squad keeps between its black bars and the Tracker Panel is not drawn
   if not fin and not esc then pen.oy=bars(sw,sh);sh=sh-2*pen.oy;if pen.oy>0 then tm_too=false end end
-  local extra=o.extra and S.EXTRA[layout]==true;local w,h=S.size("squad",layout,math.max(1,#sb.squad),nil,extra);local x,y,f
-  if fin then x,y,f=S.end_place(at,sw,sh,w,h,layout,extra)end
-  if tm_too and not esc and not fin then local tx,ty,tf,cats=S.tab_slot(sw,sh,get);W.tab(pen,tx,ty,sb.tm,seconds,tf,cats,icons(tab or el))
-  elseif tm_too then local tw,th=S.size(esc and "tm_esc"or "tm");local tx,ty
-   -- on the end screen as wide as the squad under it; beside the Esc menu matched to the menu, scaled to its height and widened on the Kills side
-   if fin then tw=math.max(tw,w*f);tx,ty=S.end_tm_place(sw,x,y,w*f,tw,th);W.tm(pen,tx,ty,sb.tm,seconds,tw)
-   else tx,ty=S.place("tm_esc",get,sw,sh,tw,th);local k=th/312;W.tm(pen,tx,ty,sb.tm,seconds,tw/k,k)end end
+  local extra=S.extra(o,layout);local w,h=S.size("squad",layout,math.max(1,#sb.squad),extra);local x,y,f,wx,hy
+  if fin then x,y,f,wx,hy=S.end_place(at,sw,sh,w,h,layout,extra)end
+  if tm_too and not esc and not fin then local tx,ty,tf,_,_,tfx,tfy=S.tab_slot(sw,sh,get);W.tab(pen,tx,ty,sb.tm,seconds,tf,icons(tab or el),tfx,tfy)
+  elseif tm_too and fin then
+   -- on the end screen as wide as the squad under it
+   local tw,th=math.max(S.TM[1],w*f*wx),S.TM[2];local tx,ty=S.end_tm_place(sw,x,y,w*f*wx,tw,th);W.tm(pen,tx,ty,sb.tm,seconds,tw)
+  elseif tm_too then local ew,eh=S.esc_size(get,sw,sh);local tx,ty=S.place("tm_esc",get,sw,sh,ew,eh);W.esc_tm(pen,tx,ty,sb.tm,seconds,get,sw,sh)end
   if squad_too and #sb.squad>0 then
-   if not fin then local b=tab and below(tab,sw,sh);if tab then seen={m=api.tracker().mission,sw=sw,sh=sh,b=b or nil}end;x,y,f=S.squad_place(get,sw,sh,w,h,b,extra)end
+   if not fin then local b=tab and below(tab,sw,sh);if tab then seen={m=api.tracker().mission,sw=sw,sh=sh,b=b or nil}end;x,y,f,wx,hy=S.squad_place(get,sw,sh,w,h,b,extra)end
    -- every layout has a Combat and a Support page, flipped with the mouse; only the Strip and Extra Stats layouts take a cursor in a mission
-   local pages=true;local paged=pages and SB.input;local ctx=fin and "end"or "hud";local plain=not extra and layout~="strip"
-   local hover=paged and SB.input.hover(ctx,input,k,sw,sh)or nil
-   local dw,dh=W.squad(pen,layout,x,y,sb.squad,seconds,extra,f,pages and S.page(SB.state)or nil,hover,not fin and S.squad_wide(sw,x,w,f,layout,extra)or nil)
-   if paged then SB.input.drawn(ctx,x,y,dw,dh,input,k,plain)end
+   local ctx=fin and "end"or "hud";local plain=not extra and layout~="strip"
+   local hover=SB.input and SB.input.hover(ctx,input,k,sw,sh)or nil
+   -- the cursor in the frame the board is drawn in, below a cutscene's top bar
+   if hover and pen.oy>0 then hover.y=hover.y-pen.oy end
+   local dw,dh=W.squad(pen,layout,x,y,sb.squad,seconds,extra,f,S.page(SB.state),hover,not fin and S.squad_wide(sw,x,w,f,layout,extra,at)or nil,wx,hy)
+   if SB.input then SB.input.drawn(ctx,x,y,dw,dh,input,k,plain)end
   end
  end
  local function draw(renderer,z,squad_too,tm_too,esc,layout,tab,fin,input,el)
@@ -226,7 +243,7 @@ return function(mod,collectors,api)
   end)
  end)
  -- on the end screen, held, inside the end view's own pass; screen_endscreen's hook calls it with the view it hooked and that view's input
- -- what the held end screen board shows, squad and Tracker Panel, or nil when nothing is drawn, a faulted board among them
+ -- what the held end screen board shows, squad and Tracker Panel, or nil when nothing is drawn
  local function end_board()
   if broken or not on()or not S.held(SB.state,os.clock(),SB.finished())then return end
   local o=SB.options();local squad,tm=board_on()and o.end_layout~="off",tracker_on()and o.end_tm

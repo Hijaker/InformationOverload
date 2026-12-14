@@ -14,8 +14,7 @@ return function(mod,api,collectors)
   local now=os.clock()
   if now>=opts_at+.5 then opts_at=now
    local on=mod:is_enabled()and mod:get("screen_board")~=false
-   local brief,downs,mates=true,row("board_briefing_downs"),row("board_briefing_mates")
-   opts.on,opts.brief,opts.downs,opts.mates=on,brief,downs,mates
+   opts.on,opts.downs,opts.mates=on,row("board_briefing_downs"),row("board_briefing_mates")
   end
   return opts
  end
@@ -30,8 +29,8 @@ return function(mod,api,collectors)
   if not idx or idx_key~=k or idx.data~=data then idx={data=data,index=Brief.index(tracker),maps={},ops={}};idx_key=k end
   local m=idx.maps[key];if m==nil then m=Brief.map(idx.index,key,basis)or false;idx.maps[key]=m end
   if not m then return nil end
-  local fk=key.."|"..tostring(bd)..tostring(o.brief)..tostring(o.downs)..tostring(o.mates)
-  local ops=idx.ops[fk];if ops==nil then ops=Brief.fit(m,bd,{main=o.brief,downs=o.downs,mates=o.mates},M.measure(renderer))or false;idx.ops[fk]=ops end
+  local fk=key.."|"..tostring(bd)..tostring(o.downs)..tostring(o.mates)
+  local ops=idx.ops[fk];if ops==nil then ops=Brief.fit(m,bd,{downs=o.downs,mates=o.mates},M.measure(renderer))or false;idx.ops[fk]=ops end
   return ops or nil
  end
  -- the layout is in the scene's pixels: UI units are 0.96 of them, and the type is set to the scene's mono pitch; the game scales boxes to the screen but not type
@@ -81,7 +80,7 @@ return function(mod,api,collectors)
   local o=options();if not o.on then hide();return end
   if view._mission_board_options~=nil then hide();return end
   local list=view._element and view:_element("mission_list");if list and list.visible and list:visible()then hide();return end
-  if o.brief or o.downs or o.mates then briefing(view,renderer,o,dt,t)else hide()end
+  briefing(view,renderer,o,dt,t)
  end
  local broken
  local function fail(err)broken=true;mod:error("I/O mission board: %s",tostring(err))end

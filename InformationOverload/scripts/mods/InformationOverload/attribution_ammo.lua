@@ -39,16 +39,25 @@ return function(observer,engine,maths,own,active,mod)
   end end
   if found then return {action=action,actual=actual,baseline=baseline,crit=false}end
  end
- local function spend(func,action,dt,t,charge,config,...)
-  if context or not active()or not engine.ammo_wants()or action._player_unit~=own()or not action._inventory_component or action._inventory_component.wielded_slot~='slot_secondary'then return func(action,dt,t,charge,config,...)end
+ local function eligible(action)
+  if not active()or not engine.ammo_wants()or action._player_unit~=own()or not action._inventory_component or action._inventory_component.wielded_slot~='slot_secondary'then return false end
   local data=action._unit_data_extension or ScriptUnit.has_extension(own(),'unit_data_system')
-  if data and data.is_resimulating then return func(action,dt,t,charge,config,...)end
+  return not(data and data.is_resimulating)
+ end
+ local function safe(fn,...)
+  local ok,value=pcall(fn,...);if ok then return value end
+  if not reported then reported=true;mod:error('Attribution ammo: %s',tostring(value))end
+ end
+ local function spend(func,action,dt,t,charge,config,...)
+  if context or not safe(eligible,action)then return func(action,dt,t,charge,config,...)end
   local ok,c=pcall(capture,action,t,charge)
   if not ok then if not reported then reported=true;mod:error('Attribution ammo: %s',tostring(c))end;c=nil end
-  context=c or {action=action,crit=ok and false or nil}
+  -- capture returns nil on paths where the shot is known not free; only an error is unknown
+  local crit;if ok then crit=false end
+  context=c or {action=action,crit=crit}
   local result=pack(pcall(func,action,dt,t,charge,config,...));local finished=context;context=nil
   if not result[1]then error(result[2],0)end
-  engine.ammo_result(finished.free and 0 or finished.saved,finished.crit,finished.crit_saved)
+  safe(engine.ammo_result,finished.free and 0 or finished.saved,finished.crit,finished.crit_saved)
   return unpack(result,2,result.n)
  end
  local function current(func,action,...)
@@ -57,7 +66,7 @@ return function(observer,engine,maths,own,active,mod)
  end
  local function write(func,action,value,...)
   local c=context
-  if c and c.action==action and type(c.current)=='number'and type(c.actual)=='number'and value==math.max(c.current-c.actual,0)then c.saved=maths.saved(c.current,c.actual,c.baseline)end
+  if c and c.action==action and type(c.current)=='number'and type(c.actual)=='number'and value==math.max(c.current-c.actual,0)then c.saved=safe(maths.saved,c.current,c.actual,c.baseline)end
   return func(action,value,...)
  end
  for _,class in ipairs({'ActionShoot','ActionShootHitScan','ActionShootPellets'})do

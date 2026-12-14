@@ -7,6 +7,8 @@ B.POWERDI="powerdi_imported_v1"
 B.POWERDI_DELETED="powerdi_deleted_v1"
 -- matches deleted for good from their own page, written by history_deletion.lua's D.forget
 B.DELETED="history_deleted_v1"
+-- SoloPlay's older matches moved into the main history, and a move part done, as solo_move.lua names them
+B.SOLO_MOVED,B.SOLO_MOVING="solo_moved_v1","solo_moving_v1"
 local SETS={lifetime="lifetime_records_v1",solo="solo_records_v1",logs="psykhanium_logs_v1",baseline="history_baseline_v1"}
 local function count(d)local n=0;for _,run in ipairs(d and d.run_history or {})do if not run.hidden_contributions then n=n+1 end end;return n end
 local function held(d)return d and (next(d.rows or {})or next(d.run_history or {}))and true or false end
@@ -65,25 +67,36 @@ function B.reset(storage,R,H,state,now)
 end
 -- An import keeps the history it adds to as a backup made in the same commit, naming what it brought in, so restoring it takes them back out:
 -- a Power DI import its missions by session, Import I/O Match History its matches by number. Returns the highest number this PC has used.
-local function added(storage,state,now,field,list,n)
- if not storage.stash then return nil,"Saving is off. Nothing imported."end
- storage:set(SETS.lifetime,state.lifetime);prepare(storage);if not storage:flush()then return nil,"Save failed. Nothing imported."end
- local seq=math.max(state.lifetime.run_sequence or 0,B.floor(storage,"lifetime"))
- local info={made=now,matches=count(state.lifetime),logs=0,seq={lifetime=seq},[field]=list,added=n,instances=instances(state.lifetime),times=times(state.lifetime)}
- storage:stash({SETS.lifetime,"friend_summaries_v1"},info);return info,seq
+-- keys: the histories saved first and counted; sets: what the backup keeps; say: what a failure adds; extra: what the change names
+local function keep(storage,state,now,keys,sets,say,extra)
+ if not storage.stash then return nil,"Saving is off."..say end
+ for _,k in ipairs(keys)do storage:set(SETS[k],state[k])end;prepare(storage);if not storage:flush()then return nil,"Save failed."..say end
+ local seq,n={},0;for _,k in ipairs(keys)do seq[k]=math.max(state[k].run_sequence or 0,B.floor(storage,k));n=n+count(state[k])end
+ local info={made=now,matches=n,logs=0,seq=seq,instances=instances(state.lifetime),times=times(state[keys[1]],state[keys[2]])}
+ for k,v in pairs(extra)do info[k]=v end
+ storage:stash(sets,info);return info,seq.lifetime
+end
+local function added(storage,state,now,field,list,n)return keep(storage,state,now,{"lifetime"},{SETS.lifetime,"friend_summaries_v1"}," Nothing imported.",{[field]=list,added=n})end
+-- a batch after the first adds its numbers to the newest backup, which the first made, in its own commit, so one Restore undoes them all;
+-- nil when the newest backup is no longer that one. any_made: the mark may keep no time made, as a Power DI resume mark does
+local function extend(storage,mark,field,ids,any_made,bump)
+ local list=storage.backups and storage:backups()or {};local last=list[#list]
+ if type(mark)~="table"or type(last)~="table"or type(last[field])~="table"or not (any_made and mark.made==nil or last.made==mark.made)or last[field][1]~=mark.first then return nil end
+ local b={};for k,v in pairs(last)do b[k]=v end
+ if bump and bump(b)==false then return nil end
+ local all={};for _,id in ipairs(last[field])do all[#all+1]=id end;for _,id in ipairs(ids)do all[#all+1]=id end
+ local out={};for i,x in ipairs(list)do out[i]=x end
+ b[field]=all;out[#out]=b;storage:stage(out,nil);return b
 end
 function B.import(storage,state,now,ids,n)return added(storage,state,now,"merged",ids,n)end
+-- SoloPlay's older matches moving into the main history keep both histories as a backup in the same commit, naming the numbers they take,
+-- so restoring it takes them back out and gives SoloPlay's own history back
+function B.solo(storage,state,now,ids,n)local info,x=keep(storage,state,now,{"lifetime","solo"},{SETS.lifetime,SETS.solo},"",{merged=ids,solo_moved=n});return info,not info and x or nil end
+-- moved in batches, each later batch joins the backup the first made, so one Restore undoes the whole move
+function B.solo_more(storage,mark,ids,n)return extend(storage,mark,"merged",ids,false,function(b)if not b.solo_moved then return false end;b.solo_moved=b.solo_moved+n end)end
 function B.powerdi(storage,state,now,sessions)return added(storage,state,now,"powerdi",sessions)end
--- a Power DI import saved in batches keeps the one backup its first batch made, each later batch adding its missions to it in its own commit;
--- nil when the newest backup is no longer that one
-function B.powerdi_more(storage,mark,sessions)
- local list=storage.backups and storage:backups()or {};local last=list[#list]
- if type(mark)~="table"or type(last)~="table"or type(last.powerdi)~="table"or mark.made~=nil and last.made~=mark.made or last.powerdi[1]~=mark.first then return nil end
- local out={};for i,b in ipairs(list)do out[i]=b end
- local b={};for k,v in pairs(last)do b[k]=v end
- local ids={};for _,id in ipairs(last.powerdi)do ids[#ids+1]=id end;for _,id in ipairs(sessions)do ids[#ids+1]=id end
- b.powerdi=ids;out[#out]=b;storage:stage(out,nil);return b
-end
+-- a Power DI import saved in batches keeps the one backup its first batch made, each later batch joining it
+function B.powerdi_more(storage,mark,sessions)return extend(storage,mark,"powerdi",sessions,true)end
 -- deleting matches from Match History keeps the history they were in, so restoring it brings them back
 function B.deleted(storage,state,now,ids)return added(storage,state,now,"deleted",ids)end
 local function imported(run,drop,ids)return drop and type(run.imported)=="table"and drop[run.imported.session]or ids and ids[run.id]or false end
@@ -91,6 +104,10 @@ local function imported(run,drop,ids)return drop and type(run.imported)=="table"
 -- drop names Power DI sessions and ids the numbers of matches Import I/O Match History added; those matches leave every set, and their statistics are rebuilt without them.
 function B.merge(d,policy,sets,drop,ids,gone)
  local R,H=d.R,d.H;local now=sets[#sets];local out={}
+ -- a match deleted for good from the main history or SoloPlay's is the same match in the other by its start time, as a SoloPlay match moved
+ -- across is; a Psykhanium log can share its session's start time with a match and is left to its own set
+ local gone_at={};for set,list in pairs(type(gone)=="table"and gone or {})do if (set=="lifetime"or set=="solo")and type(list)=="table"then for _,at in pairs(list)do at=type(at)=="string"and at:gsub("^%*","");if at and at:match("^%d%d%d%d%-%d%d%-%d%d")then gone_at[at]=gone_at[at]or {};gone_at[at][set]=true end end end end
+ local function elsewhere(k,at)local sets=(k=="lifetime"or k=="solo")and gone_at[at];if not sets then return false end;for set in pairs(sets)do if set~=k then return true end end;return false end
  for _,s in ipairs(sets)do if held(s.lifetime)and legacy(s.baseline)then
   assert(not out.baseline,"Backups clash. Nothing restored.");out.baseline=s.baseline
  end end
@@ -104,7 +121,7 @@ function B.merge(d,policy,sets,drop,ids,gone)
    if x then seq=math.max(seq,x.run_sequence or 0);rev=math.max(rev,x.history_policy_revision or 0)
     for _,run in ipairs(x.run_history or {})do local id=run.id or 0;seq=math.max(seq,id);if again and s~=now then run=again(run)end
      local lost=gone and type(gone[k])=="table"and gone[k][tostring(id)]
-     if (k=="lifetime"and imported(run,drop,ids))or (lost and lost==tostring(run.started_at))then dropped=true
+     if (k=="lifetime"and imported(run,drop,ids))or (lost and (lost==tostring(run.started_at)or type(lost)=="string"and lost:sub(1,1)=="*"))or elsewhere(k,run.started_at)then dropped=true
      elseif seen[id]then assert(same(seen[id],run),"Two matches share #"..tostring(id)..". Nothing restored.")
       -- a later set moved it to another patch, so its later copy is the one kept
       if (run.context or {}).patch~=(seen[id].context or {}).patch then for i,h in ipairs(history)do if h==seen[id]then history[i]=run end end;seen[id]=run end
@@ -173,16 +190,28 @@ function B.restore(storage,d,policy,state,all)
  if not ok then return nil,(tostring(merged):gsub("^.-:%d+: ",""))end
  local keep={};for i=1,first-1 do keep[i]=list[i]end
  storage:stage(keep,carry[1]and carry or nil);store(storage,merged)
+ -- a SoloPlay move cut short between its batches ends with a restore of its own backup, so what that puts back in SoloPlay's own history
+ -- stays there; any other restore leaves it to go on
+ local moving=storage:get(B.SOLO_MOVING);local own=false
+ -- its mark listed but unreadable this launch, any backup of a move restored is taken for its own, or the move would undo this restore later
+ local blind=moving==nil and storage.manifest and storage.manifest.entries[B.SOLO_MOVING]~=nil and not storage.dirty[B.SOLO_MOVING]
+ for i=first,#list do local b=list[i]
+  if b.solo_moved and (blind or type(moving)=="table"and b.made==moving.made and type(b.merged)=="table"and b.merged[1]==moving.first)then own=true;if blind then moving={moved=b.solo_moved}end end end
+ if not own then moving=nil end
+ local ended=moving~=nil and storage:get(B.SOLO_MOVED)==nil and {moved=moving.moved or 0}or nil
+ if moving~=nil then storage:set(B.SOLO_MOVING,nil)end;if ended then storage:set(B.SOLO_MOVED,ended)end
  -- the missions taken back out are forgotten as imported, so the next Power DI import brings them in again
  local known=storage:get(B.POWERDI)
  if drop and type(known)=="table"then local left={};for id in pairs(known.sessions or {})do if not drop[id]then left[id]=true end end;storage:set(B.POWERDI,{sessions=left})end
  -- and one the player deleted is no longer remembered as deleted when the import that brought it is undone or the restore brings it back
  local gone=storage:get(B.POWERDI_DELETED);local ungone=false
  if type(gone)=="table"and type(gone.sessions)=="table"then
-  local back={};for _,run in ipairs(merged.lifetime and merged.lifetime.run_history or {})do if type(run.imported)=="table"and run.imported.session~=nil then back[run.imported.session]=true end end
+  local back={};for _,run in ipairs(merged.lifetime and merged.lifetime.run_history or {})do local c=run.context
+   if type(run.imported)=="table"and run.imported.session~=nil then back[run.imported.session]=true end;if type(c)=="table"and c.mission_instance~=nil then back[c.mission_instance]=true end end
   local left={};for id in pairs(gone.sessions)do if (drop and drop[id])or back[id]then ungone=true else left[id]=true end end;if ungone then storage:set(B.POWERDI_DELETED,{sessions=left})end
  end
- if not storage:flush()then storage:unstage();store(storage,state);if drop and type(known)=="table"then storage:set(B.POWERDI,known)end;if ungone then storage:set(B.POWERDI_DELETED,gone)end;return nil,"Save failed. Nothing restored."end
+ if not storage:flush()then storage:unstage();store(storage,state);if drop and type(known)=="table"then storage:set(B.POWERDI,known)end;if ungone then storage:set(B.POWERDI_DELETED,gone)end
+  if blind then storage.values[B.SOLO_MOVING]=nil;storage.dirty[B.SOLO_MOVING]=nil elseif moving~=nil then storage:set(B.SOLO_MOVING,moving)end;if ended then storage:set(B.SOLO_MOVED,nil)end;return nil,"Save failed. Nothing restored."end
  return merged,brought
 end
 -- A Power DI import only a backup held goes with it, so the next import brings it in again; one the player deleted from the history stays deleted.
@@ -199,8 +228,7 @@ function B.delete(storage,history)
   for id in pairs(known.sessions)do if held[id]and not here[id]then changed=true else left[id]=true end end
   if changed then storage:set(B.POWERDI,{sessions=left})end
  end
- local forgot=storage:get(B.DELETED);if type(forgot)=="table"and next(forgot)then storage:set(B.DELETED,{})end
- if not storage:delete_backups()then if changed then storage:set(B.POWERDI,known)end;if type(forgot)=="table"and next(forgot)then storage:set(B.DELETED,forgot)end;return nil,"Save failed. Backups kept."end
+ if not storage:delete_backups()then if changed then storage:set(B.POWERDI,known)end;return nil,"Save failed. Backups kept."end
  return true
 end
 return B

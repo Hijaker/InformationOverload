@@ -18,11 +18,11 @@ function Records:begin_mission(c, participated_from_start)
     if not self:accept(c) then return false end
     local before=checkpoint_copy(self.data)
     c=copy(c);c.combat_tracking_v56=true;c.detail_capture={pickups=true,friendly_fire=true,friendly_fire_sources=1,barrel_pops=true,team_damage=true}
-    local timestamp
-    if os and os.date then timestamp=os.date("%Y-%m-%d %H:%M:%S") end
+    local timestamp,started_unix
+    if os and os.date then timestamp=os.date("%Y-%m-%d %H:%M:%S");started_unix=os.time() end
     -- A verified interrupted session may later resume this observed segment.
     self:mission_row(c)
-    self.mission = {started_at=timestamp,context = copy(c), full = participated_from_start == true, exploded = false, failed = {},
+    self.mission = {started_at=timestamp,started_unix=started_unix,context = copy(c), full = participated_from_start == true, exploded = false, failed = {},
         data_before=before,
         team_psykers={seen=false,present=false,detonated=false}, incidents={personal={},team={},members={}}, kills=0, ammo = {}, ammo_seen = {}}
     return true
@@ -63,7 +63,6 @@ function Records:add_training_snapshot(source)
     return true
 end
 function Records:save_run(m,victory,training_test)
-    if Records.departure_finalize then Records.departure_finalize(m,m.ended_clock)end
     if m.history_recorded or (not training_test and m.context.difficulty=="psykhanium") or m.context.difficulty=="TEST ONLY" then return end
     m.contributions=Records.capture_contributions and Records.capture_contributions(self,m)or m.contributions
     m.history_recorded=true
@@ -72,38 +71,22 @@ function Records:save_run(m,victory,training_test)
     local timestamp=m.started_at or "Time unavailable"
     local saved_context=deep_copy(m.context)
     saved_context.test_build=nil
-    self.data.run_history[#self.data.run_history+1]={id=self.data.run_sequence,started_at=timestamp,game_version=Records.game_version and Records.game_version()or nil,timing_origin=m.timing_origin,completion_time=deep_copy(m.completion_time),completion_markers=deep_copy(m.completion_markers),timing_diagnostics=deep_copy(m.timing_diagnostics),
-        combat_timeline=deep_copy(m.combat_timeline),measurements=deep_copy(m.measurements),attribution=deep_copy(m.attribution),incidents=deep_copy(m.incidents),friendly_fire_pairs=deep_copy(m.friendly_fire_pairs),pickup_pairs=deep_copy(m.pickup_pairs),pickup_states=deep_copy(m.pickup_states),team_psykers=deep_copy(m.team_psykers),enemy_lethality=deep_copy(m.enemy_lethality),lethality_events=deep_copy(m.lethality_events),barrel_pops=deep_copy(m.barrel_pops),team_damage=deep_copy(m.team_damage),party_records=deep_copy(m.party_records),enemy_kill_counts=deep_copy(m.enemy_kill_counts),psyk_dps=deep_copy(m.psyk_dps),hyper_critical=deep_copy(m.hyper_critical),haymaker=deep_copy(m.haymaker),class_events=deep_copy(m.class_events),boss_kills=deep_copy(m.boss_kills),boss_operatives=deep_copy(m.boss_operatives),clutches=deep_copy(m.clutches),operative_clutches=deep_copy(m.operative_clutches),clutches_by_bot=not m.data_only and victory and deep_copy(m.clutches_by_bot)or nil,leave_abuse=deep_copy(m.leave_abuse),failed_leave_abuse=deep_copy(m.failed_leave_abuse),kill_categories=deep_copy(m.kill_categories),support=deep_copy(m.support),players_left=m.players_left,all_departures=deep_copy(m.all_departures),departure_events=deep_copy(m.departure_events),segments=m.segments,resumed=m.resumed,contributions=deep_copy(m.contributions),run_kind=m.interrupted and "early_leave"or m.resumed and "rejoined"or not m.full and (m.context.mode=="havoc"and "partial_unknown"or "late_join")or "full",field_improvisation=deep_copy(m.field_improvisation),failed=deep_copy(m.failed),exploded=m.exploded,kills=m.kills,records=deep_copy(m.record_values),damage=deep_copy(m.damage),context=saved_context,trial=deep_copy(m.trial),victory=victory,data_only=m.data_only,interrupted=m.interrupted,full=m.full}
+    self.data.run_history[#self.data.run_history+1]={id=self.data.run_sequence,started_at=timestamp,started_unix=m.started_unix,game_version=Records.game_version and Records.game_version()or nil,timing_origin=m.timing_origin,completion_time=deep_copy(m.completion_time),completion_markers=deep_copy(m.completion_markers),timing_diagnostics=deep_copy(m.timing_diagnostics),
+        combat_timeline=deep_copy(m.combat_timeline),measurements=deep_copy(m.measurements),attribution=deep_copy(m.attribution),incidents=deep_copy(m.incidents),friendly_fire_pairs=deep_copy(m.friendly_fire_pairs),pickup_pairs=deep_copy(m.pickup_pairs),pickup_states=deep_copy(m.pickup_states),team_psykers=deep_copy(m.team_psykers),enemy_lethality=deep_copy(m.enemy_lethality),lethality_events=deep_copy(m.lethality_events),barrel_pops=deep_copy(m.barrel_pops),team_damage=deep_copy(m.team_damage),party_records=deep_copy(m.party_records),enemy_kill_counts=deep_copy(m.enemy_kill_counts),psyk_dps=deep_copy(m.psyk_dps),hyper_critical=deep_copy(m.hyper_critical),class_events=deep_copy(m.class_events),boss_kills=deep_copy(m.boss_kills),boss_operatives=deep_copy(m.boss_operatives),clutches=deep_copy(m.clutches),operative_clutches=deep_copy(m.operative_clutches),clutches_by_bot=not m.data_only and victory and deep_copy(m.clutches_by_bot)or nil,leave_abuse=deep_copy(m.leave_abuse),failed_leave_abuse=deep_copy(m.failed_leave_abuse),kill_categories=deep_copy(m.kill_categories),support=deep_copy(m.support),players_left=m.players_left,all_departures=deep_copy(m.all_departures),departure_events=deep_copy(m.departure_events),segments=m.segments,resumed=m.resumed,contributions=deep_copy(m.contributions),run_kind=Records.run_kind(m),field_improvisation=deep_copy(m.field_improvisation),failed=deep_copy(m.failed),exploded=m.exploded,kills=m.kills,records=deep_copy(m.record_values),damage=deep_copy(m.damage),context=saved_context,trial=deep_copy(m.trial),victory=victory,data_only=m.data_only,interrupted=m.interrupted,full=m.full}
     -- a saved burst keeps its totals; who it hit and when only matter while it runs
-    for _,e in pairs(self.data.run_history[#self.data.run_history].class_events or {})do for _,burst in ipairs(e.bursts or {})do burst.targets=nil;burst.at=nil end end
+    for _,e in pairs(self.data.run_history[#self.data.run_history].class_events or {})do for _,burst in ipairs(e.bursts or {})do burst.at=nil end end
     -- its party records and combat timeline keep what its pages read
     if Records.trim_saved then Records.trim_saved(self.data.run_history[#self.data.run_history],self)end
-    self:cache_class_run(self.data.run_history[#self.data.run_history])
-    local run_id=self.data.run_sequence
-    for _,update in ipairs(m.enemy_updates or {}) do local hit=update.row.enemy_hits and update.row.enemy_hits[update.enemy];if hit and hit.damage==update.value then hit.run_id=run_id end end
-    for _,update in ipairs(m.record_updates or {}) do
-        if update.row.best[update.name]==update.value then update.row.best_runs[update.name]=run_id end
-    end
-    -- a mission brought back from its checkpoint names its rows by key
-    for _,update in ipairs(m.enemy_update_keys or {}) do local row=self.data.rows[update.key];local hit=row and row.enemy_hits and row.enemy_hits[update.enemy];if hit and hit.damage==update.value then hit.run_id=run_id end end
-    for _,update in ipairs(m.record_update_keys or {}) do
-        local row=self.data.rows[update.key];if row and row.best and row.best[update.name]==update.value then row.best_runs=row.best_runs or {};row.best_runs[update.name]=run_id end
-    end
+    self:credit_run(m,self.data.run_sequence)
     if m.private_late and not training_test then self.data.history_cache_rebuild_required=true end
     self.dirty=true
 end
-function Records:finish_mission(completed, victory, explicitly_count_partial)
-    local m = self.mission
-    if not m then return false end
-    self.mission = nil -- repeated completion callbacks cannot double-count.
-    if not completed or (victory ~= true and victory ~= false) or not (m.full or explicitly_count_partial == true) then return false end
+local function finish(self,m,victory)
+    if Records.departure_finalize then Records.departure_finalize(m,m.ended_clock)end
     self:finalize_distinct_incidents(m)
-    if m.interrupted then
-        m.departed_players=m.departed_players or {};local own=tostring(m.context.character)
-        for _,operative in pairs(m.context.operative_roster or {}) do if operative.personal and operative.account_id then own=operative.account_id;break end end
-        if not m.departed_players[own] then m.departed_players[own]=true;m.players_left=(m.players_left or 0)+1 end
-    end
-    if not m.data_only then
+    -- a data-only run sets no incident record, as a rebuild leaves it
+    if m.data_only then self:rewind_records(m)
+    else
      local function finalize(clutch)
       if not clutch then return end
       if victory and clutch.active and clutch.active_kind=="full"then clutch.full_episodes=(clutch.full_episodes or 0)+1;clutch.episodes=(clutch.episodes or 0)+1;clutch.active=nil end
@@ -143,6 +126,17 @@ function Records:finish_mission(completed, victory, explicitly_count_partial)
     end
     self.dirty = true
     return true
+end
+-- the mission stays set while it counts, so each record it sets names its run; a callback during or after cannot count it twice
+function Records:finish_mission(completed, victory, explicitly_count_partial)
+    local m = self.mission
+    if not m or m.finishing then return false end
+    if not completed or (victory ~= true and victory ~= false) or not (m.full or explicitly_count_partial == true) then self.mission = nil;return false end
+    m.finishing = true
+    local ok, result = pcall(finish, self, m, victory)
+    self.mission = nil
+    if not ok then error(result, 0) end
+    return result
 end
 
 function Records:accept(c)

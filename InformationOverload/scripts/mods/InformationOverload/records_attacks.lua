@@ -1,6 +1,5 @@
 -- Existing attack reducers, preserving the facade queue and dispatch.
-return function(Records,copy,key)
-local Private=(function()local P="InformationOverload/scripts/mods/InformationOverload/private_games";local mod=get_mod and get_mod("information_overload");if mod and mod.io_dofile then return mod:io_dofile(P)end;return dofile(P..".lua")end)()
+return function(Records,copy,key,Private)
 function Records:dodge(c)
     if not self:accept(c) then return end
     self.current.dodges = self.current.dodges + 1
@@ -24,12 +23,17 @@ function Records:begin_attack(c)
     return id
 end
 
-local function add_damage(group,armour,damage,health)
+-- range keeps the lowest and highest single hit, for a kind of damage over time
+local function add_damage(group,armour,damage,health,range)
     for _,key in ipairs({"all",armour}) do
         local stats=group[key] or {total=0,useful=0,overkill=0,hits=0,health_hits=0}
         group[key]=stats
         stats.total=stats.total+damage
         stats.hits=stats.hits+1
+        if range then
+            stats.tick_low=math.min(stats.tick_low or damage,damage)
+            stats.tick_high=math.max(stats.tick_high or damage,damage)
+        end
         if type(health)=="number" and health==health and health>0 and health<math.huge then
             local useful=math.min(damage,health)
             stats.useful=stats.useful+useful
@@ -68,7 +72,7 @@ function Records:run_damage_hit(c,e)
     if category=="dot" and e.dot_type=="burn" then m.damage.dot_burn_flamer=m.damage.dot_burn_flamer or {};if e.flamer then groups[#groups+1]="dot_burn_flamer" end end
     for _,name in ipairs(groups) do
         local group=m.damage[name] or {};m.damage[name]=group
-        add_damage(group,armour,damage,e.health_before)
+        add_damage(group,armour,damage,e.health_before,name:sub(1,4)=="dot_")
     end
 end
 
@@ -111,6 +115,32 @@ function Records:hit(id, e)
     return true
 end
 
+-- the enemies a hit struck, sorted and joined, each named once
+local function joined(names)
+    local list,seen={},{}
+    for _,enemy in pairs(names or {}) do if not seen[enemy] then seen[enemy]=true;list[#list+1]=enemy end end
+    table.sort(list);return table.concat(list,", ")
+end
+-- the enemy taking the most of a group's damage, then every enemy it struck joined
+local function enemies_of(names,targets)
+    local high,top,named=-1,nil,{}
+    for target,value in pairs(targets or {}) do local enemy=names and names[target] or "Unknown";named[#named+1]=enemy;if value>high then high=value;top=enemy end end
+    return top,joined(named)
+end
+-- an armour record on the context's rows and in the replay; names and targets give its enemy, else the context's stays
+local function armour_best(self,c,rows,armour,stat,n,names,targets)
+    local function source()local s=Records.source_copy(c);if targets then local top,all=enemies_of(names,targets);s.enemy=stat=="single_hit" and top or all end;return s end
+    if self.mission then
+        local m=self.mission;m.replay_armour=m.replay_armour or {}
+        local id=key(c,false).."|"..armour.."|"..stat;local old=m.replay_armour[id]
+        if not old or n>old.value then m.replay_armour[id]={context=source(),armour=armour,name=stat,value=n} end
+    end
+    for _,row in ipairs(rows) do
+        row.armour_best=row.armour_best or {}
+        local bucket=row.armour_best[armour] or {best={},sources={}};row.armour_best[armour]=bucket
+        if n>(bucket.best[stat] or 0) then bucket.best[stat]=n;bucket.sources[stat]=source();self.dirty=true end
+    end
+end
 function Records:commit(a)
     local c, cur = a.context, self.current
     if a.cancelled then
@@ -128,9 +158,7 @@ function Records:commit(a)
     self:best(c, "kills", cur.kills)
     self:best(c, "damage", a.damage)
     if c.explosive and (a.explosion_damage or 0)>0 then
-        local enemies={};local seen={}
-        for _,enemy in pairs(a.explosion_target_names or a.target_names or {}) do if not seen[enemy] then seen[enemy]=true;enemies[#enemies+1]=enemy end end
-        table.sort(enemies);c.enemy=table.concat(enemies,", ");self:best(c,"explosive_hit",a.explosion_damage or 0);c.enemy=nil
+        c.enemy=joined(a.explosion_target_names or a.target_names);self:best(c,"explosive_hit",a.explosion_damage or 0);c.enemy=nil
     end
     local targets = 0
     for target,damage in pairs(a.target_damage) do
@@ -141,9 +169,7 @@ function Records:commit(a)
     end
     c.enemy=nil
     if c.category == "melee" and targets>1 then
-        local enemies={};local seen={}
-        for _,enemy in pairs(a.target_names or {}) do if not seen[enemy] then seen[enemy]=true;enemies[#enemies+1]=enemy end end
-        table.sort(enemies);c.enemy=table.concat(enemies,", ");self:best(c,"melee_cleave",a.damage);c.enemy=nil
+        c.enemy=joined(a.target_names);self:best(c,"melee_cleave",a.damage);c.enemy=nil
     end
     for armour,group in pairs(a.armour_damage) do
         local metrics={damage=group.total}
@@ -156,22 +182,9 @@ function Records:commit(a)
         end
         for _,n in pairs(group.direct_targets or {}) do metrics.single_hit=math.max(metrics.single_hit or 0,n) end
         if c.category=="melee" and targets>1 then metrics.melee_cleave=group.total end
-        for _,row in ipairs(self:rows_for(c)) do
-            row.armour_best=row.armour_best or {}
-            local bucket=row.armour_best[armour] or {best={},sources={}}
-            row.armour_best[armour]=bucket
-            for stat,n in pairs(metrics) do
-                if self.mission then local m=self.mission;m.replay_armour=m.replay_armour or {};local id=key(c,false).."|"..armour.."|"..stat;local old=m.replay_armour[id];if not old or n>old.value then local source=copy(c);local enemies,seen={},{};local high=-1;local single;for target,value in pairs(stat=="single_hit"and group.direct_targets or stat=="explosive_hit"and group.explosion_targets or group.targets)do local enemy=a.target_names and a.target_names[target]or "Unknown";if value>high then high=value;single=enemy end;if not seen[enemy]then enemies[#enemies+1]=enemy;seen[enemy]=true end end;table.sort(enemies);source.enemy=stat=="single_hit"and single or table.concat(enemies,", ");m.replay_armour[id]={context=source,armour=armour,name=stat,value=n}end end
-                if n>(bucket.best[stat] or 0) then bucket.best[stat]=n;bucket.sources[stat]=copy(c)
-                    local enemies={};local seen={};local highest=-1;local single_enemy
-                    for target,value in pairs(stat=="single_hit"and group.direct_targets or stat=="explosive_hit"and group.explosion_targets or group.targets) do
-                        local enemy=a.target_names and a.target_names[target] or "Unknown"
-                        if value>highest then highest=value;single_enemy=enemy end
-                        if not seen[enemy] then seen[enemy]=true;enemies[#enemies+1]=enemy end
-                    end
-                    table.sort(enemies);bucket.sources[stat].enemy=stat=="single_hit" and single_enemy or table.concat(enemies,", ")
-                    self.dirty=true end
-            end
+        local rows=self:rows_for(c)
+        for stat,n in pairs(metrics) do
+            armour_best(self,c,rows,armour,stat,n,a.target_names,stat=="single_hit"and group.direct_targets or stat=="explosive_hit"and group.explosion_targets or group.targets)
         end
     end
     for boss, damage in pairs(a.boss_damage) do
@@ -244,18 +257,7 @@ function Records:reported_explosion_hit(c,e)
     if not self:accept(c) or type(n)~="number" or n~=n or n<=0 or n>=math.huge or e.armour=="void_shield" then return end
     local stat="explosive_single_hit"
     self:best(c,stat,n)
-    local armour=tostring(e.armour or "unknown")
-    if self.mission then
-        local m=self.mission;m.replay_armour=m.replay_armour or {}
-        local id=key(c,false).."|"..armour.."|"..stat
-        local old=m.replay_armour[id]
-        if not old or n>old.value then m.replay_armour[id]={context=copy(c),armour=armour,name=stat,value=n} end
-    end
-    for _,row in ipairs(self:rows_for(c)) do
-        row.armour_best=row.armour_best or {}
-        local bucket=row.armour_best[armour] or {best={},sources={}};row.armour_best[armour]=bucket
-        if n>(bucket.best[stat] or 0) then bucket.best[stat]=n;bucket.sources[stat]=copy(c);self.dirty=true end
-    end
+    armour_best(self,c,self:rows_for(c),tostring(e.armour or "unknown"),stat,n)
 end
 
 end

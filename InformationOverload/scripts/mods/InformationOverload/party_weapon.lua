@@ -16,11 +16,6 @@ end
 function W.matches(template,profile)
  local set=W.profiles(template);return set[profile]==true or type(profile)=="table"and set[profile.name]==true
 end
-function W.attribute(info,profile,kind)
- if kind~="melee"and kind~="ranged"then return nil end
- local slot=kind=="melee"and "melee"or "ranged";local other=slot=="melee"and "ranged"or "melee"
- if W.matches(info[slot.."_template"],profile)and not W.matches(info[other.."_template"],profile)then return info[slot]end
-end
 function W.slot(template)
  for _,keyword in ipairs(template.keywords or {})do
   if keyword=="melee"or keyword=="ranged"then return keyword end
@@ -78,6 +73,10 @@ function W.damage_slot(info,profile,kind)
  local slot=melee and "melee"or "ranged"
  if ranged_bash(slot,kind)then return slot,true end
  return slot,special_mode(info[slot.."_template"],profile)
+end
+-- a squad hit's weapon name, by the same slot rule as the local player's damage
+function W.attribute(info,profile,kind)
+ local slot=W.damage_slot(info,profile,kind);return slot and info[slot]
 end
 function W.group(info,profile,kind,component,current_template)
  if kind~="melee"or not component or current_template~=info.melee_template then return nil end

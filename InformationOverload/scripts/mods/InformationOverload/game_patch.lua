@@ -1,22 +1,24 @@
 local P={}
-local Private=(function()local path="InformationOverload/scripts/mods/InformationOverload/private_games";local mod=get_mod and get_mod("information_overload");if mod and mod.io_dofile then return mod:io_dofile(path)end;return dofile(path..".lua")end)()
+-- rows are keyed as the records key them, or a launch would split every row
+local row_key=(function()local path="InformationOverload/scripts/mods/InformationOverload/records_core";local mod=get_mod and get_mod("information_overload");if mod and mod.io_dofile then return mod:io_dofile(path)end;return dofile(path..".lua")end)().key
 -- the patch a match goes under when the one it was played on is not known: shown under All Patches only, never as a patch to pick
 P.UNKNOWN="unverified-patch"
 function P.display(value)
  return type(value)=="string" and value:match("^(%d+%.%d+)") or "Unknown Patch"
+end
+-- a patch as a page names it: Patch 1.10, or Unknown Patch
+function P.label(value)local d=P.display(value);return d=="Unknown Patch"and d or "Patch "..d end
+-- whether patch a came before patch b: numbered patches in order, then any other after them in string order
+function P.older(a,b)
+ local x,y={tostring(a):match("^(%d+)%.(%d+)%.(%d+)$")},{tostring(b):match("^(%d+)%.(%d+)%.(%d+)$")}
+ if #x==3 and #y==3 then for i=1,3 do if tonumber(x[i])~=tonumber(y[i])then return tonumber(x[i])<tonumber(y[i])end end;return false end
+ if #x==3 or #y==3 then return #x==3 end;return tostring(a)<tostring(b)
 end
 function P.normalize(value)
     return type(value)=="string" and value:match("^(%d+%.%d+%.%d+)") or nil
 end
 -- Merge persistent rows, not just their labels. Historical maxima retain
 -- the matching weapon/run provenance; counters are summed only when additive.
-local function row_key(c,aggregate)
-    local mode=Private.mode(c);local parts={mode,c.patch,c.difficulty,c.class,c.character}
-    if mode==Private.MODE then parts[#parts+1]=c.mode end
-    if not aggregate then parts[#parts+1]=c.category;parts[#parts+1]=c.explosive and "explosive" or "non-explosive";parts[#parts+1]=c.weapon end
-    for i,v in ipairs(parts) do v=tostring(v);parts[i]=#v..":"..v end
-    return table.concat(parts,"|")
-end
 local function add(a,b)
     for k,v in pairs(b or {}) do
         if type(v)=="table" then a[k]=a[k] or {};add(a[k],v)
@@ -71,14 +73,21 @@ function P.normalize_saved(data)
         if old_id~=id then changed=true end
     end end
     local rows={}
-    for id,entries in pairs(groups) do
-        local c=entries[1].row.context
-        local history={};local latest={}
-        for _,run in ipairs(data.run_history or {}) do
-            if row_key(run.context,true)==row_key(c,true) and not run.data_only and not run.context.training_history_test and type(run.victory)=="boolean" then
-                history[#history+1]=run;latest[origins[run]]=run.id or #history
+    -- the matches each split row's streaks are read from, keyed once each and only when a row is split
+    local by_key
+    local function counted(c)
+        if not by_key then by_key={}
+            for _,run in ipairs(data.run_history or {}) do
+                if not run.data_only and not run.context.training_history_test and type(run.victory)=="boolean" then
+                    local k=row_key(run.context,true);local list=by_key[k] or {};by_key[k]=list;list[#list+1]=run
+                end
             end
         end
+        return by_key[row_key(c,true)] or {}
+    end
+    for id,entries in pairs(groups) do
+        local history,latest={},{}
+        if #entries>1 then history=counted(entries[1].row.context);for i,run in ipairs(history) do latest[origins[run]]=run.id or i end end
         table.sort(entries,function(a,b)
             local aa,bb=latest[a.original] or 0,latest[b.original] or 0
             if aa~=bb then return aa<bb end
@@ -144,70 +153,48 @@ function P.normalize_saved(data)
     end
     return changed
 end
+local function clone(v) if type(v)~="table" then return v end;local t={};for k,x in pairs(v) do t[k]=clone(x) end;return t end
+local DAMAGE={damage=true,single_hit=true,melee_cleave=true,explosive_hit=true,explosive_single_hit=true}
+local CLASS_METRICS={blo=true,pbb_ammo_mission=true}
+local function category(id)return DAMAGE[id] and "damage" or CLASS_METRICS[id] and "class" or (id:find("mission") or id:find("downs")) and "non_damage" or "streaks" end
+-- each patch-keyed map and the category that carries it
+local MAPS={{"mode_streaks","streaks"},{"running_tallies","tallies"},{"boss_tallies","tallies"},{"class_win_streaks","streaks"},{"class_mode_streaks","streaks"},
+ {"class_boss_tallies","tallies"},{"maelstrom_streaks","streaks"},{"class_overview","class"},{"blo_global","class"},{"class_events","class"}}
+-- a weapon's BLO records carry only their class metrics
+local CLASS_ONLY={categories={class=true,damage=false,streaks=false,non_damage=false,tallies=false}}
+-- a new patch's records start as a copy of the old one's: every row, keyed by row_key, and every patch-keyed map the new patch has none of yet;
+-- a category set false in the policy is left behind, its streaks' current runs at 0
 function P.carry(data,old,new,policy)
- local function clone(v) if type(v)~="table" then return v end;local t={};for k,x in pairs(v) do t[k]=clone(x) end;return t end
- local cats=policy.categories or {};local classes=policy.classes or {};local weapons=policy.weapons or {}
- local damage={damage=true,single_hit=true,melee_cleave=true,explosive_hit=true,explosive_single_hit=true,total_damage_mission=true}
- local class_metrics={blo=true,pbb_ammo_mission=true,kills_mission=true}
- local function allowed(c) return not classes[c.class] and not weapons[c.weapon] end
+ local cats=policy and policy.categories or {}
  local copies={}
  for _,row in pairs(data.rows or {}) do if type(row)=="table"and type(row.context)=="table"and row.context.patch==old then
   local r=clone(row);r.context.patch=new;r.best={};r.best_weapons={};r.best_runs={};r.armour_best={};r.enemy_hits={};r.combat_totals={};r.blo_histogram={};r.blo_censored={}
-  for id,value in pairs(row.best or {}) do
-   local source=row.best_weapons and row.best_weapons[id] or row.context
-   local category=damage[id] and "damage" or class_metrics[id] and "class" or (id:find("mission") or id:find("downs")) and "non_damage" or "streaks"
-   if cats[category]~=false and allowed(source) then r.best[id]=value;r.best_weapons[id]=clone(source);r.best_weapons[id].patch=new;r.best_runs[id]=row.best_runs and row.best_runs[id] end
-  end
-  for id,value in pairs(row) do if type(id)=="string" and id:match("_current$") then r[id]=cats.streaks~=false and not classes[row.context.class] and value or 0 end end
+  for id,value in pairs(row.best or {}) do if cats[category(id)]~=false then
+   r.best[id]=value;r.best_weapons[id]=clone(row.best_weapons and row.best_weapons[id] or row.context);r.best_weapons[id].patch=new;r.best_runs[id]=row.best_runs and row.best_runs[id]
+  end end
+  for id,value in pairs(row) do if type(id)=="string" and id:match("_current$") then r[id]=cats.streaks~=false and value or 0 end end
   if cats.damage~=false then
-   for armor,bucket in pairs(row.armour_best or {}) do local a={best={},sources={}};for id,value in pairs(bucket.best or {}) do local source=bucket.sources and bucket.sources[id] or row.context;if allowed(source) then a.best[id]=value;a.sources[id]=clone(source);a.sources[id].patch=new end end;r.armour_best[armor]=a end
-   for enemy,hit in pairs(row.enemy_hits or {}) do if allowed(hit) then r.enemy_hits[enemy]=clone(hit) end end
+   for armor,bucket in pairs(row.armour_best or {}) do local a={best={},sources={}};for id,value in pairs(bucket.best or {}) do a.best[id]=value;a.sources[id]=clone(bucket.sources and bucket.sources[id] or row.context);a.sources[id].patch=new end;r.armour_best[armor]=a end
+   r.enemy_hits=clone(row.enemy_hits or {})
   end
-  if not classes[row.context.class] and (row.aggregate or not weapons[row.context.weapon]) then copies[row_key(r.context,r.aggregate)]=r end
+  copies[row_key(r.context,r.aggregate)]=r
  end end
- -- Rebuild aggregate damage maxima from retained weapon rows if the former winning weapon was sunset.
- for _,row in pairs(copies) do if not row.aggregate then local aggregate=copies[row_key(row.context,true)];if aggregate then
-  for id,value in pairs(row.best) do if damage[id] and value>(aggregate.best[id] or -1) then aggregate.best[id]=value;aggregate.best_weapons[id]=clone(row.best_weapons[id] or row.context);aggregate.best_runs[id]=row.best_runs[id] end end
-  for armor,bucket in pairs(row.armour_best or {}) do local target=aggregate.armour_best[armor] or {best={},sources={}};aggregate.armour_best[armor]=target;for id,value in pairs(bucket.best or {}) do if value>(target.best[id] or -1) then target.best[id]=value;target.sources[id]=clone(bucket.sources[id] or row.context) end end end
- end end end
  for id,row in pairs(copies) do if not data.rows[id] then data.rows[id]=row end end
- for _,pair in ipairs({{"mode_streaks","streaks"},{"running_tallies","tallies"},{"boss_tallies","tallies"}}) do local map=data[pair[1]];if cats[pair[2]]~=false and map and map[old] and not map[new] then map[new]=clone(map[old]) end end
- if cats.streaks~=false and data.class_win_streaks and data.class_win_streaks[old] and not data.class_win_streaks[new] then
-  local scoped=clone(data.class_win_streaks[old]);for _,rows in pairs(scoped) do for class,reset in pairs(classes) do if reset then rows[class]=nil end end end;data.class_win_streaks[new]=scoped
- end
- if cats.streaks~=false and data.class_mode_streaks and data.class_mode_streaks[old] and not data.class_mode_streaks[new] then
-  local scoped=clone(data.class_mode_streaks[old]);for _,rows in pairs(scoped) do for class,reset in pairs(classes) do if reset then rows[class]=nil end end end;data.class_mode_streaks[new]=scoped
- end
- if cats.tallies~=false and data.class_boss_tallies and data.class_boss_tallies[old] and not data.class_boss_tallies[new] then local scoped=clone(data.class_boss_tallies[old]);for _,rows in pairs(scoped)do for class,reset in pairs(classes)do if reset then rows[class]=nil end end end;data.class_boss_tallies[new]=scoped end
- if cats.streaks~=false and data.maelstrom_streaks and data.maelstrom_streaks[old] and not data.maelstrom_streaks[new]then local scoped=clone(data.maelstrom_streaks[old]);for class,reset in pairs(classes)do if reset then scoped.classes[class]=nil end end;data.maelstrom_streaks[new]=scoped end
- if cats.class~=false and data.class_overview and data.class_overview[old]and not data.class_overview[new]then
-  local scoped=clone(data.class_overview[old]);for _,rows in pairs(scoped)do for class,reset in pairs(classes)do if reset then rows[class]=nil end end;for _,value in pairs(rows)do if cats.damage==false then value.damage=0 end end end;data.class_overview[new]=scoped
- end
- if cats.class~=false then
-  if not classes.ogryn and data.blo_global and data.blo_global[old] and not data.blo_global[new] then data.blo_global[new]=clone(data.blo_global[old]) end
-  if not classes.ogryn and data.blo_weapons and data.blo_weapons[old] and not data.blo_weapons[new] then
-   data.blo_weapons[new]={};for weapon,child in pairs(data.blo_weapons[old]) do if not weapons[weapon] then local c=clone(child);P.carry(c,old,new,{categories={class=true,damage=false,streaks=false,non_damage=false,tallies=false}});c.blo_global=c.blo_global or {};c.blo_global[new]=clone(c.blo_global[old]);data.blo_weapons[new][weapon]=c end end
-  end
-  if data.class_events and data.class_events[old] and not data.class_events[new] then local c=clone(data.class_events[old]);for _,rows in pairs(c) do for class,reset in pairs(classes) do if reset then rows[class]=nil end end end;data.class_events[new]=c end
+ for _,m in ipairs(MAPS) do local map=data[m[1]];if cats[m[2]]~=false and map and map[old] and not map[new] then map[new]=clone(map[old]) end end
+ if cats.class~=false and data.blo_weapons and data.blo_weapons[old] and not data.blo_weapons[new] then
+  data.blo_weapons[new]={};for weapon,child in pairs(data.blo_weapons[old]) do local c=clone(child);P.carry(c,old,new,CLASS_ONLY);c.blo_global=c.blo_global or {};c.blo_global[new]=clone(c.blo_global[old]);data.blo_weapons[new][weapon]=c end
  end
  return true
-end
--- whether patch a came before patch b: numbered patches in order, then any other after them in string order
-function P.older(a,b)
- local x,y={tostring(a):match("^(%d+)%.(%d+)%.(%d+)$")},{tostring(b):match("^(%d+)%.(%d+)%.(%d+)$")}
- if #x==3 and #y==3 then for i=1,3 do if tonumber(x[i])~=tonumber(y[i])then return tonumber(x[i])<tonumber(y[i])end end;return false end
- if #x==3 or #y==3 then return #x==3 end;return tostring(a)<tostring(b)
 end
 -- what a Yes gives the new patch: a copy of every kind of record
 function P.policy(old,new)return {old=old,new=new,categories={damage=true,streaks=true,class=true,non_damage=true,tallies=true},classes={},weapons={}}end
 function P.bind(mod,previous)
-    local state=(mod.io_data_get and mod.io_data_get("stats_patch_group_v1")or mod:get("stats_patch_group_v1"))or {}
+    local state=mod.io_data_get("stats_patch_group_v1")or {}
     state.group=P.normalize(state.group);state.seen=P.normalize(state.seen)
     local pending,shown
     local function version() return P.normalize(APPLICATION_SETTINGS and APPLICATION_SETTINGS.game_version) end
     local function persist()
-        if mod.io_data_set then mod.io_data_set("stats_patch_group_v1",state);if mod.io_storage then mod.io_storage:flush()end
-        else mod:set("stats_patch_group_v1",state,false)end
+        mod.io_data_set("stats_patch_group_v1",state);if mod.io_storage then mod.io_storage:flush()end
     end
     local function current()
         local actual=version()

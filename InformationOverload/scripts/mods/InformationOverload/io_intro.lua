@@ -10,8 +10,9 @@ local PAGES={{"Hello!","Welcome to Information Overload!","You can call me I/O."
 local SCREENS_SAY={"This is where you choose when I turn up.","Using your own scoreboard?","You can disable mine here."}
 local REPLY={"Perfect! If you need to adjust anything else, I'll be right over here. Now go out there and collect some data!"}
 local PIN_SAY={"See this pin? Use it to make the menu stay expanded or not."}
--- after the pin the cog shows Data and Help from its own slot, the rows it names lit
-local TOUR={{part="data",hi={"Import From Other Mods"},say={"Used other mods to record mission data in the past?","'Import From Other Mods' brings them over to me."}},
+-- after the pin the cog shows Classes on its Build History tab, then Data and Help from its own slot, the tab and rows it names lit
+local BH_STEP={page="classes",key="io_cls_tab",tab="build_history",glow="tab",say={"'Build History' shows the builds you and your teammates run, and how they perform."}}
+local TOUR={BH_STEP,{part="data",hi={"Import From Other Mods"},say={"Used other mods to record mission data in the past?","'Import From Other Mods' brings them over to me."}},
  {part="help",hi={"Make Report"},say={"If something looks wrong.","You can 'Make Report' which packages recent log files together into one zip."}},
  {part="help",hi={"Send Report"},say={"'Send Report' will upload that zip to my cloud to be analysed.","If you do generate a report, please add a short description of the problem."}}}
 -- saved data that would not open: the cog says so from its slot, then shows Help with Make Report and Send Report lit
@@ -20,20 +21,25 @@ local SAVEOFF_TOUR={{part="help",hi={"Make Report","Send Report"},say={"Press 'M
 -- saved files that would not read and were left out: the cog says so, then shows Help the same way
 local SKIPPED_SAY={"Some of your saved matches couldn't be read, so I left them out.","Everything else loaded, and saving works."}
 local SKIPPED_TOUR={{part="help",hi={"Make Report","Send Report"},say={"Press 'Make Report', then 'Send Report', so they can be looked at."}}}
--- for players updating who saw the intro before: the cog speaks from its slot, shows Match History's Mode and Keep Private Games Separate,
--- then the same Data and Help steps, and closes Settings onto Overview with its goodbye
-local CATCHUP_SAY={"Welcome back!","I've picked up a couple of new tricks since we last spoke."}
-local CATCHUP_REPLY={"Know you are appreciated, and take care out there! If you're enjoying the mod, please consider endorsing."}
-local CATCHUP_TOUR={{page="history",glow="mode",say={"Match History's 'Mode' now has Private and Expeditions, so you can look at those games on their own."}},
- {part="counting",hi={"Keep Private Games Separate"},say={"Private games now keep their own records.","'Keep Private Games Separate' lets you count them with everything else instead."}},
- TOUR[1],TOUR[2],TOUR[3]}
+-- for players updating from 1.1 who saw the intro before: the cog says its welcome over the panel as the intro does, settles into its slot, shows Build History, the newest match's Build tab,
+-- Match History's Mode open on Mortis Trials, Settings › Tracker's Live Stats and Boss Damage Popup and Settings › Data's Recording rows,
+-- and closes Settings onto Overview with its goodbye
+local CATCHUP_SAY={"Welcome back!","I've picked up a few new tricks since we last spoke."}
+local CATCHUP_REPLY={"Know you are appreciated, and take care out there! If you're enjoying the mod, please consider endorsing on Nexus."}
+local CATCHUP_TOUR={BH_STEP,
+ {page="run",key="io_tab",tab="build",glow="tab",say={"A match's 'Build' tab now shows what your talents and blessings did."}},
+ {page="history",dd="mode",opt="mortis",say={"Mortis Trials is now tracked and counts as a selectable mode."}},
+ {part="tracker",hi={"Live Stats","Boss Damage Popup"},say={"'Live Stats' shows your squad's damage, kills and HP lost as you play.","'Boss Damage Popup' shows the damage each of you did to a boss after it dies."}},
+ {part="data",hi={"Squad Proximity","Talents & Blessings"},say={"'Talents & Blessings' picks what I record about them.","'Squad Proximity' records how close you stayed to your squad."}}}
+-- the setting that marks the 1.2 Catch-up seen
+local CATCHUP_SEEN="catchup_12_seen"
 local SLIDE_T=.35
 local GLYPHS="0123456789ABCDEF#$%&*+=<>?/|"
 -- centre and size of the cog as it talks: on Screens it stays in its slot and its words run in one line along the foot of the menu,
 -- then it hovers just above the pin, its one line to the right of it over the Back row
 local TALK,SLOT,PIN={660,305,206},{44,808,23},{44,-26,48}
 local FOOT={16,842,1290,44}
-local I={PAGES=PAGES,SCREENS_SAY=SCREENS_SAY,REPLY=REPLY,PIN_SAY=PIN_SAY,TOUR=TOUR,CATCHUP_SAY=CATCHUP_SAY,CATCHUP_REPLY=CATCHUP_REPLY,CATCHUP_TOUR=CATCHUP_TOUR,SLIDE_T=SLIDE_T,TALK=TALK,SLOT=SLOT,PIN=PIN,FOOT=FOOT};I.__index=I
+local I={PAGES=PAGES,SCREENS_SAY=SCREENS_SAY,REPLY=REPLY,PIN_SAY=PIN_SAY,TOUR=TOUR,CATCHUP_SAY=CATCHUP_SAY,CATCHUP_REPLY=CATCHUP_REPLY,CATCHUP_TOUR=CATCHUP_TOUR,CATCHUP_SEEN=CATCHUP_SEEN,SLIDE_T=SLIDE_T,TALK=TALK,SLOT=SLOT,PIN=PIN,FOOT=FOOT};I.__index=I
 -- the logo's own baked samples as rects, a run repeated down the rows kept as one
 local RECTS={}
 do local open={}
@@ -120,14 +126,14 @@ function I.new()return setmetatable({phase="talk",mode="talk",angle=0,spin=0,wan
 -- the cog already in its slot, its one step Help
 function I.saving_off(skipped)return setmetatable({saveoff=true,say_first=skipped and SKIPPED_SAY or SAVEOFF_SAY,steps=skipped and SKIPPED_TOUR or SAVEOFF_TOUR,phase="screens",mode="speaker",at=SLOT,away=true,lit_slot=true,pinned_told=true,ti=0,
  angle=0,spin=-420,want=0,lit=0,alpha=0,alpha_to=0,q={}},I)end
--- the Catch-up starts the same way, on the page the panel opened on, and ends as the tutorial does
-function I.new_catchup()local self=I.saving_off();self.saveoff=nil;self.catchup,self.first,self.say_first,self.steps=true,true,CATCHUP_SAY,CATCHUP_TOUR;return self end
+-- the Catch-up opens as the intro does, its welcome one page, then settles on the page the panel opened on and ends as the tutorial does
+function I.new_catchup()local self=I.new();self.catchup,self.pages,self.steps=true,{CATCHUP_SAY},CATCHUP_TOUR;return self end
+local function settle(self)return function()if self.mode=="speaker"then self.want=-25 end end end
 function I:tick(view,t)
  self.view=view
  if not self.t0 then self.t0,self.last,self.now=t,t,t
   if self.say_first then after(self,.3,function()self.want=-420;self.lit=1 end)
-   -- the Catch-up counts as seen once it starts speaking, however it ends
-   after(self,.8,function()self.want=-70;if self.catchup then mod:set("intro_tour_seen",true)end;self:speak(self.say_first,"foot",function()if self.mode=="speaker"then self.want=-25 end end)end)
+   after(self,.8,function()self.want=-70;self:speak(self.say_first,"foot",settle(self))end)
   else after(self,.06,function()self.alpha_to=1 end);after(self,.56,function()self.want=-420;self.lit=1 end);after(self,1.46,function()self:page(1)end)end
  end
  local dt=math.max(0,math.min(.05,t-self.last));self.last,self.now=t,t
@@ -143,16 +149,17 @@ function I:tick(view,t)
  local sl=self.slide;if sl and t>=sl.t0+SLIDE_T then self.slide=nil;self.dirty=true end
  local dirty=self.dirty;self.dirty=nil;return dirty
 end
+-- the Catch-up counts as seen once its welcome starts, however it ends
 function I:page(i)
- self.ix=i;self.want=-70
- local d=build(self.view,"io_intro_talk",PAGES[i],{x=TALK[1],y=466,lh=33,gap=11,size=26,align="center",wx=TALK[1]-100,wy=436,ww=200,wh=18,wsize=18})
+ self.ix=i;self.want=-70;if self.catchup then mod:set(CATCHUP_SEEN,true)end
+ local d=build(self.view,"io_intro_talk",(self.pages or PAGES)[i],{x=TALK[1],y=466,lh=33,gap=11,size=26,align="center",wx=TALK[1]-100,wy=436,ww=200,wh=18,wsize=18})
  d.glow=true;d.after=function()self.want=-25 end;self.talk=d;step(self,d,self.now)
 end
 -- a click while letters land lands them all, and otherwise moves on
 function I:advance()
  local d=self.talk;if not d then return end
  if not d.done then d.fast=true;step(self,d,self.now)
- elseif self.ix<#PAGES then self:page(self.ix+1)else self:to_screens()end
+ elseif self.ix<#(self.pages or PAGES)then self:page(self.ix+1)elseif self.catchup then self:to_slot()else self:to_screens()end
 end
 function I:flight(from,to,dur,done)self.mode="fly";self.fly={from=from,to=to,t0=self.now,dur=dur,done=done}end
 -- the cog spins backwards into the Settings slot, which lights, and Settings opens on Screens
@@ -162,47 +169,62 @@ function I:to_screens()
  after(self,.6,function()self.lit_slot=true;self.dirty=true end)
  after(self,1.05,function()self:screens();after(self,.5,function()if self.phase=="screens"then self:explain()end end)end)
 end
+-- the Catch-up's welcome over, the cog spins back into its slot, which lights, and the first stop follows on the page the panel opened on
+function I:to_slot()
+ self.q={};self.phase="flying";self.want=-420;self.alpha_to=0;self.dirty=true
+ self:flight(TALK,SLOT,.55,function()self.talk=nil;self.phase,self.first,self.pinned_told,self.ti,self.mode,self.at,self.away,self.dirty="screens",true,true,0,"speaker",SLOT,true,true end)
+ after(self,.6,function()self.lit_slot=true;self.dirty=true end)
+ after(self,1.05,function()if self.phase=="screens"then self:tour(1)end end)
+end
+-- Skip during the Catch-up's welcome ends it with its goodbye, onto Overview
 function I:skip()
+ if self.catchup then self.q={};self.fly=nil;self.mode=nil;self.talk=nil;self.say=nil;self.alpha,self.alpha_to=0,0;self.lit_slot=true;self.want=0;mod:set(CATCHUP_SEEN,true);return self:done()end
  self.q={};self.fly=nil;self.mode=nil;self.talk=nil;self.say=nil;self.alpha,self.alpha_to=0,0;self.lit_slot=true
  self:screens();after(self,.4,function()if self.phase=="screens"then self:explain()end end)
 end
 -- reaching Screens is what counts as seen, so a crash after it never replays the intro; it counts the Catch-up seen too
 function I:screens()
  local v=self.view;self.phase="screens";self.first=true;self.want=0;self.talk=nil;self.dirty=true
- v:_open_settings();v.part="screens";mod:set("intro_seen",true);mod:set("intro_tour_seen",true)
+ v:_open_settings();v.part="screens";mod:set("intro_seen",true);mod:set("intro_tour_seen",true);mod:set(CATCHUP_SEEN,true)
 end
 function I:explain()
- self.away=true;self.dirty=true
- self.mode="speaker";self.at=SLOT;self.angle=0;self.spin=-420;self.want=-70;self.lit=1
- self:speak(SCREENS_SAY,"foot",function()if self.mode=="speaker"then self.want=-25 end end)
+ self.away=true;self.mode="speaker";self.at=SLOT
+ self:voice(SCREENS_SAY,"foot")
 end
 -- once the Screens box goes the cog flies up above the pin, the names open out beside it and it says what the pin does
 function I:pin()
  self.pinned_told=true;self.want=-420
  self:flight(self.at or SLOT,PIN,.55,function()self.mode="speaker";self.at=PIN;if self.phase~="screens"then return self:home(true)end
-  self.hold_drawer=true;self.dirty=true;self.angle=0;self.spin=-420;self.want=-70;self.lit=1
-  self:speak(PIN_SAY,"pin",function()if self.mode=="speaker"then self.want=-25 end end)end)
+  self.hold_drawer=true;self:voice(PIN_SAY,"pin")end)
 end
+-- the glow lets go, and a dropdown it held open closes
+local function unglow(self)local g=self.glow;self.glow=nil;if g and g.dd and self.view then self.view.dd=nil end end
+-- the newest match, which the Build tab step opens
+local function newest(v)local m=v.model;return m and m.last and m.last.id end
+-- whether Classes has matches to show, and so its tabs, as the page asks
+local function classes_shown(v)local m=v.model;return v:_tracker()~=nil and m~=nil and not m.empty end
 -- Data and Help: the cog talks from its own slot, the part it shows open and lit in the bar and the names held open
 function I:tour(i)
  local steps=self.steps or TOUR;local s=steps[i];self.ti=i;self.hold_drawer=true
- -- Match History's Mode step is passed over when the page has no match to list, and so no dropdown
- if s.page=="history"and not self.view:_history_listed()then if steps[i+1]then return self:tour(i+1)end;return self:finish()end
+ -- Match History's step is passed over when the page has no match to list, and so no dropdown, the Build tab's with no match to open, Build History's with no tabs,
+ -- and Tracker's with the Tracker screen off, which locks its tab and hides Live Stats and the popup
+ if s.page=="history"and not self.view:_history_listed()or s.page=="run"and not newest(self.view)or s.page=="classes"and not classes_shown(self.view)
+  or s.part=="tracker"and mod:get("screen_tracker")==false then if steps[i+1]then return self:tour(i+1)end;return self:finish()end
  local function land()
   self.mode="speaker";self.at=SLOT;if self.phase~="screens"then return self:home(true)end
   local v=self.view
-  -- a step on a page: Settings closes onto it and the control it names glows
+  -- a step on a page: Settings closes onto it, on the tab or match it names, and the control it names glows or its dropdown opens on the option lit
   if s.page then
-   if v.page=="settings"then v.settings_from=nil end
-   v.page=s.page;v.dd=nil;self.lit_part=nil;self.hi=nil;self.glow={page=s.page,id=s.glow};self.away=true
-   self.dirty=true;self.angle=0;self.spin=-420;self.want=-70;self.lit=1
-   return self:speak(s.say,"foot",function()if self.mode=="speaker"then self.want=-25 end end)
+   if v.page=="settings"then self.from=self.from or v.settings_from;v.settings_from=nil end
+   if s.page=="run"then v.io_params=v.io_params or {};v.io_params.run=newest(v)end
+   if s.key then v[s.key]=s.tab end;if v.scroll then v.scroll[s.page]=0 end
+   v.page=s.page;v.dd=nil;self.lit_part=nil;self.hi=nil;self.glow={page=s.page,id=s.glow,dd=s.dd,opt=s.opt};self.away=true
+   return self:voice(s.say,"foot")
   end
-  self.glow=nil;v:_open_settings()
+  unglow(self);v:_open_settings()
   if self.lit_part and self.lit_part~=s.part then self.slide={from=self.lit_part,to=s.part,t0=self.now}end
   self.lit_part=s.part;self.hi=s.hi;self.hi_shown=nil;v.part=s.part;self.away=true
-  self.dirty=true;self.angle=0;self.spin=-420;self.want=-70;self.lit=1
-  self:speak(s.say,"foot",function()if self.mode=="speaker"then self.want=-25 end end)
+  self:voice(s.say,"foot")
  end
  local from=self.at or SLOT
  if self.mode=="speaker"and from==SLOT then return land()end
@@ -211,11 +233,16 @@ end
 -- after the last step Settings goes back to Screens, the highlight sliding up to it, before the cog flies home
 function I:finish()
  -- the Catch-up ends by closing Settings onto Overview, with its goodbye
- if self.catchup then self.slide=nil;self.hi=nil;self.glow=nil;self.view.settings_from="overview";return self:done()end
+ if self.catchup then self.slide=nil;self.hi=nil;unglow(self);self.view.settings_from="overview";return self:done()end
  -- saving off stays on Help, where the rows it named keep glowing until they are used
  if self.saveoff then self.hi=nil;self.phase="over";return self:home(true)end
  if self.lit_part then self.slide={from=self.lit_part,to="screens",t0=self.now}end
  self.hi=nil;self.view.part="screens";self:home(true)
+end
+-- the cog starts talking from where it sits, and slows once its words have landed
+function I:voice(lines,where)
+ self.dirty=true;self.angle=0;self.spin=-420;self.want=-70;self.lit=1
+ return self:speak(lines,where,settle(self))
 end
 function I:speak(lines,where,fn)
  local v=self.view;local size,lh=17,23;local w=0
@@ -223,9 +250,9 @@ function I:speak(lines,where,fn)
  for _,l in ipairs(lines)do w=math.max(w,v:_w(l,size,F.medium))end
  local bw,bh=math.ceil(w)+36,46+#lines*lh+(#lines-1)*6
  local x,y
- if where=="foot"then x,y,bw,bh=FOOT[1],FOOT[2],FOOT[3],FOOT[4]
- elseif where=="pin"then x,y=PIN[1]+PIN[3]/2+12,math.floor(PIN[2]-bh/2)
- else x,y,bw,bh=16,842,FOOT[3],FOOT[4]end -- the last word sits under the bar, below the cog's slot, on one row as long as the foot's
+ -- along the foot, and the last word under the bar below the cog's slot, on the foot's one row
+ if where=="pin"then x,y=PIN[1]+PIN[3]/2+12,math.floor(PIN[2]-bh/2)
+ else x,y,bw,bh=FOOT[1],FOOT[2],FOOT[3],FOOT[4]end
  -- along the foot the I/O tag sits at the line's start rather than above it
  local tx,ty,wy=x+18,y+32,y+12;if where~="pin"then tx,ty,wy=x+60,y+(bh-lh)/2,y+(bh-14)/2 end
  local d=build(v,"io_intro_say",lines,{x=tx,y=ty,lh=lh,gap=6,size=size,align="left",wx=x+18,wy=wy,ww=60,wh=14,wsize=14,box={x,y,bw,bh}})
@@ -234,7 +261,7 @@ end
 -- once its bubble goes the cog flies back into its slot, which pops as it lands
 -- the cog going home ends its time in Settings, and Close Settings lights again
 function I:home(fly)
- self.tour_done=true;self.hold_drawer=nil;self.lit_part=nil;self.hi=nil;self.glow=nil;self.dirty=true
+ self.tour_done=true;self.hold_drawer=nil;self.lit_part=nil;self.hi=nil;unglow(self);self.dirty=true
  if self.mode~="speaker"then if not self.fly then self.away=false;self.dirty=true end;return end
  self.want=0
  if not fly then self.mode=nil;self.away=false;self.dirty=true;return end
@@ -243,8 +270,9 @@ function I:home(fly)
 end
 -- Skip or leaving Settings ends the saving-off message where it is; the rows it named keep glowing until used
 function I:stop()self.q={};self.say=nil;self.slide=nil;self.phase="over";self:home(true)end
--- the cog that closes Settings ends the intro, and it has its last word from its slot
+-- the cog that closes Settings ends the intro, and it has its last word from its slot; Settings closes onto the page it opened from, not a step's page, and the Catch-up's onto Overview however it ends
 function I:done()
+ if self.catchup then self.view.settings_from="overview"elseif self.from then self.view.settings_from=self.from end
  self.first=false;self.phase="over";self:home(false);self.view:_leave_settings();self:speak(self.catchup and CATCHUP_REPLY or REPLY,false)
 end
 -- before Screens every click belongs to the intro; after it, a click on a button only does what it is on, and a click on empty space sends the bubble away

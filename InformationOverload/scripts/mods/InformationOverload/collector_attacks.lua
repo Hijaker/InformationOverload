@@ -5,10 +5,13 @@ return function(mod,api,C,deps)
     local enemy_display,is_enemy,live_context=deps.enemy_display,deps.is_enemy,deps.context
     local Measurements,invoke,contained=deps.Experimental,deps.invoke,deps.contained
     local WeaponExplosions=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/weapon_explosions")
+    local BossIdentity=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/boss_identity")
     local scope,processing_explosions
     local special_queues={}
     local action_ids=setmetatable({},{__mode="k"})
-    local function new_attack(action, category)
+    local function pack(...) return {n=select("#",...),...} end
+    -- flags: context marks known before the attack is queued (explosive, grenade)
+    local function new_attack(action, category, flags)
         local c = live_context(action, category)
         if not c then return end
         local template=action._weapon_template
@@ -27,6 +30,7 @@ return function(mod,api,C,deps)
         end
         local explosion_profiles=category=="ranged" and WeaponExplosions.profiles(template)
         if type(explosion_profiles)=="table" and next(explosion_profiles) then c.explosive=true;c.hitscan_explosive=true end
+        if flags then for k,v in pairs(flags) do if v then c[k]=v end end end
         -- measured before it is queued, so a fault here leaves no queued attack that never resolves
         local measurement=Measurements.attack(action,category)
         local id = api.tracker():begin_attack(c)
@@ -39,16 +43,27 @@ return function(mod,api,C,deps)
         local a = id and C.attacks[id]
         if a and not a.closed then a.closed = true; a.closed_at = C.clock end
     end
+    -- a swing's attack, started once its damage window is reached; force starts it at the first damage it deals
+    local function melee_attack(action, force)
+        local id = action_ids[action]
+        if not id then
+            local component = action._action_sweep_component
+            if force or component and component.sweep_state ~= "before_damage_window" then
+                id = new_attack(action, "melee"); action_ids[action] = id
+            end
+        end
+        return id
+    end
     local function scoped_hook(class_name, method, before, after)
         local tag=class_name..":"..method
         mod:hook(class_name, method, function(func, action, ...)
             local previous = scope
             local ok,s=contained(tag,pcall(before,action,...))
             scope = ok and s or previous
-            local result = {func(action, ...)}
+            local result = pack(func(action, ...))
             if after then contained(tag,pcall(after,action,scope,...)) end
             scope = previous
-            return unpack(result)
+            return unpack(result,1,result.n)
         end)
     end
     scoped_hook("ActionShootHitScan", "_shoot", function(action) return new_attack(action, "ranged") end,
@@ -62,24 +77,12 @@ return function(mod,api,C,deps)
     mod:hook_safe("ActionSweep", "start", function(action)
         invoke(function() action_ids[action] = nil end)
     end)
+    -- a cancelled wind-up is not an attack
     scoped_hook("ActionSweep", "fixed_update", function(action)
-        if not action_ids[action] then
-            -- A cancelled wind-up is not an attack. Start when its damage
-            -- window is reached, or on the first actual damage call below.
-            local component = action._action_sweep_component
-            if component and component.sweep_state ~= "before_damage_window" then
-                action_ids[action] = new_attack(action, "melee")
-            end
-        end
-        return action_ids[action] or {action = action, category = "melee"}
+        return melee_attack(action) or {action = action, category = "melee"}
     end, function(action, id)
         local component = action._action_sweep_component
-        if type(id) == "table" then
-            id = action_ids[action]
-            if not id and component and component.sweep_state ~= "before_damage_window" then
-                id = new_attack(action,"melee"); action_ids[action] = id
-            end
-        end
+        if type(id) == "table" then id = melee_attack(action) end
         if component and component.sweep_state == "after_damage_window" then close_attack(id) end
     end)
     mod:hook_safe("ActionSweep", "finish", function(action)
@@ -92,41 +95,40 @@ return function(mod,api,C,deps)
     -- Every weapon projectile gets a launch record. Server/Psykhanium damage
     -- retains its unit identity; client reports can be used only when there is
     -- exactly one compatible live projectile, otherwise the whole shot is censored.
-    local function launch_projectile(action,template)
+    local function launch_projectile(action,template,grenade)
         if not template then return end
-        local id = new_attack(action,"ranged")
-        if not id then return end
-        local a=C.attacks[id]
-        a.projectile=true;a.template_name=template.name;a.profiles={};a.explosion_profiles={}
-        local function profile(p) if p and p.name then a.profiles[p.name]=true end end
+        local profiles,explosion_profiles,explosive={},{},nil
+        local function profile(p) if p and p.name then profiles[p.name]=true end end
         for _, stage in pairs(template.damage or {}) do
             if type(stage)=="table" then
                 profile(stage.damage_profile)
                 local explosion=stage.explosion_template
                 if explosion then
                     profile(explosion.damage_profile);profile(explosion.close_damage_profile)
-                    if explosion.damage_profile then a.explosion_profiles[explosion.damage_profile.name]=true end
-                    if explosion.close_damage_profile then a.explosion_profiles[explosion.close_damage_profile.name]=true end
-                    a.context.explosive=true
+                    if explosion.damage_profile then explosion_profiles[explosion.damage_profile.name]=true end
+                    if explosion.close_damage_profile then explosion_profiles[explosion.close_damage_profile.name]=true end
+                    explosive=true
                 end
             end
         end
-        api.tracker().pending[id].context.explosive=a.context.explosive
+        local id = new_attack(action,"ranged",{explosive=explosive,grenade=grenade})
+        if not id then return end
+        local a=C.attacks[id]
+        a.projectile=true;a.template_name=template.name;a.profiles=profiles;a.explosion_profiles=explosion_profiles
         a.exact=action._is_server==true
-
         return id
     end
-    scoped_hook("ActionShootProjectile", "_shoot", function(action, position, rotation, power, charge, t, fire_config)
-        return launch_projectile(action,fire_config and fire_config.projectile)
-    end, function(action, id, position, rotation, power, charge, t)
-        local a=id and C.attacks[id]
+    scoped_hook("ActionShootProjectile", "_shoot", function(action, _, _, _, _, _, charge_or_config, fire_config)
+        -- 1.14 adds dt and moves t to the front of the projectile call.
+        local config = fire_config or charge_or_config
+        if type(config) == "table" then
+            return launch_projectile(action, config.projectile)
+        end
     end)
     local ActionUtility=require("scripts/extension_systems/weapon/actions/utilities/action_utility")
     scoped_hook("ActionThrowGrenade","_spawn_projectile",function(action)
         local template=ActionUtility.projectile_template(action._ability_type,action._action_settings,action._weapon_template,action._ability_extension)
-        local id=launch_projectile(action,template)
-        if id then local a=C.attacks[id];a.context.grenade=true;api.tracker().pending[id].context.grenade=true end
-        return id
+        return launch_projectile(action,template,true)
     end)
     local function attach_projectile(unit,owner,template_name)
         if owner~=local_unit() then return end
@@ -158,9 +160,7 @@ return function(mod,api,C,deps)
         invoke(function()
             local id = scope
             if type(id)=="table" and id.category=="melee" then
-                local action=id.action
-                id=action_ids[action] or new_attack(action,"melee")
-                action_ids[action]=id
+                id=melee_attack(id.action,true)
                 scope=id
             end
             local a=id and C.attacks[id]
@@ -174,7 +174,7 @@ return function(mod,api,C,deps)
     mod:hook("WeaponSystem", "_update_queued_explosions", function(func, system, ...)
         local previous=processing_explosions
         processing_explosions=system
-        local result={func(system,...)}
+        local result=pack(func(system,...))
         processing_explosions=previous
         invoke(function()
             for data,q in pairs(special_queues) do
@@ -185,7 +185,7 @@ return function(mod,api,C,deps)
                 end
             end
         end)
-        return unpack(result)
+        return unpack(result,1,result.n)
     end)
     local function special_explosion_id(target,profile,args)
         if not processing_explosions or args.attack_type~="explosion" or args.attacking_unit~=local_unit() then return end
@@ -222,33 +222,27 @@ return function(mod,api,C,deps)
         local enemy, b = is_enemy(target)
         if not enemy then return end -- barrels/props/friendly fire never count
         if type(attack_id) == "table" then
-            local action = scope.action
-            local id = action_ids[action] or new_attack(action, scope.category)
-            action_ids[action] = id
-            if not id then return end
-            scope = id
+            attack_id = melee_attack(attack_id.action, true)
+            if not attack_id then return end
+            scope = attack_id
         end
-        attack_id=special_id or projectile_id or scope
         local a = C.attacks[attack_id]
         if not a then return end
         local health = extension(target, "health_system")
         local cleave=profile.cleave_distribution and profile.cleave_distribution.attack
         local can_cleave=category=="melee" and (type(cleave)=="number" and cleave>0 or type(cleave)=="table" and ((cleave[2] or cleave[1] or 0)>0))
-        local tags=b.tags or {}
         local entry = {id = attack_id, target = target, profile = profile.name,
             headshot = category~="explosion" and args.hit_zone_name == "head", category = category, cleave=can_cleave,
             armour = Armor.armor_type(target,b,args.hit_zone_name,category),
-            boss_max = (b.is_boss or tags.monster or tags.captain) and health and health:max_health() or nil}
+            boss_max = BossIdentity.is_boss(b) and health and health:max_health() or nil}
         C.expected[#C.expected + 1] = entry
         a.remaining = a.remaining + 1
         return entry
     end
     local DPS=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/dps_counter")
-    local TestDamage=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/team_damage")
-    Damage.bind_dps(DPS,TestDamage)
+    Damage.bind_dps(DPS)
     local dps_report=Damage.dps_report
     local calculation_entry
-    local function pack(...) return {n=select("#",...),...} end
     mod:hook(DamageCalculation,"calculate",function(func,...)
         local entry=calculation_entry
         if not entry or select(30,...)~=entry.target then return func(...) end
@@ -268,7 +262,7 @@ return function(mod,api,C,deps)
     -- Explicit tick profiles from weapon/minion interval buffs; never infer
     -- DoT from all buff attacks (which also include direct ability impacts).
     local dot_profiles={bleeding="bleed",burning="burn",phosphor_burning="burn",warpfire="soulblaze",
-        toxin_variant_1="toxin",toxin_variant_2="toxin",toxin_variant_3="toxin"}
+        toxin_variant_1="toxin",toxin_variant_2="toxin",toxin_variant_3="toxin",dauntless_holy_damage="sanctification"}
     local dot_snapshot
     -- What of yours last set each enemy alight, as one burn takes stacks from every fire and its ticks do not say which lit it: the
     -- Flamer's own hits keep it the Flamer's while their burn lasts, until an Immolation Grenade, an explosion or an
@@ -344,24 +338,26 @@ return function(mod,api,C,deps)
         return unpack(result,1,result.n)
     end)
 
-    local function match_report(profile,target,attacker,weakspot,damage,result,attack_type,measurement,distance_counted)
+    -- The server can omit units transferred to the death manager. Accept only
+    -- a unique compatible locally predicted killing hit; ambiguous reports
+    -- remain censored, never guessed into a boss hit.
+    local function predicted_kill(profile,damage,weakspot,attack_type)
+        local found, entry
+        for i,e in ipairs(C.expected) do
+            if e.profile == profile.name and e.category == attack_type and e.predicted_result == "died"
+                and e.weakspot == weakspot and type(e.predicted_damage) == "number"
+                and math.abs(e.predicted_damage - (damage or 0)) <= math.max(1, math.abs(e.predicted_damage)*0.001) then
+                if found then return end
+                found, entry = i, e
+            end
+        end
+        return found, entry
+    end
+    local function match_report(profile,target,attacker,weakspot,damage,result,attack_type,measurement,reported_distance)
         -- Exact target/profile matching avoids crediting any unrelated explosion
         -- or DoT just because its owner happens to be the local player.
         local fallback
-        if not target and result == "died" then
-            -- The server can omit units transferred to the death manager.
-            -- Accept only a unique compatible locally predicted killing hit;
-            -- ambiguous reports remain censored, never guessed into a boss hit.
-            local candidates = 0
-            for i,e in ipairs(C.expected) do
-                if e.profile == profile.name and e.category == attack_type and e.predicted_result == "died"
-                    and e.weakspot == weakspot and type(e.predicted_damage) == "number"
-                    and math.abs(e.predicted_damage - (damage or 0)) <= math.max(1, math.abs(e.predicted_damage)*0.001) then
-                    candidates = candidates + 1; fallback = i
-                end
-            end
-            if candidates ~= 1 then fallback = nil end
-        end
+        if not target and result == "died" then fallback = predicted_kill(profile,damage,weakspot,attack_type) end
         for i, e in ipairs(C.expected) do
             if (e.target == target or i == fallback) and e.profile == profile.name and e.category == attack_type then
                 table.remove(C.expected, i)
@@ -369,10 +365,7 @@ return function(mod,api,C,deps)
                 if not a then return end
                 a.remaining = a.remaining - 1
                 a.last_report = C.clock
-
-                C.last_melee_reports=C.last_melee_reports or setmetatable({},{__mode="k"}); if target then C.last_melee_reports[target]={profile=profile.name,damage=damage,clock=C.clock} end
-                local reported_distance;local own=local_unit();if target and own and Unit.alive(target)and Unit.alive(own)then reported_distance=Vector3.distance(Unit.world_position(own,1),Unit.world_position(target,1))end
-                Measurements.confirm(e.measurement,damage,result=="died",reported_distance,measurement and measurement.useful,a.measurement,weakspot,distance_counted)
+                Measurements.confirm(e.measurement,damage,result=="died",reported_distance,measurement and measurement.useful,a.measurement)
                 C.event_id = (C.event_id or 0) + 1
                 api.tracker():hit(e.id, {is_explosion=e.category=="explosion",calculated_damage=e.general_damage,health_before=e.general_health,event_id = C.event_id, origin = "player_attack", damage = damage, target_id = tostring(e.target),
                     killed = result == "died", headshot = e.headshot, cleave=e.cleave, armour=e.armour,enemy=enemy_display(breed(e.target),e.target),
@@ -403,27 +396,28 @@ return function(mod,api,C,deps)
             local armour=blast and Armor.armor_type(target,b,"center_mass","explosion") or "unknown"
             api.tracker():hit(id,{is_explosion=blast,event_id=C.event_id,origin="player_attack",target_id=tostring(target),damage=damage,
                 armour=armour,enemy=enemy_display(b,target), killed=result=="died",headshot=attack_type~="explosion" and weakspot and not tags.monster and not tags.captain,
-                boss_id=(b.is_boss or tags.monster or tags.captain) and tostring(target) or nil,
+                boss_id=BossIdentity.is_boss(b) and tostring(target) or nil,
                 boss_max_health=health and health:max_health() or nil})
             return a.context,armour
         end
 
     end
+    -- an attack leaves one way: measured, settled with the tracker, and nothing left keyed on its id
+    local function drop(id,a,censored)
+        if censored then api.tracker():cancel(id)else api.tracker():resolve(id)end
+        C.attacks[id]=nil
+        if a.unit then C.projectiles[a.unit]=nil end
+        for i = #C.expected, 1, -1 do if C.expected[i].id == id then table.remove(C.expected, i) end end
+    end
     local function drain_attacks()
             for id, a in pairs(C.attacks) do
                 if a.projectile and a.destroyed_at and C.clock - math.max(a.destroyed_at,a.last_report or 0) >= 1 then
-                    if a.ambiguous then
-                        Measurements.close_attack(a.measurement,true);api.tracker():cancel(id);C.attacks[id]=nil
-                        if a.unit then C.projectiles[a.unit]=nil end
-                    else close_attack(id) end
+                    if a.ambiguous then drop(id,a,true)else close_attack(id) end
                 end
                 if C.attacks[id] and a.closed and (a.queues or 0)==0 and a.remaining == 0 and C.clock - a.closed_at >= 0.1 then
-                    Measurements.close_attack(a.measurement,false);api.tracker():resolve(id); C.attacks[id] = nil;
-                    if a.unit then C.projectiles[a.unit]=nil end
+                    drop(id,a,false)
                 elseif C.attacks[id] and C.clock - a.start > (a.projectile and 30 or 8) then
-                    Measurements.close_attack(a.measurement,true);api.tracker():cancel(id); C.attacks[id] = nil;
-                    if a.unit then C.projectiles[a.unit]=nil end
-                    for i = #C.expected, 1, -1 do if C.expected[i].id == id then table.remove(C.expected, i) end end
+                    drop(id,a,true)
                 end
             end
     end
@@ -432,5 +426,6 @@ return function(mod,api,C,deps)
         action_ids=setmetatable({},{__mode="k"})
         scope=nil
     end
-    return {dot_report=dot_report,dps_report=dps_report,pack=pack,drain_attacks=drain_attacks,match_report=match_report,reset=reset}
+    return {dot_report=dot_report,dps_report=dps_report,pack=pack,drain_attacks=drain_attacks,match_report=match_report,reset=reset,
+        predicted_kill=predicted_kill,forget=function(unit)if unit then lit[unit]=nil end end}
 end

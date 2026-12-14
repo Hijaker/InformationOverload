@@ -20,6 +20,7 @@ return function(observer,engine,maths,own,active,mod,native_budgets)
   local data=action._unit_data_extension or ScriptUnit.has_extension(action._player_unit,'unit_data_system')
   return not (data and data.is_resimulating)
  end
+ local function guarded(action)local value=safe('wanted',wanted,action);return value==true end
  local function close(action)
   local s=states[action];states[action]=nil
   if s and s.epoch==engine.cleave_epoch()and wanted(action)then
@@ -28,8 +29,8 @@ return function(observer,engine,maths,own,active,mod,native_budgets)
  end
  observer:wrap('ActionSweep','start',function(func,action,...)
   states[action]=nil
-  if not wanted(action)then return func(action,...)end
-  states[action]={budgets={},reference=maths.new(),epoch=engine.cleave_epoch()}
+  if not guarded(action)then return func(action,...)end
+  states[action]=safe('start',function()return {budgets={},reference=maths.new(),epoch=engine.cleave_epoch()}end)
   local result=pack(pcall(func,action,...))
   if not result[1]then states[action]=nil;error(result[2],0)end
   return unpack(result,2,result.n)
@@ -42,29 +43,32 @@ return function(observer,engine,maths,own,active,mod,native_budgets)
  end)
  observer:wrap('ActionSweep','_calculate_max_hit_mass',function(func,action,profile,...)
   local s=states[action]
-  if not s or not wanted(action)then return func(action,profile,...)end
+  if not s or not guarded(action)then return func(action,profile,...)end
   local previous=calculation;local c={profile=profile};calculation=c
   local result=pack(pcall(func,action,profile,...));calculation=previous
   if not result[1]then error(result[2],0)end
   local power,charge,critical=...
-  if result[2]==math.huge and action._auto_completed and engine.cleave_unstoppable_wants()and action._buff_extension:has_keyword('fully_charged_attacks_infinite_cleave')and not action._buff_extension:has_keyword('melee_infinite_cleave')and not action._buff_extension:has_keyword('melee_infinite_cleave_critical_strike')then
-   local owners=safe('infinite ownership',engine.cleave_unstoppable_owners,action._buff_extension,(action._inventory_component or {}).wielded_slot)
-   local any=false;for _,owned in pairs(owners or {})do if owned==true then any=true end end
-   if any then
-    local old=calculation;calculation=c
-    local recovered,ok=safe('finite budget reference',function()
-     local lerps=DamageProfile.lerp_values(profile,own())
-     local a,b=DamageProfile.max_hit_mass(profile,power,charge,lerps,critical,own(),'melee')
-     return {attack=a,impact=b,owners=owners}
-    end)
-    calculation=old
-    if ok then c.recovered=recovered end
+  safe('infinite budget',function()
+   if result[2]==math.huge and action._auto_completed and engine.cleave_unstoppable_wants()and action._buff_extension:has_keyword('fully_charged_attacks_infinite_cleave')and not action._buff_extension:has_keyword('melee_infinite_cleave')and not action._buff_extension:has_keyword('melee_infinite_cleave_critical_strike')then
+    local owners=safe('infinite ownership',engine.cleave_unstoppable_owners,action._buff_extension,(action._inventory_component or {}).wielded_slot)
+    local any=false;for _,owned in pairs(owners or {})do if owned==true then any=true end end
+    if any then
+     local old=calculation;calculation=c
+     local recovered,ok=safe('finite budget reference',function()
+      local lerps=DamageProfile.lerp_values(profile,own())
+      local a,b=DamageProfile.max_hit_mass(profile,power,charge,lerps,critical,own(),'melee')
+      return {attack=a,impact=b,owners=owners}
+     end)
+     calculation=old
+     if ok then c.recovered=recovered end
+    end
    end
-  end
-  if result[2]==math.huge and c.uncapped and type(c.uncapped.attack)=='number'and type(c.uncapped.impact)=='number'and native_budgets then
-   local owners=safe('critical ownership',engine.manstopper_owners,action._buff_extension,(action._inventory_component or {}).wielded_slot,critical,'melee')
-   c.recovered={attack=c.uncapped.attack,impact=c.uncapped.impact,owners=owners or {}}
-  end
+   -- man-stopper on a ranged-slot melee crit; a reference recovered above is kept
+   if not c.recovered and result[2]==math.huge and c.uncapped and type(c.uncapped.attack)=='number'and type(c.uncapped.impact)=='number'and native_budgets then
+    local owners=safe('critical ownership',engine.manstopper_owners,action._buff_extension,(action._inventory_component or {}).wielded_slot,critical,'melee')
+    c.recovered={attack=c.uncapped.attack,impact=c.uncapped.impact,owners=owners or {}}
+   end
+  end)
   safe('budget',function()
    local limits={}
    if c.recovered then
@@ -107,38 +111,40 @@ return function(observer,engine,maths,own,active,mod,native_budgets)
  end)
  observer:wrap(HitMass,'target_hit_mass',function(func,attacker,target,weak,critical,kind,...)
   local c=contact
-  if not c or c.mass_read or target~=c.target or attacker~=own()or kind~='melee'or not(engine.cleave_cost_wants()or engine.cleave_bypass_wants()or engine.cleave_unstoppable_wants()or engine.cleave_refund_wants())then return func(attacker,target,weak,critical,kind,...)end
+  if not c or c.mass_read or target~=c.target or attacker~=own()or kind~='melee'or not safe('mass wants',function()return engine.cleave_cost_wants()or engine.cleave_bypass_wants()or engine.cleave_unstoppable_wants()or engine.cleave_refund_wants()end)then return func(attacker,target,weak,critical,kind,...)end
   local result=pack(func(attacker,target,weak,critical,kind,...));c.mass_read=true
-  c.mass_factors=safe('mass factors',engine.cleave_factors)
-  if engine.cleave_refund_wants()then
-   c.refund_owners=safe('refund ownership',engine.cleave_refund_owners,c.action._buff_extension,(c.action._inventory_component or {}).wielded_slot)
-   safe('pre-refund mass',function()
-    local settings=c.settings or {};local armor=Armor.armor_type(target,c.breed,c.zone,'melee')
-    c.refund_cost=result[1]*((settings.action_armor_hit_mass_mod or {})[armor]or 1)
-    local ext=c.action._buff_extension
-    local ignore=critical and ext:has_keyword('ignore_armor_aborts_attack_critical_strike')or ext:has_keyword('ignore_armor_aborts_attack')or ext:has_keyword('use_reduced_hit_mass')or settings.ignore_armor_aborts_attack
-    local ragdoll=Health.is_ragdolled(target)
-    c.refund_stop=c.enemy and not ragdoll and ((not ignore and Armor.aborts_attack(target,c.breed,c.zone))or maths.breed_stop(settings,c.action._weapon_action_component.special_active_at_start,c.breed))or false
-   end)
-  end
-  if engine.cleave_unstoppable_wants()then
-   c.unstoppable=safe('unstoppable ownership',engine.cleave_unstoppable_owners,c.action._buff_extension,(c.action._inventory_component or {}).wielded_slot)
-   c.unstoppable_ignore=c.action._buff_extension:has_keyword('ignore_armor_aborts_attack')==true
-  end
-  if engine.cleave_bypass_wants()or engine.cleave_unstoppable_wants()then
-   c.bypasses=safe('bypass ownership',engine.cleave_bypasses,c.action._buff_extension,critical,(c.action._inventory_component or {}).wielded_slot)
-   local needs_armour=false;for _,owned in pairs(c.unstoppable or {})do if owned==true and c.unstoppable_ignore then needs_armour=true end end
-   for _,remove in pairs(c.bypasses or {})do if remove==true then needs_armour=true end end
-   if needs_armour then
-    if Health.is_ragdolled(target)then c.armor_stop=false
-    else c.armor_stop=safe('reference armour',Armor.aborts_attack,target,c.breed,c.zone)end
+  safe('mass read',function()
+   c.mass_factors=safe('mass factors',engine.cleave_factors)
+   if engine.cleave_refund_wants()then
+    c.refund_owners=safe('refund ownership',engine.cleave_refund_owners,c.action._buff_extension,(c.action._inventory_component or {}).wielded_slot)
+    safe('pre-refund mass',function()
+     local settings=c.settings or {};local armor=Armor.armor_type(target,c.breed,c.zone,'melee')
+     c.refund_cost=result[1]*((settings.action_armor_hit_mass_mod or {})[armor]or 1)
+     local ext=c.action._buff_extension
+     local ignore=critical and ext:has_keyword('ignore_armor_aborts_attack_critical_strike')or ext:has_keyword('ignore_armor_aborts_attack')or ext:has_keyword('use_reduced_hit_mass')or settings.ignore_armor_aborts_attack
+     local ragdoll=Health.is_ragdolled(target)
+     c.refund_stop=c.enemy and not ragdoll and ((not ignore and Armor.aborts_attack(target,c.breed,c.zone))or maths.breed_stop(settings,c.action._weapon_action_component.special_active_at_start,c.breed))or false
+    end)
    end
-  end
+   if engine.cleave_unstoppable_wants()then
+    c.unstoppable=safe('unstoppable ownership',engine.cleave_unstoppable_owners,c.action._buff_extension,(c.action._inventory_component or {}).wielded_slot)
+    c.unstoppable_ignore=c.action._buff_extension:has_keyword('ignore_armor_aborts_attack')==true
+   end
+   if engine.cleave_bypass_wants()or engine.cleave_unstoppable_wants()then
+    c.bypasses=safe('bypass ownership',engine.cleave_bypasses,c.action._buff_extension,critical,(c.action._inventory_component or {}).wielded_slot)
+    local needs_armour=false;for _,owned in pairs(c.unstoppable or {})do if owned==true and c.unstoppable_ignore then needs_armour=true end end
+    for _,remove in pairs(c.bypasses or {})do if remove==true then needs_armour=true end end
+    if needs_armour then
+     if Health.is_ragdolled(target)then c.armor_stop=false
+     else c.armor_stop=safe('reference armour',Armor.aborts_attack,target,c.breed,c.zone)end
+    end
+   end
+  end)
   return unpack(result,1,result.n)
  end)
  observer:wrap('ActionSweep','_process_hit',function(func,action,t,target,...)
   local s=states[action]
-  if not s or s.epoch~=engine.cleave_epoch()or not wanted(action)then states[action]=nil;return func(action,t,target,...)end
+  if not s or not guarded(action)or not safe('epoch',function()return s.epoch==engine.cleave_epoch()end)then states[action]=nil;return func(action,t,target,...)end
   if s.reference.invalid then return func(action,t,target,...)end
   local zone=select(6,...);local settings=select(3,...)
   local c=safe('contact input',function()

@@ -1,6 +1,7 @@
 -- Information Overload: a Strike Team tile's Assignment posted to the Strike Team chat as one message: whose it is, the rank, the map and its enemies (Scabs, Dregs or Mixed) in
 -- white, then its modifiers, each in its own colour, or all in the Havoc screen's modifier yellow where the colours would not fit
 local P={}
+local plain=get_mod("information_overload"):io_dofile("InformationOverload/scripts/mods/InformationOverload/display_name").plain
 -- the longest message the Strike Team chat delivers: 320 arrived and 325 was dropped without a word (tested 17 Nov 2026; the chat box
 -- caps typing at 200); a longer post goes as the Assignment, then the modifiers, each within it, colour tags counted
 P.LIMIT=320
@@ -19,19 +20,17 @@ local function own(title)local k=title:lower():gsub("^the ","");local c=OWN[k];r
 local THEMES={darkness_01=true,darkness_hunting_grounds_01=true,ventilation_purge_01=true,ventilation_purge_with_snipers_01=true,toxic_gas_01=true,toxic_gas_cultist_grenadier=true}
 local FADING={mutator_increased_difficulty=true,mutator_highest_difficulty=true}
 local function tier(id)return FADING[id]and 2 or THEMES[id]and 0 or 1 end
--- words as plain text, since the chat reads {# as the game's markup
-local function plain(s)s=tostring(s or "");while s:find("{#",1,true)do s=s:gsub("{#","{")end;return s end
 -- characters as the game counts them
 local function chars(s)return select(2,s:gsub("[^\128-\191]",""))end
 P.chars=chars
-local function join(t,sep)local o={};for _,v in ipairs(t)do if v~=nil and v~=""then o[#o+1]=tostring(v)end end;return table.concat(o,sep)end
+local function join(t,sep)local o={};for i=1,table.maxn(t)do local v=t[i];if v~=nil and v~=""then o[#o+1]=tostring(v)end end;return table.concat(o,sep)end
 -- a tile's player as the Havoc model has them, with the Assignment the tile shows: one message, or past the limit the Assignment line
 -- and then the modifiers over as many messages as they need; nil with no Assignment
 function P.messages(p)
  local a=type(p)=="table"and p.a;if type(a)~="table"then return nil end
- local who=plain(p.who);if who:find("^%s*$")then who="Teammate"end
- local head=(p.me and "My"or who.."'s").." Assignment: "..join({a.rank and "Havoc "..a.rank,plain(a.name~=""and a.name or a.base),a.faction and plain(a.faction)}," · ").."."
- local list={};for i,m in ipairs(a.mods or {})do if not FADING[m.id]then list[#list+1]={tier(m.id),m.id or "",i,plain(m.title)}end end
+ local who=plain(tostring(p.who or ""));if who==""then who="Teammate"end
+ local head=(p.me and "My"or who.."'s").." Assignment: "..join({a.rank and "Havoc "..a.rank,plain(tostring((a.name~=""and a.name or a.base)or "")),a.faction and plain(tostring(a.faction))}," · ").."."
+ local list={};for i,m in ipairs(a.mods or {})do if not FADING[m.id]then list[#list+1]={tier(m.id),m.id or "",i,plain(tostring(m.title or ""))}end end
  table.sort(list,function(x,y)if x[1]~=y[1]then return x[1]<y[1]end;if x[2]~=y[2]then return x[2]<y[2]end;return x[3]<y[3]end)
  local out={head};if #list==0 then return out end
  local all={};for _,m in ipairs(list)do if m[4]~=""then all[#all+1]=m[4]end end

@@ -17,6 +17,8 @@ return function(mod,on)
  local function due(now)if P.merge then return true end;local m=minutes();if m==0 then return false end;return m<=1 or now-(P.opened or now)>=60*m end
  local function game_state(name)local ok,s=pcall(require,"scripts/game_states/game/"..name);return ok and s or nil end
  local SGS
+ -- whole seconds left on the longer count, rounded up as the game's own count is, or nil when that count is not shown
+ local function left()local m=minutes();if not (m>1 and on()and P.opened and not P.done and not P.merge)then return nil end;return math.ceil(math.max(0,60*m-(os.clock()-P.opened)))end
  local function let_go(p,now)
   P.pending,P.dropped,P.release,P.done=nil,nil,nil,true
   -- dropped to character select, which is skipped if it comes within the next minute and a half
@@ -46,25 +48,30 @@ return function(mod,on)
  end)
  -- while held, Continue by its key or a click lets it go rather than leaving the mission; cards still playing are skipped through as ever
  function H.end_view(EndView)
+  local function vote(view)P.merge=view._stay_in_party=="yes"or nil end
   -- the Continue button counts down the minutes set from the end screen opening, not the game's one, and shows no count at 0
   -- the player's own vote to merge, read as the buttons and the vote update each frame, as it can be cast and taken back while the vote is up;
   -- read here, not in a hook on the view's update, which screen_endscreen holds
   mod:hook(EndView,"_update_buttons",function(func,self,...)
-   P.merge=self._stay_in_party=="yes"or nil
+   vote(self)
    local m=minutes();local w=self._widgets_by_name and self._widgets_by_name.continue_button;local c=w and w.content
    if not (c and on()and m~=1 and P.opened and not P.done and not P.merge)then return func(self,...)end
-   local was=c.time;c.time=m>1 and math.max(0,60*m-(os.clock()-P.opened))or nil
+   local was=c.time;c.time=left();self.io_hold_second=c.time
    local ok,err=pcall(func,self,...);c.time=was;if not ok then error(err,0)end
   end)
+  -- the game redraws the button only when its own minute's count changes, which stops at 0, so a longer count is redrawn here each second
+  mod:hook_safe(EndView,"_update_continue_button_time",function(self)
+   local s=left();if s and self.io_hold_second~=s then self:_update_buttons()end
+  end)
   -- once the server has moved on during a hold the merge vote fades as a finished one does, and a press on it does nothing
-  local function moot()return on()and (P.pending~=nil or P.dropped~=nil)end
+  local function moot()return on()and holding()end
   mod:hook(EndView,"_update_voting_button_visibility",function(func,self,...)
-   P.merge=self._stay_in_party=="yes"or nil
+   vote(self)
    if not moot()then return func(self,...)end
    local was=self._stay_in_party_voting_active;self._stay_in_party_voting_active=false
    local ok,err=pcall(func,self,...);self._stay_in_party_voting_active=was;if not ok then error(err,0)end
   end)
-  mod:hook(EndView,"_cb_on_stay_in_party_pressed",function(func,self,...)if moot()then return end;func(self,...);P.merge=self._stay_in_party=="yes"or nil end)
+  mod:hook(EndView,"_cb_on_stay_in_party_pressed",function(func,self,...)if moot()then return end;func(self,...);vote(self)end)
   mod:hook(EndView,"_trigger_current_presentation_skip",function(func,self,...)
    if holding()and self._summary_finished~=false then P.release=true;return end
    return func(self,...)

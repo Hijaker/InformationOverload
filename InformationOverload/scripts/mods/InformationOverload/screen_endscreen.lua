@@ -8,15 +8,15 @@ return function(mod,api,collectors)
   {key="endscreen_debrief",label="Mission Debrief",help="Hover the time and records, or press Y (Triangle) on a controller, for the mission's records, kills, damage and how it compares with your others.",kind="toggle",default=true},
   {key="endscreen_debrief_auto",label="Open Debrief Automatically",help="Opens the debrief by itself when the end screen comes up.",kind="toggle",default=false},
   {key="endscreen_mission_clock",label="Minute By Minute",picture="clock",help="A bar for each minute of the mission across the debrief, with each death marked at the time it happened. Off, downs and deaths show on two lanes in the debrief instead.",kind="toggle",default=true},
+  {key="hide_mission_rating",label="Remove Game's Mission Rating",help="Hides the thumbs up and down on the end screen that ask you to rate the mission.",kind="toggle",default=true},
   {key="hide_game_scoreboard",label="Remove Game's Scoreboard",help="Remove the game's own end of mission scoreboard and prompt.",kind="toggle",default=true},
  }}
  local defaults={};for _,r in ipairs(M.rows)do defaults[r.key]=r.default end
  local function on()return mod:is_enabled()and mod:get("screen_endscreen")~=false end
- -- Prolong End Screen keeps its own keys and is drawn under the rows on the tab by Settings, as Remove Game's Mission Rating is
+ -- Prolong End Screen keeps its own keys and is drawn under the rows on the tab by Settings
  local Hold=mod:io_dofile(base.."end_screen_hold")(mod,on)
  M.KEEP,M.keep_minutes=Hold.KEEP,Hold.minutes
  local function row(key)local v=mod:get(key);if v==nil then return defaults[key]end;return v==true end
- -- Remove Game's Mission Rating keeps its own key and is drawn under the rows on the tab by Settings, so it is not one of them
  -- Remove Game's Mission Rating is on unless switched off; its key is new, so an older saved "off" does not hold it back
  local function hide_rating()return on()and mod:get("hide_mission_rating")~=false end
  -- Remove Game's Scoreboard is one setting shown in both Scoreboard and End Screen, on unless switched off, and holds while either of them is on
@@ -26,18 +26,17 @@ return function(mod,api,collectors)
  local function basis()local o=mod.io_display_options and mod.io_display_options()or {};return o.boss_map_timing and "boss"or "victory"end
  -- what a saved run broke: a first or faster clear of its map on its patch, then each Dossier best of its mode it beat; the second list is its class's alone
  function M.broken(tracker,run,how)return debrief().broken(tracker,run,how)end
- function M.records(tracker,run,how)return #(M.broken(tracker,run,how))end
  -- worked out once a mission, and again only if the history or the timing and overkill settings move while the end screen is up
  local shown
  local function summary(f,sb)
   local d=f.tracker and f.tracker.data or {};local o=mod.io_display_options and mod.io_display_options()or {};local seq,n,rev=d.run_sequence,#(d.run_history or {}),tostring(d.history_policy_revision)..":"..tostring(mod.io_times_revision)..":"..basis()..":"..tostring(o.includes_overkill==true)
   if shown and shown.m==f.m and shown.seq==seq and shown.n==n and shown.rev==rev then return shown end
-  -- a run saved after the end screen first drew is looked for again
-  if shown and shown.m==f.m and f.run==false then f.run=nil end
   local run=sb.saved_run(f);local s={m=f.m,seq=seq,n=n,rev=rev,run=run,list={},cls={}}
   if run then s.list,s.cls=M.broken(f.tracker,run,basis())end
   shown=s;return s
  end
+ -- the mission's length as its saved card measures it, on the basis Settings has now; the scoreboard's for a mission with no time of its own
+ local function seconds(f,sb,s)return Times.card_seconds(s and s.run or f.m,basis(),sb.final_seconds(f))end
  local Renderer=require("scripts/managers/ui/ui_renderer")
  local ALIGN
  local LAB,HI,SHADE={255,164,186,167},{255,218,231,216},{242,0,0,0}
@@ -98,17 +97,20 @@ return function(mod,api,collectors)
  -- the squad's damage and kill tables and the mission clock's minutes
  local function card_model(f,sb,s)
   if s.card then return s.card end
-  local D=debrief();local secs=sb.final_seconds(f)
-  if not s.model then s.model=D.model(f.tracker,f.m,s.run,secs,basis(),s.list,s.cls)
+  local D=debrief();local secs=seconds(f,sb,s)
+  if not s.model then s.model=D.model(f.tracker,f.m,s.run,basis(),s.list,s.cls)
    -- a solo run's id counts in the solo history, and the panel opens runs of the dashboard's, so it gets no Full History
    if f.tracker~=(api.dashboard_tracker and api.dashboard_tracker())then s.model.run_id=nil end
   end
   Model=Model or mod:io_dofile(base.."endscreen_card_model")
+  -- the squad's tables the held scoreboard chose, so the plates and the card are read from the same mission
   local live=sb.live and sb.live();local run=s.run;local team,party
-  if collectors and collectors.live_squad then team,party=collectors:live_squad(f.m)end
-  if run and run.merged_segment_ids then team,party=mod:io_dofile(base.."team_damage").from_run(run),run.party_records end
+  if sb.final_tables then team,party=sb.final_tables(f)end
+  -- a rejoin merged through the Mourningstar holds its part before the rejoin only in its saved run
+  if not team and run and run.merged_segment_ids then team,party=mod:io_dofile(base.."team_damage").from_run(run),run.party_records end
+  if not team and collectors and collectors.live_squad then team,party=collectors:live_squad(f.m)end
   local dt=api.dashboard_tracker and api.dashboard_tracker();local counts=dt and dt.incident_counts and dt.incident_counts(run or f.m)or {}
-  s.card=Model.model(f.tracker,f,run,s.model,live and live.squad or {},team,party,secs,Times.backend(run or f.m)~=nil,counts)
+  s.card=Model.model(f.tracker,f,run,s.model,live and live.squad or {},team,party,secs,counts)
   return s.card
  end
  -- laid out again only when the selected operative, Minute By Minute, the screen's height or the squad average changes; the hovered minute or marker
@@ -186,23 +188,6 @@ return function(mod,api,collectors)
   put(renderer,M.TIP_SAY,16,x+16+s+14,y+h/2-17,HI,a,k,"proxima_nova_medium",205)
  end
  -- the hint beside the records, the hover and clicks, and the card while it is open
- -- Boss Damage against your average: what each earlier match at this difficulty keeps on its line or the Mourningstar read ahead, and only
- -- for one it has not reached, what its file holds, one file a frame; once all are in the row gets its average and the card is laid out again
- local Warm
- local function boss_step(s)
-  local b=s.boss
-  if not b then if not (s.model and s.card)then return end;b={list=s.model.before or {},i=1,sum=0,n=0};s.boss=b end
-  if b.done then return end
-  Warm=Warm or mod:io_dofile(base.."warm_parts")
-  local read=false
-  while b.i<=#b.list do local run=b.list[b.i];local w=Warm.boss_of(run)
-   if not w then if read then return end;read=true;w=Warm.read_boss(run)end
-   if type(w.mine)=="number"then b.sum,b.n=b.sum+w.mine,b.n+1 end;b.i=b.i+1
-  end
-  b.done=true
-  local me=s.card.squad[1]
-  if b.n>0 and me then for i,r in ipairs(s.card.avg.rows)do if r.l=="Boss Damage"then s.card.avg.rows[i]=card_mod().avgRow("Boss Damage",me.boss,b.sum/b.n,true,false)end end;s.lay=nil end
- end
  -- a controller's button as the game writes it in its own hints, from its View action's alias, looked up again twice a second
  local IU,glyphs,glyphs_at=nil,{},-1
  local NAMES={hotkey_menu_special_2="Y",back="B",navigate_left="Left",navigate_right="Right",navigate_up="Up"}
@@ -230,7 +215,8 @@ return function(mod,api,collectors)
  local faceless
  local function talk(view,renderer,f,sb,s,input,t,a,k,sw,sh,hx,hy)
   local lay=layout(view,f,sb,s,sh)
-  if not s.boss or not s.boss.done then local ok=pcall(boss_step,s);if not ok then s.boss={done=true}end;lay=layout(view,f,sb,s,sh)end
+  -- Boss Damage's average reads one match file a frame; once it is in, or fails, the card is laid out again
+  local _,fresh=Model.boss_average(s.card,1);if fresh then s.lay=nil;lay=layout(view,f,sb,s,sh)end
   -- with a controller in use a mouse left resting on the bar opens nothing, and the tip, which only a hover puts away, is left off
   local ui=Managers.ui;local pad=ui and ui.using_cursor_navigation and not ui:using_cursor_navigation()
   local inv=1/k;local cur=input_get(input,"cursor");if pad then cur=nil end;local cx,cy=cur and cur[1]*inv,cur and cur[2]*inv
@@ -247,7 +233,6 @@ return function(mod,api,collectors)
    end
   end
   -- the held or tapped-on scoreboard is drawn in this pass far under the card, so while it shows the card, its dim and the tip step aside and keep their state
-  -- a faulted board draws nothing, so it no longer holds the card aside
   local held=sb.end_board_shown~=nil and sb.end_board_shown()
   if held then where=nil end
   local press=input_get(input,"left_pressed")==true
@@ -289,8 +274,8 @@ return function(mod,api,collectors)
   if not ALIGN then local v=Gui.VerticalAlignCenter;ALIGN={left={horizontal_alignment=Gui.HorizontalAlignLeft,vertical_alignment=v},right={horizontal_alignment=Gui.HorizontalAlignRight,vertical_alignment=v},center={horizontal_alignment=Gui.HorizontalAlignCenter,vertical_alignment=v}}end
   local count=s and #s.list or 0;local hx,hy=x,sh-43
   -- a mission picked up after a mods reload, or joined late before the server's clock reached it, shows how long it was tracked, with a + for at least
-  if times then local seconds=sb.final_seconds(f);local least=not seconds and sb.tracked_seconds and sb.tracked_seconds(f)
-   if seconds or least then local y=sh-75;put(renderer,"Mission Time:",18,x,y,LAB,a,k);put(renderer,(seconds and Times.backend(s and s.run or f.m)and Times.format(seconds)or sb.S.clock(seconds or least))..(seconds and ""or "+"),24,x+width(view,"Mission Time:",18,widths)+7,y-2,HI,a,k)end
+  if times then local secs=seconds(f,sb,s);local least=not secs and sb.tracked_seconds and sb.tracked_seconds(f)
+   if secs or least then local y=sh-75;put(renderer,"Mission Time:",18,x,y,LAB,a,k);put(renderer,(secs and Times.backend(s and s.run or f.m)and Times.format(secs)or sb.S.clock(secs or least))..(secs and ""or "+"),24,x+width(view,"Mission Time:",18,widths)+7,y-2,HI,a,k)end
    if count>0 then local n=tostring(count);local word=count==1 and "Record"or "Records";local y=sh-43
     put(renderer,n,18,x,y-1,HI,a,k);put(renderer,word,16,x+width(view,n,18,widths)+5,y,LAB,a,k);hx=x+width(view,n,18,widths)+5+width(view,word,16,widths)+25
    end

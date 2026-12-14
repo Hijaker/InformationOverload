@@ -24,9 +24,9 @@ end
 return function(view,cv,popup)
  local tracker=view:_tracker();local m=view.model
  if not tracker or not m or m.empty then view:_card(cv,D.left,D.row2,D.width,92,"No Missions Recorded Yet");return end
- view:_scope(cv,popup,m,nil,true)
+ view:_scope(cv,popup,m,true,true)
  local s=view.scope
- local list,tracked=P.friends(tracker,s.patch,s.mode)
+ local list,tracked=P.friends(tracker,s.patch,s.mode,s.all_patches)
  if #list==0 then view.io_crumbs={{"Friends"}};empty(view,cv,tracked);return end
  local f=list[1];for _,x in ipairs(list)do if x.id==view.io_friend then f=x end end;view.io_friend=f.id
  view.io_crumbs={{"Friends",f~=list[1]and function()view.io_friend=list[1].id end or nil},{f.name}}

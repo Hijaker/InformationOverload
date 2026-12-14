@@ -5,10 +5,11 @@ local D=mod:io_dofile(base.."io_view_definitions")
 local Overview=mod:io_dofile(base.."io_overview")
 local K=mod:io_dofile(base.."io_data_career")
 local X=mod:io_dofile(base.."io_class_tabs")
+local BuildHistory=mod:io_dofile(base.."io_build_history")
 local RD=mod:io_dofile(base.."io_records_damage")
-local C,DASH,commas=D.c,K.dash,Overview.commas
+local C,DASH=D.c,K.dash
 local TABS={{"overview","Overview"},{"damage","Damage"},{"streaks","Streaks"}}
-local MORE={{"blitz","Blitz",2},{"pbb","PBB"},{"blo","BLO"},{"cw","Crystalline Will"}}
+local MORE={{"blitz","Blitz"},{"pbb","PBB"},{"blo","BLO"},{"cw","Crystalline Will"}}
 local L,R,W=D.left,D.col2,D.col
 local function linked(view,list)local out={};for _,r in ipairs(list)do out[#out+1]={r[1],r[2],fn=r.run and K.open_run(view,r.run)or nil}end;return out end
 local function chart(view,cv,y,name,mode,bars)
@@ -31,7 +32,7 @@ local function chart(view,cv,y,name,mode,bars)
  cv:text("Bar Height: Your Damage",lx2+19+view:_w("Loss",14)+16,ky,300,18,14,C.label)
 end
 local function overview(view,cv,tracker,cls,name)
- local m=K.class_overview(tracker,view.scope,cls)
+ local m=K.kept(view,tracker,"overview|"..cls,function()return K.class_overview(tracker,view.scope,cls)end)
  local mode=Overview.mode_names[view.scope.mode]or DASH;local y=D.sheet
  if #m.bars>0 then chart(view,cv,y,name,mode,m.bars);y=y+231 end
  local col={y,y}
@@ -46,7 +47,8 @@ local function overview(view,cv,tracker,cls,name)
 end
 -- the Damage tab: the Records page's cards for this one class, its three biggest hits side by side with their best against each armour
 local function damage(view,cv,popup,tracker,cls)
- local rows=RD.rows_of(tracker,view.scope,cls);local dets=RD.details(rows,cls);local opts={}
+ local all=view.scope.all_patches
+ local rows=RD.rows_of(tracker,view.scope,cls,all);local dets=RD.details(rows,cls);local opts={}
  for _,d in ipairs(dets)do opts[#opts+1]={value=d[1],label=d[2]}end
  local det,label="overall","Overall";for _,d in ipairs(dets)do if d[1]==view.io_cls_det then det,label=d[1],d[2]end end
  K.dropdown(view,cv,popup,"io_cdet",D.right-280,D.row2,280,"Detail:",label,det,opts,function(v)view.io_cls_det=v;if view.scroll then view.scroll[view.page]=0 end end)
@@ -54,22 +56,22 @@ local function damage(view,cv,popup,tracker,cls)
 end
 -- the extra tabs' figures, kept until the model is rebuilt or the scope or class changes
 local function extras(view,tracker,cls)
- local s,c=view.scope,view.io_cls_x
- if c and c.model==view.model and c.patch==s.patch and c.mode==s.mode and c.cls==cls then return c.x end
- local ok,x=pcall(X.build,tracker,s.patch,s.mode,cls);if not ok then mod:error("I/O class tabs: %s",tostring(x));x={}end
- view.io_cls_x={model=view.model,patch=s.patch,mode=s.mode,cls=cls,x=x};return x
+ local s,c=view.scope,view.io_cls_x;local all=s.all_patches==true
+ if c and c.model==view.model and c.patch==s.patch and c.all==all and c.mode==s.mode and c.cls==cls then return c.x end
+ local ok,x=pcall(X.build,tracker,s.patch,s.mode,cls,all);if not ok then mod:error("I/O class tabs: %s",tostring(x));x={}end
+ view.io_cls_x={model=view.model,patch=s.patch,all=all,mode=s.mode,cls=cls,x=x};return x
 end
 local DRAW={}
 function DRAW.blitz(view,cv,list)
  local hit,kills=false,false;for _,b in ipairs(list)do hit=hit or b.hit~=nil;kills=kills or b.game~=nil or b.total~=nil end
  local keys={};if hit then keys[#keys+1]={"hit","Biggest Explosion"}end;if kills then keys[#keys+1]={"game","Most Kills In A Mission"};keys[#keys+1]={"total","Total Kills"}end
  local edges,cols,rows={760,1020,D.right-10},{{"Blitz"}},{};for i,k in ipairs(keys)do cols[i+1]={k[2],edges[3-#keys+i]}end
- for _,b in ipairs(list)do local r={b.label,fn=b.run and K.open_run(view,b.run)or nil};for i,k in ipairs(keys)do r[i+1]=b[k[1]]and commas(b[k[1]])or nil end;rows[#rows+1]=r end
+ for _,b in ipairs(list)do local r={b.label,fn=b.run and K.open_run(view,b.run)or nil};for i,k in ipairs(keys)do r[i+1]=b[k[1]]and X.tag(b[k[1]],b[k[1].."_at"])or nil end;rows[#rows+1]=r end
  K.table(view,cv,D.left,D.sheet,D.width,cols,rows)
 end
 function DRAW.pbb(view,cv,p)
- local top=p.value and {{"Most Ammo Returned In A Mission, Any Weapon",commas(p.value),fn=p.run and K.open_run(view,p.run)or nil}}or {}
- local rows={};for _,w in ipairs(p.list)do rows[#rows+1]={K.fit(view,w.label,16,700),w.value and commas(w.value)or nil,fn=w.run and K.open_run(view,w.run)or nil}end
+ local top=p.value and {{"Most Ammo Returned In A Mission, Any Weapon",X.tag(p.value,p.at),fn=p.run and K.open_run(view,p.run)or nil}}or {}
+ local rows={};for _,w in ipairs(p.list)do rows[#rows+1]={D.fit(view,w.label,16,700),w.value and X.tag(w.value,w.at)or nil,fn=w.run and K.open_run(view,w.run)or nil}end
  local y=D.sheet;local ty=y+45+K.rows_h(top);local h=ty-y+(#rows>0 and 30+32*#rows or 0)+10
  view:_card(cv,D.left,y,D.width,h,"Point-Blank Barrage");K.rows(view,cv,D.left,y+45,D.width,top)
  if #rows>0 then K.table(view,cv,D.left+26,ty,D.width-39,{{"Weapon"},{"Most Ammo Returned In A Mission",D.right-13}},rows)end
@@ -82,27 +84,48 @@ function DRAW.cw(view,cv,rows)K.card(view,cv,L,D.sheet,W,"Crystalline Will",Over
 return function(view,cv,popup)
  local tracker=view:_tracker();local model=view.model
  if not tracker or not model or model.empty then K.empty(view,cv);return end
- view:_scope(cv,popup,model,nil,true);local s=view.scope
+ view:_scope(cv,popup,model,true,true);local s=view.scope;local all=s.all_patches
  if view.io_params and view.io_params.class then view.io_cls=view.io_params.class;view.io_params.class=nil end
- local played=K.played(tracker,s.patch,s.mode)
- if #played==0 then view.io_crumbs={{"Classes"}};view:_card(cv,D.left,D.row2,D.width,92,"No Missions Recorded Yet");return end
+ local played={};for i,c in ipairs(K.kept(view,tracker,"played",function()return K.played(tracker,s.patch,s.mode,all)end))do played[i]=c end
+ local history=(view.io_cls_tab or "build_history")=="build_history" and BuildHistory.data(view,tracker)
+ if history then
+  local known={}
+  for _,c in ipairs(played)do known[c.id]=true end
+  for id in pairs(history.classes)do
+   if not known[id] then played[#played+1]={id=id,name=Overview.class_name(id)}end
+  end
+  table.sort(played,function(a,b)return a.name<b.name end)
+ end
+ if #played==0 then
+  local tab=history and "build_history" or "overview"
+  K.tabs(view,cv,{{"build_history","Build History"},TABS[1]},tab,function(v)view.io_cls_tab=v end)
+  view.io_crumbs={{"Classes"}}
+  view:_card(cv,D.left,D.sheet,D.width,92,history and (BuildHistory.loading(history) or "No "..(s.mode=="expedition" and "Expedition" or Overview.mode_names[s.mode] or "").." Builds Recorded "..(s.patch and not all and "In This Patch" or "Yet")) or "No Missions Recorded Yet")
+  return
+ end
  local cur=played[1];local opts={}
- for _,c in ipairs(played)do opts[#opts+1]={value=c.id,label=c.name,n=c.games..(c.games==1 and " Game"or " Games")};if c.id==view.io_cls then cur=c end end
+ for _,c in ipairs(played)do opts[#opts+1]={value=c.id,label=c.name,n=c.games and c.games..(c.games==1 and " Game"or " Games")};if c.id==view.io_cls then cur=c end end
  local cls,name=cur.id,cur.name
  K.dropdown(view,cv,popup,"io_ccls",D.right-250,D.top,250,"Class:",name,cls,opts,function(v)view.io_cls=v;if view.scroll then view.scroll[view.page]=0 end end)
- local x=extras(view,tracker,cls);local list={TABS[1],TABS[2]}
- for _,t in ipairs(MORE)do if x[t[1]]then list[#list+1]=t end;if t[3]then list[#list+1]=TABS[3]end end
- local tab=view.io_cls_tab or "overview";local tl;for _,t in ipairs(list)do if t[1]==tab then tl=t[2]end end;if not tl then tab,tl="overview","Overview"end
+ local x=extras(view,tracker,cls);local list={{"build_history","Build History"},TABS[1],TABS[2]}
+ -- Blitz, when there is one, then Streaks, then the rest that have figures
+ if x.blitz then list[#list+1]=MORE[1]end;list[#list+1]=TABS[3]
+ for i=2,#MORE do if x[MORE[i][1]]then list[#list+1]=MORE[i]end end
+ local tab=view.io_cls_tab or "build_history";local tl;for _,t in ipairs(list)do if t[1]==tab then tl=t[2]end end;if not tl then tab,tl="overview","Overview"end
  local function set(v)
   view.io_cls=cls
   view.io_cls_tab=v
   if view.scroll then view.scroll[view.page]=0 end
  end
  K.tabs(view,cv,list,tab,set)
- local up=tab~="overview"and function()set("overview")end or nil
+ local up=tab~="build_history"and function()set("build_history")end or nil
  view.io_crumbs={{"Classes",up},{name,up},{tl}}
- if tab=="damage"then damage(view,cv,popup,tracker,cls)
+ if tab=="build_history"then BuildHistory.draw(view,cv,popup,history,cls)
+ elseif tab=="damage"then damage(view,cv,popup,tracker,cls)
  elseif DRAW[tab]then view:_sheet(cv,D.sheet);DRAW[tab](view,cv,x[tab]);view:_sheet_end(cv)
+ elseif tab=="streaks"and all then
+  view:_card(cv,D.left,D.sheet,D.width,100,"Streaks Count Within One Patch")
+  cv:text("Pick a patch to see them.",D.left+36,D.sheet+48,D.width-72,22,16,C.label)
  elseif tab=="streaks"then
   local mine,team=K.streaks(tracker,s.patch,s.mode,cls)
   view:_sheet(cv,D.sheet);K.streak_table(view,cv,D.sheet,mine,team);view:_sheet_end(cv)

@@ -5,19 +5,22 @@ local D=mod:io_dofile(base.."io_view_definitions")
 local K=mod:io_dofile(base.."io_data_stats")
 local E=mod:io_dofile(base.."enemy_catalog")
 local Overview=mod:io_dofile(base.."io_overview")
+local Labels=mod:io_dofile(base.."saved_labels")
 local Patch=mod:io_dofile(base.."game_patch")
 local History=mod:io_dofile(base.."history_recalculation")
 local WeaponTemplates=require("scripts/settings/equipment/weapon_templates/weapon_templates")
 local C,KC,DASH,CN,rgba,F=D.c,K.c,K.dash,K.class_names,D.rgba,D.font
+local function cname(c)return CN[c]or "Unknown Class"end
 local X,W,L,R,HW=D.left,D.width,D.left,D.col2,D.col
 local FEW=20
 local C1,C2=KC.amber,KC.blue
 local SLOTN={melee="Melee",ranged="Ranged",blitz="Blitz"}
 local DOTS={
  {"bleed","Bleed",CN},
- {"burn","Burn",{veteran=true,zealot=true,ogryn=true,cryptic=true}},
+ {"burn","Burn",{veteran=true,zealot=true,ogryn=true,cryptic=true,dauntless=true}},
  {"soulblaze","Soulblaze",{psyker=true}},
  {"toxin","Toxin",{broker=true}},
+ {"sanctification","Sanctification",{dauntless=true}},
 }
 local DOT_NAMES={}
 for _,dot in ipairs(DOTS)do DOT_NAMES[dot[1]]=dot[2];SLOTN[dot[1]]="Damage Over Time"end
@@ -27,7 +30,7 @@ local INFERNO={{"all","All Loadouts"},{"with","With Inferno"},{"without","Withou
 local ARMX={};for _,a in ipairs(K.ARM)do ARMX[#ARMX+1]=a end;ARMX[#ARMX+1]={"unknown","Unknown"}
 local GROUPS={{"normal","Trash Enemies"},{"elite","Elites"},{"special","Specials"},{"boss","Bosses"},{"lieutenant","Lieutenants"},{"other","Other"}}
 local DTABS={{"hit","Per Hit"},{"enemy","By Enemy"},{"bless","Blessings"}}
-local function weapon(id)local ok,name=pcall(mod.io_weapon_name or tostring,id);return ok and type(name)=="string"and name~="Unknown weapon"and name or nil end
+local function weapon(id)return Labels.weapon(id)end
 local function clean(s)return type(s)=="string"and (s:gsub("{#[^}]*}",""):gsub("%s+"," "):gsub("^ ",""):gsub(" $",""))or ""end
 -- a weapon's blessings or perks in name order, so the same ones in other slots are one; perks part on the game's " / ", as a perk's own text can hold a comma
 local function sorted(s,sep)sep=sep or ",";local t={};for b in (s..sep):gmatch("(.-)"..sep)do b=b:match("^%s*(.-)%s*$");if b~=""then t[#t+1]=b end end;table.sort(t);return table.concat(t,", "),t end
@@ -39,14 +42,14 @@ local function useful_per(x)return x.h>0 and x.u/x.h or 0 end
 local function pct(a,b)return b and b>0 and math.floor(100*a/b+.5).."%"or DASH end
 local function overkill(x)return pct(x.o,x.u+x.o)end
 local function add(dst,key,b,run)if (b.hits or 0)<=0 then return end;local t=dst[key]or {h=0,t=0,u=0,o=0,pts={}};dst[key]=t
- t.h=t.h+b.hits;t.t=t.t+(b.total or 0);t.u=t.u+(b.useful or 0);t.o=t.o+(b.overkill or 0);if run then t.pts[#t.pts+1]={run=run,h=b.hits,t=b.total or 0}end end
-local function sums(d)local s={h=0,t=0,u=0,o=0};for _,x in pairs(d)do s.h=s.h+x.h;s.t=s.t+x.t;s.u=s.u+x.u;s.o=s.o+x.o end;return s end
+ t.h=t.h+b.hits;t.t=t.t+(b.total or 0);t.u=t.u+(b.useful or 0);t.o=t.o+(b.overkill or 0);if b.tick_low then t.low=math.min(t.low or b.tick_low,b.tick_low)end;if b.tick_high then t.high=math.max(t.high or b.tick_high,b.tick_high)end;if run then t.pts[#t.pts+1]={run=run,h=b.hits,t=b.total or 0}end end
+local function sums(d)local s={h=0,t=0,u=0,o=0};for _,x in pairs(d)do if x.low then s.low=math.min(s.low or x.low,x.low)end;if x.high then s.high=math.max(s.high or x.high,x.high)end;s.h=s.h+x.h;s.t=s.t+x.t;s.u=s.u+x.u;s.o=s.o+x.o end;return s end
 local function entry(key,slot,name)
  return {key=key,slot=slot,name=name,cls={},clist={},ms={},used=0,left=0,sets={},slist={},d={},best={},blist={},clv={},mh={}}
 end
 local function use(w,run)
  local class=run.context.class or "unknown"
- if not w.cls[class]then w.cls[class]=true;w.clist[#w.clist+1]=CN[class]or class end
+ if not w.cls[class]then w.cls[class]=true;w.clist[#w.clist+1]=cname(class)end
  w.ms[#w.ms+1]=run
 end
 local function add_run(w,set,run,d)
@@ -60,16 +63,16 @@ local function add_run(w,set,run,d)
  end
  if h>0 then w.used=w.used+1;w.mh[run]={h,total}else w.left=w.left+1 end
 end
-local function special_mode(view,key)
- local ranged=key and key:find("^ranged:")
- local selected=view.io_weap_special_key==key and view.io_weap_special
- if selected and (selected~="all"or not ranged)then return selected end
- return ranged and "regular"or "all"
-end
+local function default_mode(key)return key and key:find("^ranged:")and "regular"or "all"end
+-- a mode that takes every hit an older match's unsplit slot total held
+local function whole(slot,mode)return mode=="all"or slot=="ranged"and mode=="regular"end
+local function special_mode(view,key)return key and view.io_weap_special_key==key and view.io_weap_special or default_mode(key)end
+-- split matches with special hits say so for either slot; the template lists stand in until one is played
 local function has_special(w)
  local template=w.tmpl or ""
+ if w.special_hits then return true end
  if w.slot=="ranged"then
-  if w.special_hits or template:match("^forcestaff_") or template=="ogryn_gauntlet_p1_m1"then return true end
+  if template:match("^forcestaff_") or template=="ogryn_gauntlet_p1_m1"then return true end
   local definition=WeaponTemplates[template]
   for _,action in pairs(definition and definition.actions or {})do
    if action.kind=="sweep"or action.kind=="melee_explosive"then return true end
@@ -142,8 +145,8 @@ local function build(view)
     use(row,run);add_run(row,nil,run,damage and damage.all)
     for _,e in ipairs(best)do local x=e.context
      if e.name=="single_hit"and x and x.weapon==blitz[3]and x.enemy then
-      local b=row.best[x.enemy]
-      if not b then b={e=x.enemy,v=0,pts={}};row.best[x.enemy]=b;row.blist[#row.blist+1]=b end
+      local k=tostring(x.enemy);local b=row.best[k]
+      if not b then b={e=k,v=0,pts={}};row.best[k]=b;row.blist[#row.blist+1]=b end
       b.pts[#b.pts+1]={v=e.value,run=run}
       if e.value>b.v then b.v=e.value;b.run=run end
      end
@@ -179,22 +182,23 @@ local function build(view)
      if not w then w=entry(key,slot,name);map[key]=w;list[#list+1]=w end
      use(w,run);w.tmpl=w.tmpl or lo[slot.."_template"]or tmpl[slot]
      local bk=sorted(clean(lo[slot.."_blessings"]));local set=not old and w.sets[bk]or nil;if not set and not old then set={key=bk,b={},ms=0,d={},perks={}};for b in bk:gmatch("[^,]+")do set.b[#set.b+1]=b:match("^%s*(.-)%s*$")end;w.sets[bk]=set;w.slist[#w.slist+1]=set end
-     if set then set.ms=set.ms+1;local pk,each=sorted(clean(lo[slot.."_perks"])," / ");if pk~=""and pk~="None"and pk~="Not available"then set.perks[pk]=each end end
+     if set then set.ms=set.ms+1;local pk,each=sorted(clean(lo[slot.."_perks"])," / ");if pk~=""and pk~="None"and pk:lower()~="not available"then set.perks[pk]=each end end
      local modes=data.weapons and data.weapons[slot]
      w.special_hits=w.special_hits or modes and next(modes.special)~=nil
-     local mode=slot=="ranged"and "regular"or "all"
-     if key==view.io_weap then mode=special_mode(view,key)end
-     -- a match saved before hits were split by attack keeps them all under its slot, so it counts for all hits but not for special ones;
+     local mode=key==view.io_weap and special_mode(view,key)or default_mode(key)
+     -- a match saved before hits were split by attack keeps them all under its slot, so it counts only where every hit is taken;
      -- a force staff's were left out of that older count, as they were before the split
-     local legacy=not modes and mode~="special"and not (slot=="ranged"and ((w.tmpl or ""):find("forcestaff",1,true)or name:find("Force Staff",1,true)))and alone(best,slot,lo[slot.."_template"]or tmpl[slot])
+     local legacy=not modes and whole(slot,mode)and not (slot=="ranged"and ((w.tmpl or ""):find("forcestaff",1,true)or name:find("Force Staff",1,true)))and alone(best,slot,lo[slot.."_template"]or tmpl[slot])
      local damage=modes and modes[mode]or legacy and data[slot]or nil
+     -- a ranged hit no attack could be named for is a regular one, as an older match counts all its ranged hits
+     if modes and slot=="ranged"and mode=="regular"then damage=Slots.combine({modes.regular,modes.unknown})end
      local flamer=slot=="ranged"and (w.tmpl=="flamer_p1_m1"or (not w.tmpl and name:find("Flamer",1,true)))
      -- its own burn where the match keeps it, or else every burn in the match
      local burn=data.burn_flamer or data.burn
      if flamer and mode=="regular"and (modes or legacy)and next(burn or {})then damage=Slots.combine({damage,burn})end
      add_run(w,set,run,damage)
      local t=lo[slot.."_template"]or tmpl[slot]
-     if t and (mode=="all"or slot=="ranged"and mode=="regular")then for _,e in ipairs(best)do local x=e.context
+     if t and whole(slot,mode)then for _,e in ipairs(best)do local x=e.context
       if x and x.weapon==t and x.enemy and type(e.value)=="number"and e.value>0 and (slot~="ranged"or x.category=="ranged") and (e.name=="single_hit"or e.name=="explosive_hit"or e.name=="explosive_single_hit")then local kind=e.name=="explosive_hit"and "x"or e.name=="explosive_single_hit"and "xh"or "s";local k=tostring(x.enemy)..kind
        local b=w.best[k];if not b then b={e=tostring(x.enemy),kind=kind,v=0,pts={}};w.best[k]=b;w.blist[#w.blist+1]=b end
        b.pts[#b.pts+1]={v=e.value,run=run};if e.value>b.v then b.v=e.value;b.run=run end
@@ -224,10 +228,10 @@ local function card_h(w)return w.tot.h>0 and 318 or 100 end
 local function wcard(view,cv,w,x,y)
  local h=card_h(w);local ic=icon_of(w);view:_card(cv,x,y,HW,h,view:_fit(w.name,20,ic and HW-247 or HW-72),nil,nil,open(view,w,"hit"))
  if ic then cv:texture(ic,x+HW-195,y+9,149,56,C.label,true)end
- cv:text(ic and view:_fit(sub_line(w),14,HW-239)or sub_line(w),x+36,y+44,HW-50,20,14,C.label)
+ cv:text(view:_fit(sub_line(w),14,ic and HW-239 or HW-50),x+36,y+44,HW-50,20,14,C.label)
  local T=w.tot
  if T.h>0 then local fw=(HW-36-16)/3
-  figure(view,cv,x+36,y+68,"Hits",K.exact(T.h),K.plural(w.used,"Mission"));figure(view,cv,x+36+fw,y+68,"Damage",K.mod(T.t),(T.u+T.o>0 and overkill(T).." Overkill"or "Overkill unmeasured"));figure(view,cv,x+36+2*fw,y+68,"Per Hit",K.exact(per(T)),"Total Damage")
+  figure(view,cv,x+36,y+68,"Hits",K.exact(T.h),K.plural(w.used,"Mission"));figure(view,cv,x+36+fw,y+68,"Damage",K.mod(T.t),(T.u+T.o>0 and overkill(T).." Overkill"or "Overkill Unmeasured"));figure(view,cv,x+36+2*fw,y+68,"Per Hit",K.exact(per(T)),"Total Damage")
   cv:text("Damage Per Hit, By Armour",x+36,y+138,300,20,14,C.gold)
   local max=1;for _,a in ipairs(K.ARM)do local d=w.d[a[1]];if d then max=math.max(max,per(d))end end
   local bx,bw=x+140,HW-140-130
@@ -304,22 +308,29 @@ local function chips(view,cv,x,y,list,dashed,hi)
   cv:text(s,x,y,w,22,14,on and C.gold_hi or dashed and C.label or C.value,"center");x=x+w+6 end
  return x
 end
+-- a set's blessings then its perks, up to the limit; the rest fold into one chip that counts them
+local function chip_row(view,cv,x,y,b,pk,limit)
+ local all={};for _,s in ipairs(b)do all[#all+1]={s,false}end;for _,s in ipairs(pk)do all[#all+1]={s,true}end
+ for i,c in ipairs(all)do local rest=#all-i;local mw=rest>0 and view:_w("+"..rest.." More",14)+22 or 0
+  if x+view:_w(c[1],14)+16+mw>limit then chips(view,cv,x,y,{"+"..(rest+1).." More"},true);return end
+  x=chips(view,cv,x,y,{c[1]},c[2])
+ end
+end
 local function banner(view,cv,w,y,compared)
- local sets=w.slist;local rows=compared and 1 or math.max(1,#sets)
- local h=70+rows*28+6;view:_card(cv,X,y,W,h,w.name);cv:text(sub_line(w),X+36,y+42,600,20,14,C.label)
+ local sets=w.slist;local rows=compared and 1 or math.max(1,#sets);local T=w.tot;local dot=DOT_NAMES[w.slot];local fx=X+W-16-(dot and 450 or 400)
+ local ticks=dot and T.h>0;local h=math.max(70+rows*28+6,ticks and 166 or 0);view:_card(cv,X,y,W,h,w.name);cv:text(view:_fit(sub_line(w),14,600),X+36,y+42,600,20,14,C.label)
  -- the side by side below draws two of the sets with hits, so the heading counts those two and names any other set with hits; a set with no hits has nothing to compare
  if compared then local left=#compared-2;cv:text("2 Blessing Sets",X+36,y+70,200,22,14,C.gold)
   cv:text("Compared Below"..(left>0 and " · "..left.." More Not Compared"or ""),X+36+view:_w("2 Blessing Sets",14)+10,y+70,500,22,14,C.muted)
  else for i,s in ipairs(sets)do local sy=y+70+(i-1)*28;local x=X+36
   if #sets>1 then cv:text("Set "..string.char(64+i),x,sy,50,22,14,C.gold);x=x+50 end
-  x=chips(view,cv,x,sy,s.b);local pk={};for p in pairs(s.perks)do pk[#pk+1]="Perks: "..p end;table.sort(pk);chips(view,cv,x,sy,pk,true)
+  local pk={};for p in pairs(s.perks)do pk[#pk+1]="Perks: "..p end;table.sort(pk);chip_row(view,cv,x,sy,s.b,pk,i==1 and T.h>0 and fx-16 or X+W-20)
  end end
- local T=w.tot
- local dot=DOT_NAMES[w.slot]
- if T.h>0 then local fx=X+W-16-(dot and 450 or 400)
-  figure(view,cv,fx,y+30,"Hits",K.exact(T.h),K.plural(w.used,"Mission"),22);figure(view,cv,fx+100,y+30,"Damage",K.mod(T.t,true),K.exact(T.t),22)
+ if T.h>0 then
+  figure(view,cv,fx,y+30,dot and "Ticks"or "Hits",K.exact(T.h),K.plural(w.used,"Mission"),22);figure(view,cv,fx+100,y+30,"Damage",K.mod(T.t,true),K.exact(T.t),22)
   if dot then
    figure(view,cv,fx+200,y+30,"Damage Per Mission",K.exact(T.t/w.used),nil,22)
+   figure(view,cv,fx,y+96,"Lowest Per Tick",T.low and K.exact(T.low)or DASH,nil,22);figure(view,cv,fx+150,y+96,"Average Per Tick",K.exact(per(T)),nil,22);figure(view,cv,fx+300,y+96,"Highest Per Tick",T.high and K.exact(T.high)or DASH,nil,22)
   else figure(view,cv,fx+200,y+30,"Per Hit",K.exact(per(T)),"Total Damage",22)end
   figure(view,cv,fx+(dot and 350 or 300),y+30,"Overkill",overkill(T),T.u+T.o>0 and K.mod(T.o)or nil,22)
  end
@@ -357,10 +368,10 @@ local function hit_tab(view,cv,w,y,tracker)
       local l=q[3];table.sort(l,function(a,b2)return per(a)>per(b2) end);local p=l[1];local rc=p.run.context or {};local key="dot|"..r[1].."|"..tostring(p.run.id);local on=view.io_hkey==key
       K.dot(cv,q[1],q[2],on and 7 or 4,on and C.gold_hi or C.value)
       local tip
-      if #l==1 then tip={tr and tr:run_mission_name(rc)or "Mission",K.dm(K.info(p.run).day).." · "..Overview.diff_label(rc),"Per Hit: "..K.exact(per(p)),"Hits: "..K.exact(p.h),"","Click to open the mission"}
+      if #l==1 then tip={tr and tr:run_mission_name(rc)or "Mission",K.dm(K.info(p.run).day).." · "..Overview.diff_label(rc),"Per Hit: "..K.exact(per(p)),"Hits: "..K.exact(p.h),"","Click to open the mission."}
       else cv:text(tostring(#l),q[1]+8,q[2]-19,40,14,12,on and C.gold_hi or C.value);tip={#l.." Missions Here"}
        for i=1,math.min(5,#l)do local x=l[i];tip[#tip+1]=(tr and tr:run_mission_name(x.run.context or {})or "Mission")..", "..K.dm(K.info(x.run).day)..": "..K.exact(per(x)).." Per Hit"end
-       if #l>5 then tip[#tip+1]="And "..(#l-5).." More"end;tip[#tip+1]="";tip[#tip+1]="Click to open the highest"end
+       if #l>5 then tip[#tip+1]="And "..(#l-5).." More"end;tip[#tip+1]="";tip[#tip+1]="Click to open the highest."end
       view:_hit("base",left,top,right-left,bot-top,K.open_run(view,p.run.id),nil,nil,tip,key)
      end
     end
@@ -382,14 +393,18 @@ local function hit_tab(view,cv,w,y,tracker)
  view:_card(cv,x,y,HW,mh,"Missions");K.table(view,cv,x+13,y+46,HW-26,{{"Date",10,"l"},{"Map",80,"l",max=300},{"Hits",HW-26-110},{"Per Hit",HW-36}},rows)
  return math.max(yl,y+mh+10)
 end
+local ORDER,GNAME={},{};for i,g in ipairs(GROUPS)do ORDER[g[1]]=i;GNAME[g[1]]=g[2]end
+-- a weapon's best hits by enemy group, then biggest first; groups are found by the label as saved
+local function by_enemy(w)
+ local group={};for _,e in pairs(E.catalog())do group[e.label]=e.group end
+ local list={};for _,b in ipairs(w.blist)do b.g=b.e:find("^Lt ")and "lieutenant"or group[b.e]or "other";list[#list+1]=b end
+ table.sort(list,function(a,b)if a.g~=b.g then return ORDER[a.g]<ORDER[b.g]end;return a.v>b.v end)
+ return list
+end
 local function enemy_tab(view,cv,w,y,tracker)
  y=banner(view,cv,w,y)
  if #w.blist==0 then view:_card(cv,X,y,W,92,"No Hits By Enemy");return y+102 end
- local group={};for _,e in pairs(E.catalog())do group[e.label]=e.group end
- local order={};for i,g in ipairs(GROUPS)do order[g[1]]=i end
- for _,b in ipairs(w.blist)do b.g=b.e:find("^Lt ")and "lieutenant"or group[b.e]or "other"end
- local list={};for _,b in ipairs(w.blist)do list[#list+1]=b end
- table.sort(list,function(a,b)if a.g~=b.g then return order[a.g]<order[b.g]end;return a.v>b.v end)
+ local list=by_enemy(w)
  local ng=0;local last;for _,b in ipairs(list)do if b.g~=last then ng=ng+1;last=b.g end end
  local max=0;for _,b in ipairs(list)do max=math.max(max,b.v)end;local ticks=step_of(max);local top=ticks[#ticks]
  local cx=X+25;local x0,x1=cx+200,cx+980;local function sx(v)return x0+(x1-x0)*v/top end
@@ -399,9 +414,10 @@ local function enemy_tab(view,cv,w,y,tracker)
  local gy=hy+26;for _,v in ipairs(ticks)do cv:rect(sx(v),gy,1,body,KC.grid,true);cv:text(K.tick(v),sx(v)-40,gy+body+4,80,18,14,C.muted,"center")end
  local ry=gy;last=nil
  for _,b in ipairs(list)do
-  if b.g~=last then local label;for _,g in ipairs(GROUPS)do if g[1]==b.g then label=g[2]end end;cv:text(label,cx,ry+4,300,26,14,C.gold);cv:rect(cx,ry+30,1140,1,C.frame,true);ry=ry+34;last=b.g end
+  if b.g~=last then cv:text(GNAME[b.g],cx,ry+4,300,26,14,C.gold);cv:rect(cx,ry+30,1140,1,C.frame,true);ry=ry+34;last=b.g end
   local yc=ry+15;if b.run then view:_hit("base",cx-6,ry,1152,30,K.open_run(view,b.run.id),{bg=C.row_h})end
-  local nw=view:_w(b.e,16);cv:text(b.e,cx,ry,nw+4,30,16,C.value);if b.kind=="x"or b.kind=="xh"then cv:text(b.kind=="xh"and "Explosion Hit"or "Explosion",cx+nw+8,ry,100,30,14,C.muted)end
+  local tag=(b.kind=="x"or b.kind=="xh")and (b.kind=="xh"and "Explosion Hit"or "Explosion")
+  local name=view:_fit(E.label(b.e),16,192-(tag and view:_w(tag,14)+8 or 0));local nw=view:_w(name,16);cv:text(name,cx,ry,nw+4,30,16,C.value);if tag then cv:text(tag,cx+nw+8,ry,100,30,14,C.muted)end
   cv:rect(x0,yc-6,math.max(3,sx(b.v)-x0),12,C1,true)
   for _,p in ipairs(b.pts)do K.dot(cv,sx(p.v),yc,3,C.value)end
   cv:text(K.exact(b.v),cx+1060-200,ry,200,30,16,C.value,"right");cv:text(tostring(#b.pts),cx+1140-200,ry,200,30,14,C.muted,"right")
@@ -434,7 +450,7 @@ local function bless_tab(view,cv,w,y,list)
  local h=46+64+26+#rows*56+30;view:_card(cv,X,y,W,h,"Blessing Sets Side By Side","Total Damage Per Hit With Each Set")
  for i,s in ipairs({A,B})do local ky=y+46+(i-1)*30;local col=i==1 and C1 or C2;cv:rect(X+36,ky+6,14,10,col,true);cv:text("Set "..string.char(64+i),X+58,ky,50,22,14,C.gold)
   local x=chips(view,cv,X+110,ky,s.b,false,i==1 and hiA or hiB);local pk={};for p in pairs(s.perks)do pk[#pk+1]=p end;table.sort(pk)
-  cv:text(K.plural(s.ms,"Mission").." · "..K.exact(s.tot.h).." Hits"..(pk[1]and " · "..table.concat(pk,"; ")or ""),x+4,ky,600,22,14,C.muted)end
+  local room=X+W-20-(x+4);cv:text(view:_fit(K.plural(s.ms,"Mission").." · "..K.exact(s.tot.h).." Hits"..(pk[1]and " · "..table.concat(pk,"; ")or ""),14,room),x+4,ky,room,22,14,C.muted)end
  local hy=y+46+64;cv:text("Armour",cx,hy,100,20,14,C.muted);cv:text("Damage Per Hit",x0,hy,200,20,14,C.muted)
  local gy=hy+26;for _,v in ipairs(ticks)do cv:rect(sx(v),gy,1,#rows*56,KC.grid,true);cv:text(K.tick(v),sx(v)-40,gy+#rows*56+4,80,18,14,C.muted,"center")end
  for i,r in ipairs(rows)do local ry=gy+(i-1)*56;cv:text(r[1],cx,ry,140,56,16,C.value)
@@ -476,9 +492,7 @@ local function sheet(view,list,tracker)
  local mode,diff,patch=scope_of(view)
  local arm={{"weapon","slot","class","blessings","perks","missions","armour","hits","damage","useful","overkill","useful_per_hit","overkill_pct","note"}}
  local ene={{"weapon","slot","enemy","enemy_group","kind","biggest_hit","missions","from_mission","date"}}
- local ws={};local js={_o={"exported_from","Information Overload "..tostring(mod.version or ""),"scope",{_o={"mode",mode,"difficulty",diff,"patch",patch,"weapon_special",#list==1 and (list[1].key==view.io_weap and special_mode(view,list[1].key)or list[1].slot=="ranged"and "regular")or "all","class",CN[view.io_weap_class]or "All Classes","soulblaze_inferno",view.io_soulblaze_cohort or "all"}},"weapons",ws}}
- local group={};for _,e in pairs(E.catalog())do group[e.label]=e.group end
- local order,gname={},{};for i,g in ipairs(GROUPS)do order[g[1]]=i;gname[g[1]]=g[2]end
+ local ws={};local js={_o={"exported_from","Information Overload "..tostring(mod.version or ""),"scope",{_o={"mode",mode,"difficulty",diff,"patch",patch,"weapon_special",#list==1 and (list[1].key==view.io_weap and special_mode(view,list[1].key)or default_mode(list[1].key))or "all","class",view.io_weap_class and cname(view.io_weap_class)or "All Classes","soulblaze_inferno",view.io_soulblaze_cohort or "all"}},"weapons",ws}}
  for _,w in ipairs(list)do
   local sl=SLOTN[w.slot]:lower();local bl,pk,seen,builds={},{},{},{}
   for _,s in ipairs(w.slist)do bl[#bl+1]=table.concat(s.b," + ");local ps={}
@@ -494,12 +508,11 @@ local function sheet(view,list,tracker)
    if w.left>0 then local m=ms._o;m[#m+1]="left_out";m[#m+1]={{_o={"missions",w.left,"reason","No hits were logged for it."}}}end
    local q=o._o;q[#q+1]="measured";q[#q+1]=ms
   else local r={};for i,v in ipairs(row)do r[i]=v end;for _=1,7 do r[#r+1]=""end;r[#r+1]=nt;arm[#arm+1]=r;local q=o._o;q[#q+1]="measured";q[#q+1]=NULL;q[#q+1]="measured_note";q[#q+1]=nt end
-  local best={};for _,b in ipairs(w.blist)do best[#best+1]=b;b.g=b.e:find("^Lt ")and "lieutenant"or group[b.e]or "other"end
-  table.sort(best,function(a,b)if a.g~=b.g then return order[a.g]<order[b.g]end;return a.v>b.v end)
+  local best=by_enemy(w)
   local big={_o={}}
   for _,b in ipairs(best)do local r=b.run
-   ene[#ene+1]={w.name,sl,b.e,gname[b.g]or b.g,b.kind=="x"and "explosion"or b.kind=="xh"and "explosion hit"or "single hit",int(b.v),#b.pts,r and tracker:run_mission_name(r.context)or "",r and K.info(r).day or ""}
-   local g=big._o;g[#g+1]=b.e..(b.kind=="x"and " (explosion)"or b.kind=="xh"and " (explosion hit)"or "");g[#g+1]=int(b.v)end
+   ene[#ene+1]={w.name,sl,E.label(b.e),GNAME[b.g]or b.g,b.kind=="x"and "explosion"or b.kind=="xh"and "explosion hit"or "single hit",int(b.v),#b.pts,r and tracker:run_mission_name(r.context)or "",r and K.info(r).day or ""}
+   local g=big._o;g[#g+1]=E.label(b.e)..(b.kind=="x"and " (explosion)"or b.kind=="xh"and " (explosion hit)"or "");g[#g+1]=int(b.v)end
   local q=o._o;q[#q+1]="biggest_hit_by_enemy";q[#q+1]=big;ws[#ws+1]=o
  end
  return arm,ene,js
@@ -522,7 +535,7 @@ local function export(view,popup,list,one,tracker)
  local cohort=view.io_soulblaze_cohort or "all"
  local soul_only=#list==1 and list[1].slot=="soulblaze"
  local dot_only=#list==1 and DOT_NAMES[list[1].slot]
- local enemy_available=(special=="all"or special=="regular"and one and one.slot=="ranged")and not dot_only
+ local enemy_available=whole(one and one.slot,special)and not dot_only
  local fmt=view.io_exp_fmt or "arm"
  if fmt=="ene"and not enemy_available then fmt="arm"end
  local ek=fmt.."|"..(one and one.key or "s:"..tostring(view.io_weap_slot or "all"))
@@ -566,16 +579,20 @@ return function(view,cv,popup)
  view:_scope(cv,popup,m,true)
  if view.io_params and view.io_params.weapon then view.io_weap=view.io_params.weapon;view.io_weap_from=nil;view.io_weap_from_tab=nil;view.io_weap_class=nil;view.io_params.weapon=nil end
  local s=view.scope;local active=special_mode(view,view.io_weap)
- local ck=table.concat({active,view.io_soulblaze_cohort or "all",view:_revision(),#(tracker.data.run_history or {}),tostring(s.mode),tostring(s.diff),tostring(s.patch),tostring(s.all_patches),active~="all"and view.io_weap or "",view.io_weap_class or "all"},"|")
+ -- a weapon on its own slot's default builds as the default list does, so it shares that build
+ local picked=active~=default_mode(view.io_weap)
+ local ck=table.concat({picked and active or "",view.io_soulblaze_cohort or "all",view:_revision(),#(tracker.data.run_history or {}),tostring(s.mode),tostring(s.diff),tostring(s.patch),tostring(s.all_patches),picked and view.io_weap or "",view.io_weap_class or "all"},"|")
+ -- one cache across panel opens: the default build and the last other one, each found by its key; view.io_wcache is the build shown
  local wcs=mod.io_wcache or setmetatable({},{__mode="k"});mod.io_wcache=wcs
- local wc=view.io_wcache;if wc==nil and not view.io_wheld then wc=wcs[tracker.data]end
- if not wc or wc.key~=ck then view.io_wcache=nil
+ local kept=wcs[tracker.data]or {};wcs[tracker.data]=kept
+ local wc=view.io_wcache;if not wc or wc.key~=ck then wc=nil;for _,x in pairs(kept)do if x.key==ck then wc=x end end end
+ if not wc then view.io_wcache=nil
   -- match files not read yet are read one a draw, so a cold page never reads them all at once
   if not Slots.warm(K.scoped(view))then view.io_dirty=true;view.io_crumbs={{"Weapons"}};view:_card(cv,D.left,D.sheet,D.width,92,"Reading Missions");return end
   local list,used=build(view)
   wc={key=ck,list=list,used=used,exp={}}
-  if active=="all"and (view.io_soulblaze_cohort or "all")=="all"and (view.io_weap_class or "all")=="all"then wcs[tracker.data]=wc end end
- view.io_wcache=wc;view.io_wheld=true
+  if not picked and (view.io_soulblaze_cohort or "all")=="all"and (view.io_weap_class or "all")=="all"then kept.default=wc else kept.last=wc end end
+ view.io_wcache=wc
  local list=wc.list
  local reset=function()if view.scroll then view.scroll.weapons=0 end end
  local function all()view.io_weap=nil;view.io_weap_from=nil;view.io_weap_from_tab=nil end
@@ -595,15 +612,15 @@ return function(view,cv,popup)
    local count=0
    for weapon_key in pairs(keys)do if weapon_key:find(":",1,true)then count=count+1 end end
    if (key and keys[key])or (not key and next(keys))or cls==current then
-    classes[#classes+1]={value=cls,current=current,label=CN[cls]or cls,n=not key and tostring(count)or nil}
+    classes[#classes+1]={value=cls,current=current,label=cname(cls),n=not key and tostring(count)or nil}
    end
   end
   if current~="all"and not wc.used[current]then
-   classes[#classes+1]={value=current,current=current,label=CN[current]or current,n=not key and "0"or nil}
+   classes[#classes+1]={value=current,current=current,label=cname(current),n=not key and "0"or nil}
   end
   table.sort(classes,function(a,b)return a.label<b.label end)
   table.insert(classes,1,{value="all",current=current,label="All Classes"})
-  K.dd(view,cv,popup,"weapon_class",D.right-265,D.row2,265,"Class:",CN[current]or "All Classes",classes,
+  K.dd(view,cv,popup,"weapon_class",D.right-265,D.row2,265,"Class:",current=="all"and "All Classes"or cname(current),classes,
    function(v)view.io_weap_class=v~="all"and v or nil;reset()end,true)
  end
  local function special_filter(x,w)
@@ -614,14 +631,14 @@ return function(view,cv,popup)
   local name=BLITZ_NAMES[view.io_weap]or (view.io_weap:gsub("^%a+:",""))
   view.io_crumbs={{"Weapons",all},{name}}
   class_filter(view.io_weap)
-  local cls=CN[view.io_weap_class]
+  local cls=view.io_weap_class and cname(view.io_weap_class)
   draw=function(y)view:_card(cv,X,y,W,136,"Not Used "..(cls and "By "..cls.." "or "").."In "..(Overview.mode_names[view.scope.mode]or DASH),name)
    view:_ctl(cv,"base",X+36,y+56,220,34,all);cv:text("All Weapons",X+36,y+56,220,34,16,C.value,"center")end
  elseif w then
   local tab=view.io_weap_tab;local label;for _,t in ipairs(DTABS)do if t[1]==tab then label=t[2]end end;if not label then tab,label="hit","Per Hit";view.io_weap_tab=tab end
   local soul=w.slot=="soulblaze"
   local selected=special_mode(view,w.key)
-  local filtered=selected=="special"or w.slot~="ranged"and selected=="regular"
+  local filtered=not whole(w.slot,selected)
   local dot=DOT_NAMES[w.slot]
   local tabs=dot and {DTABS[1]}or w.slot=="blitz" and {DTABS[1],DTABS[2]}or filtered and {DTABS[1],DTABS[3]}or DTABS
   if dot or (filtered and tab=="enemy")or (w.slot=="blitz"and tab=="bless")then tab,label="hit","Per Hit";view.io_weap_tab=tab end

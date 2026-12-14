@@ -4,43 +4,27 @@ local base="InformationOverload/scripts/mods/InformationOverload/"
 local B=mod:io_dofile(base.."board_briefing")
 local Overview=mod:io_dofile(base.."io_overview")
 local I=mod:io_dofile(base.."player_identity")
+local Name=mod:io_dofile(base.."display_name")
 local Faction=mod:io_dofile(base.."havoc_faction")
 local M={}
 -- the standing figure under each name: this week's best where it is known and above nought (yours, from the screen; the board does not
 -- share a teammate's), else the season's best the game's presence shares for everyone, marked with when
-M.LABEL="This Week"
 M.SEASON="This Season"
 M.EVERY=.5
 local WHERE={hub="In The Mourningstar",mission="In A Mission"}
 local UNTRACKED="Your runs here were saved before downs were recorded."
-local KINDS={"ranged","melee","special","boss","hazard"}
 
 -- the counting: plain tables in, the model out, nothing read from the game
-local function timed(runs)local backend=false;for _,r in ipairs(runs)do if r.won and r.time and r.backend then backend=true end end
- local out={};for _,r in ipairs(runs)do if r.won and r.time and (r.backend==true)==backend then out[#out+1]=r end end;return out end
-local function cause(l,x,lit)return {l,x.n,x.kind,lit}end
--- what downs you on a map: the lead line as the Mission Board words it, then every cause with its kind, most first, the first eight
--- as the Threats bars and the next six under them
+-- what downs you on a map: the lead line and every cause with its kind, most first, as the Mission Board counts them
 local function downs(runs)
- local tracked,ev=0,{}
- for _,r in ipairs(runs)do if r.tracked then tracked=tracked+1;for _,e in ipairs(r.events or {})do ev[#ev+1]=e end end end
- local d={tracked=tracked,runs=#runs,head="",line="",bars={},also={},all={},unknown=0,more=0}
+ local tracked,total=0,0
+ for _,r in ipairs(runs)do if r.tracked then tracked=tracked+1;total=total+#(r.events or {})end end
+ local d={tracked=tracked,runs=#runs,head="",line="",all={},unknown=0}
  if #runs==0 then return d end
  if tracked==0 then d.line=UNTRACKED;return d end
- d.total=#ev
+ d.total=total
  local b=B.downs({runs=runs})
- if b.none then d.line=b.none else d.head,d.line=b.head,b.line end
- local byKind,byLabel,labels={},{},{}
- for _,e in ipairs(ev)do if e[1]then byKind[e[2]]=(byKind[e[2]]or 0)+1;local x=byLabel[e[1]]
-  if not x then x={n=0,kind=e[2]};byLabel[e[1]]=x;labels[#labels+1]=e[1]end;x.n=x.n+1 else d.unknown=d.unknown+1 end end
- local top,tied=nil,{}
- for _,k in ipairs(KINDS)do if byKind[k]and (not top or byKind[k]>byKind[top])then top=k end end
- if top then for _,k in ipairs(KINDS)do if byKind[k]==byKind[top]then tied[k]=true end end;d.kind=top end
- table.sort(labels,function(a,b)local x,y=byLabel[a],byLabel[b];if x.n~=y.n then return x.n>y.n end
-  local tx,ty=tied[x.kind]and 1 or 0,tied[y.kind]and 1 or 0;if tx~=ty then return tx>ty end;local la,lb=a:lower(),b:lower();if la~=lb then return la<lb end;return a<b end)
- for i,l in ipairs(labels)do local x=byLabel[l];local lit=tied[x.kind]==true;d.all[i]=cause(l,x,lit)
-  if i<=8 then d.bars[i]=cause(l,x,lit)elseif i<=14 then d.also[#d.also+1]=cause(l,x,lit)end end
- d.more=math.max(0,#labels-14)
+ if b.none then d.line=b.none else d.head,d.line,d.all,d.unknown=b.head,b.line,b.causes,b.unknown end
  return d
 end
 -- one map's record from your Havoc runs there, newest first; mates holds each teammate's identity keys when in a Strike Team
@@ -49,12 +33,11 @@ function M.map(m,mates)
  for _,r in ipairs(runs)do if r.won then w=w+1 end end
  local o={base=m.base,runs=n,won=w,lost=n-w,at_rank={},strip={},downs=downs(runs)}
  if n>0 then o.last,o.since=runs[1].date,runs[n].date end
- local best,top,lo,hi
- for _,r in ipairs(timed(runs))do if not best or r.time<best.time then best=r end end
+ local best,lo,hi;local top=B.best_damage(runs)
+ for _,r in ipairs(B.timed(runs))do if not best or r.time<best.time then best=r end end
  if best then o.best_clear={B.time_text(best),best.rank,best.date}end
  local by,order={},{}
  for _,r in ipairs(runs)do local s=r.won and 1 or 2
-  if type(r.dmg)=="number"and r.dmg>0 and (r.ranked or r.ranked==nil and not r.imported)and (not top or r.dmg>top.dmg)then top=r end
   local k=r.rank;if k then local a=o.at_rank[k];if not a then a={0,0};o.at_rank[k]=a end;a[s]=a[s]+1;if not lo or k<lo then lo=k end;if not hi or k>hi then hi=k end end
   local cl=r.cls or Overview.dash;local c=by[cl];if not c then c={cl,0,0,#order+1};by[cl]=c;order[#order+1]=c end;c[s+1]=c[s+1]+1
   if #o.strip<12 then o.strip[#o.strip+1]={r.rank,cl,r.won==true}end
@@ -73,15 +56,13 @@ function M.map(m,mates)
 end
 local function record(r)if type(r)=="table"and (r[1]or 0)+(r[2]or 0)>0 then return {games=r[1]+r[2],won=r[1],lost=r[2]}end end
 -- the week's best when known and above nought, else the season's with its when
-local function stand(p,week)if not week then return p.cadence,nil end;local w=tonumber(p.week);if w and w>0 then return w,nil end;return p.cadence,M.SEASON end
+local function stand(p)local w=tonumber(p.week);if w and w>0 then return w,nil end;return p.cadence,M.SEASON end
 function M.build(src)
- local label=src.label or M.LABEL;local week=label=="This Week"
  local ps=src.players or {};local team=#ps>=2;local mates={}
- -- inviting the people played with recently is not built, so the layout draws no invite
- local model={team=team,my_rank=src.my_rank,max_rank=src.max_rank,sharing=src.sharing==true,invites=false,launch=src.launch,owner_launch=src.owner_launch,reset=src.reset,standing_label=label,
+ local model={team=team,my_rank=src.my_rank,max_rank=src.max_rank,sharing=src.sharing==true,launch=src.launch,owner_launch=src.owner_launch,reset=src.reset,
   presence_full=src.presence_full==true or nil,presence_changed=src.presence_changed==true or nil,
   players={},votes={},mine={},leaders={},recent={},maps={},together={}}
- for i,p in ipairs(ps)do local sub,when=stand(p,week)
+ for i,p in ipairs(ps)do local sub,when=stand(p)
   local x={who=p.who,account=p.account,me=p.me==true or nil,mod=p.mod,none=p.none,a=p.a,high=p.high,sub=sub,when=when}
   if not p.me then x.mate=record(p.mate)
    if team then local r=x.mate;model.together[#model.together+1]={who=p.who,account=p.account,games=r and r.games or 0,won=r and r.won or 0,lost=r and r.lost or 0}
@@ -92,9 +73,9 @@ function M.build(src)
  local top=0
  for k,l in pairs(src.votes or {})do local c={};for i,j in ipairs(l)do c[i]=j end;model.votes[k]=c;if c[1]==1 then model.mine[k]=true end;if #c>top then top=#c end end
  for k,c in pairs(model.votes)do if top>0 and #c==top then model.leaders[k]=true end end
- if not team then for _,r in ipairs(src.recent or {})do if #model.recent<3 then local sub,when=stand(r,week)
+ if not team then for _,r in ipairs(src.recent or {})do if #model.recent<3 then local sub,when=stand(r)
   local g=record({r.won,r.lost})or {games=0,won=0,lost=0}
-  model.recent[#model.recent+1]={who=r.who,account=r.account,games=g.games,won=g.won,lost=g.lost,high=r.high,sub=sub,when=when,where=r.where,can_invite=r.can_invite==true}
+  model.recent[#model.recent+1]={who=r.who,account=r.account,games=g.games,won=g.won,lost=g.lost,high=r.high,sub=sub,when=when,where=r.where}
   model.together[#model.together+1]={who=r.who,account=r.account,games=g.games,won=g.won,lost=g.lost}end end end
  for key,m in pairs(src.maps or {})do model.maps[key]=M.map(m,team and mates or nil)end
  return model
@@ -105,8 +86,6 @@ local function call(o,name)local f=type(o)=="table"and o[name];if type(f)~="func
 local function loc(L,key)if type(key)~="string"or not L then return nil end;local ok,s=pcall(L,key)
  if ok and type(s)=="string"and s~=key and s~=""and not s:find("<unlocalized",1,true)then return s end end
 local function localizer(deps)return deps.localize or Localize end
--- a player's name as plain words: the engine would read {# in it as markup and draw it past its fitted room
-local function clean(s)s=tostring(s or "");local n;repeat s,n=s:gsub("{#","{")until n==0;return s end
 local T
 local function tables(deps)
  if deps.tables then return deps.tables end
@@ -114,12 +93,6 @@ local function tables(deps)
   zones=require("scripts/settings/zones/zones"),circumstances=require("scripts/settings/circumstance/circumstance_templates")}end
  return T
 end
--- the view's own flag reading, used when the view cannot be asked
-local PREFIX={circumstances="^havoc%-circ%-(.+)$",factions="^havoc%-faction%-(.+)$"}
-local function flags(set)local out={circumstances={},factions={}}
- if type(set)=="table"then for k,v in pairs(set)do local f=type(k)=="string"and k or type(v)=="string"and v
-  if f then for cat,p in pairs(PREFIX)do local x=f:match(p);if x then out[cat][(x:gsub("maelstrom_plus","havoc"))]=true end end end end end
- return out end
 -- an Assignment as the game's screen shows it, from its map, rank, faction and modifier ids; modifiers in id order
 function M.assignment(map,rank,faction,ids,deps)
  deps=deps or {};local t=tables(deps);local L=localizer(deps)
@@ -132,25 +105,17 @@ function M.assignment(map,rank,faction,ids,deps)
   if ui then a.mods[#a.mods+1]={id=id,title=loc(L,ui.display_name)or "",desc=loc(L,ui.description)or "",icon=ui.icon}end end
  return a
 end
--- your own Assignment: the order the open screen shows, read with the screen's own flag reading, under the order's id as the board knows it
+-- your own Assignment: the order the open screen shows, read only with the screen's own flag reading, under the order's id as the board knows it
 function M.own(view,deps)
  local order=type(view)=="table"and view._parent and view._parent.havoc_order
  local bp=type(order)=="table"and order.blueprint;local map=type(bp)=="table"and bp.template and bp.template.id
  if type(map)~="string"then return nil end
- local ok,ex=pcall(view._extract_havoc_flags_data,view);if not ok or type(ex)~="table"then ex=flags(bp.flags)end
+ local ok,ex=pcall(view._extract_havoc_flags_data,view);if not ok or type(ex)~="table"then return nil end
  local ids={};for id in pairs(ex.circumstances or {})do ids[#ids+1]=id end
  local a=M.assignment(map,order.data and order.data.rank,(next(ex.factions or {})),ids,deps);if a then
   a.assignment_id,a.challenge,a.resistance=order.id,tonumber(bp.challenge),tonumber(bp.resistance)
-  for k,v in pairs(type(bp.flags)=="table" and bp.flags or {})do
-   local flag=type(k)=="string"and k or v
-   if type(flag)=="string"then
-    local name,tier=flag:match("^havoc%-mods%-([%w_]+)%-(%d+)$")
-    if name then
-     a.modifier_tiers=a.modifier_tiers or {}
-     a.modifier_tiers[name]=tonumber(tier)
-    end
-   end
-  end
+  for name,tier in pairs(type(ex.negative_modifiers)=="table"and ex.negative_modifiers or {})do
+   if type(name)=="string"and tonumber(tier)then a.modifier_tiers=a.modifier_tiers or {};a.modifier_tiers[name]=tonumber(tier)end end
  end
  return a
 end
@@ -160,8 +125,8 @@ function M.history(tracker)
  local data=type(tracker)=="table"and tracker.data;if type(data)~="table"then return nil end
  local list=data.run_history or {}
  local key=tostring(data).."|"..tostring(data.run_sequence).."|"..tostring(data.history_policy_revision).."|"..#list
+  .."|"..tostring(mod.io_times_revision).."|"..tostring(data.friend_tracking_revision)
  if hist and hist.key==key then return hist end
- I.learn(data)
  local idx=B.index(tracker);local h={maps={},people=idx.people,tracker=tracker}
  for k,l in pairs(idx.maps)do local out={};for _,run in ipairs(l)do if run.context.mode=="havoc"then out[#out+1]=run end end;if #out>0 then h.maps[k]=out end end
  hist={key=key,h=h,people=idx.people,runs={}}
@@ -172,9 +137,8 @@ local function last3(h)
  if h.recent then return h.recent end
  local tracker=h.h.tracker;local data=tracker.data;local recent,seen={},{}
  for _,run in ipairs(Overview.runs(tracker))do local c=run.context;local new={}
-  for _,set in ipairs({c.operative_roster or {},I.team_accounts(data,c)})do for id,p in pairs(set)do
-   if type(p)=="table"and not p.personal and tostring(id)~=tostring(c.character)then local k=I.key(p)
-    if k and not seen[k]then seen[k]=true;new[#new+1]={k=k,who=clean(p.steam_name or p.friend_name or p.name),account=p.account_id and tostring(p.account_id)}end end end end
+  for _,t in ipairs(I.teammates(data,c))do local k,p=t[1],t[2]
+   if not seen[k]then seen[k]=true;new[#new+1]={k=k,who=Name.person(p,"Steam Name Unavailable"),account=p.account_id and tostring(p.account_id)}end end
   table.sort(new,function(a,b)local x,y=a.who:lower(),b.who:lower();if x~=y then return x<y end;return a.k<b.k end)
   for _,p in ipairs(new)do local r=h.people[p.k]or {0,0};p.won,p.lost=r[1],r[2];recent[#recent+1]=p end
   if #recent>=3 then break end
@@ -182,10 +146,8 @@ local function last3(h)
  h.recent=recent;return recent
 end
 -- one map's Havoc runs in plain rows, as the Mission Board reads them, with each run's teammates as identity keys
-local function keys(run,data)local c=run.context;local out={}
- for _,set in ipairs({c.operative_roster or {},I.team_accounts(data,c)})do for id,p in pairs(set)do
-  if type(p)=="table"and not p.personal and tostring(id)~=tostring(c.character)then local k=I.key(p);if k then out[k]=true end
-   if p.account_id then out["account:"..tostring(p.account_id)]=true end end end end
+local function keys(run,data)local out={}
+ for _,t in ipairs(I.teammates(data,run.context))do out[t[1]]=true;if t[2].account_id then out["account:"..tostring(t[2].account_id)]=true end end
  return out end
 function M.runs(h,key,basis)
  local id=key.."|"..basis;local got=h.runs[id];if got then return got end
@@ -214,7 +176,7 @@ function M.party(view,deps,h,snap)
  local list={me};local members=call(party,"all_members")
  for _,m in ipairs(type(members)=="table"and members or {})do local id=call(m,"account_id")
   if id and m~=myself and tostring(id)~=my then id=tostring(id);local k=I.key({account_id=id})
-   local p={who=clean(call(m,"name")),account=id,keys={k,"account:"..id},high=tonumber(call(m,"havoc_rank_all_time_high")),cadence=tonumber(call(m,"havoc_rank_cadence_high"))}
+   local p={who=Name.person({name=call(m,"name")},"Teammate"),account=id,keys={k,"account:"..id},high=tonumber(call(m,"havoc_rank_all_time_high")),cadence=tonumber(call(m,"havoc_rank_cadence_high"))}
    local r=h and I.lookup(h.people,k);if r then p.mate={r[1],r[2]}end
    local b=snap and snap.members[id]
    -- a tile carried over a join or leave shows its Assignment while the board reconnects
@@ -228,7 +190,7 @@ end
 local function recent(h,deps)local managers=deps.managers or Managers;local out={}
  for _,p in ipairs(h and last3(h)or {})do if #out<3 then local e=presence(managers,p.account)
   local where=e and call(e,"is_online")~=false and WHERE[call(e,"activity_id")]or nil
-  out[#out+1]={who=p.who,account=p.account,won=p.won,lost=p.lost,where=where,can_invite=where==WHERE.hub,
+  out[#out+1]={who=p.who,account=p.account,won=p.won,lost=p.lost,where=where,
    high=e and tonumber(call(e,"havoc_rank_all_time_high")),cadence=e and tonumber(call(e,"havoc_rank_cadence_high"))}end end
  return out end
 -- the game's reset line, split into its words and the time, colour tags dropped; read again only when the game's text changes, and the same
@@ -268,7 +230,7 @@ function M.gather(view,deps)
  local a=M.own(view,deps);local players=M.party(view,deps,h,snap);players[1].a=a
  if a then a.owner=snap and snap.myself or players[1].account end
  local sharing=snap~=nil and #players>=2;local L=sharing and type(snap.launch)=="table"and snap.launch
- local src={hkey=h and h.key,basis=basis,label=deps.label or M.LABEL,my_rank=a and a.rank,max_rank=top(deps),players=players,maps={},reset=M.reset(view,deps),
+ local src={hkey=h and h.key,basis=basis,my_rank=a and a.rank,max_rank=top(deps),players=players,maps={},reset=M.reset(view,deps),
   sharing=sharing,votes=sharing and tally(snap,players)or nil,launch=L and {id=L.id,status=L.status,owner=L.owner,reason=L.reason}or nil,
   owner_launch=sharing and type(snap.owner_launch)=="table"and {requester=snap.owner_launch.requester,status=snap.owner_launch.status}or nil,
   presence_full=sharing and snap.presence_full==true or nil,presence_changed=sharing and snap.presence_changed==true or nil}

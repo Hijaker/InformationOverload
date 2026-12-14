@@ -1,11 +1,12 @@
 -- The scoreboard's Support page: revives, saves, blocks, dodges, time in coherency, blitzes and abilities for every human in the squad.
 -- Each is counted from what the server sends every client, the way the game counts its own end-of-mission stat; saves also take in
--- killing an enemy that has a teammate pinned. Kept on the mission as support[character id].
+-- killing an enemy that has a teammate pinned. Kept on the mission as support[character id], with each one's health lost
+-- (kill_streaks.lua's health hooks).
 return function(mod, api, d)
     local member, local_unit, invoke = d.member, d.local_unit, d.invoke
     local S = {}
     -- tracked: the seconds each player was alive and in the mission, which time in coherency is a share of
-    local FIELDS = {"revives", "saves", "blocked", "dodged", "coherency", "tracked", "blitzes", "abilities"}
+    local FIELDS = {"revives", "saves", "blocked", "dodged", "coherency", "tracked", "blitzes", "abilities", "hp_lost"}
     local function live()
         local m = api.tracker().mission
         if not m or not m.context or m.context.difficulty == "psykhanium" or not api.enabled() then return end
@@ -17,9 +18,14 @@ return function(mod, api, d)
         m.support = m.support or {}
         local r = m.support[id]
         if not r then r = {};for _, f in ipairs(FIELDS) do r[f] = 0 end;m.support[id] = r end
+        -- a row from before health lost was saved, as a resumed mission's, would give only part of it
+        if field == "hp_lost" and not r.hp_lost then return end
         r[field] = (r[field] or 0) + (n or 1)
     end
     S.bump = bump
+    function S.health_lost(unit, loss)
+        local m = live();if m and not m.context.excluded then bump(unit, "hp_lost", loss) end
+    end
 
     -- Revives and saves: the interaction's kind is taken as it starts, as the downed or pinned state can end before its success arrives
     local pending = setmetatable({}, {__mode = "k"})
@@ -164,6 +170,8 @@ return function(mod, api, d)
         -- an enemy stays counted as pinning for a moment after the pin ends, as its death report can arrive just after
         for enemy, p in pairs(pinned) do if clock - p.at > 1.5 then pinned[enemy] = nil end end
     end
+    -- a health init means the handle now holds a new enemy
+    function S.forget(unit) if unit then pinned[unit] = nil;saved[unit] = nil end end
     S.FIELDS = FIELDS
     return S
 end

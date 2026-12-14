@@ -8,8 +8,9 @@ return function(observer,engine,maths,own,active,mod)
  local function eligible(self)
   if not active()or not engine.activation_wants()or self._player_unit~=own()then return false end
   local data=ScriptUnit.has_extension(own(),'unit_data_system')
-  return data and not data.is_resimulating and data:read_component('slot_primary')==self._inventory_slot_component
+  return data and not data.is_resimulating and data:write_component('slot_primary')==self._inventory_slot_component
  end
+ local function report(err)if not reported then reported=true;mod:error('Attribution activation: %s',tostring(err))end end
  local function close(self)
   local s=states[self];states[self]=nil
   if s and s.epoch==engine.activation_epoch()and eligible(self)then engine.activation_result(s)end
@@ -29,20 +30,25 @@ return function(observer,engine,maths,own,active,mod)
    local ok,total,delta=pcall(function()return buffs:stat_buffs().weapon_special_max_activations,engine.activation_delta()end)
    if ok then c.total=total;c.delta=delta else
     c.s.invalid=true
-    if not reported then reported=true;mod:error('Attribution activation: %s',tostring(total))end
+    report(total)
    end
   end
   return func(t,tweak,slot,buffs,...)
  end)
  observer:wrap(Class,'on_exit_damage_window',function(func,self,...)
   local s=states[self]
-  if not s or s.epoch~=engine.activation_epoch()or not eligible(self)then states[self]=nil;return func(self,...)end
+  local ok,go=pcall(function()return s and s.epoch==engine.activation_epoch()and eligible(self)end)
+  if not ok then report(go)end
+  if not ok or not go then states[self]=nil;return func(self,...)end
   local slot=self._inventory_slot_component;local before=slot.num_special_charges
   local previous=reading;local c={s=s,slot=slot};reading=c;s.inside=true
   local result=pack(pcall(func,self,...));reading=previous;s.inside=nil
   if not result[1]then states[self]=nil;error(result[2],0)end
-  maths.consume(s,before,c.after or slot.num_special_charges,self._tweak_data.num_activations,c.total,c.delta)
-  if s.close then close(self)end
+  local done,err=pcall(function()
+   maths.consume(s,before,c.after or slot.num_special_charges,self._tweak_data.num_activations,c.total,c.delta)
+   if s.close then close(self)end
+  end)
+  if not done then states[self]=nil;report(err)end
   return unpack(result,2,result.n)
  end)
  return {finish=function()for self in pairs(states)do close(self)end end}

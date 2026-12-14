@@ -5,6 +5,7 @@ local D=mod:io_dofile(base.."io_view_definitions")
 local Overview=mod:io_dofile(base.."io_overview")
 local Timeline=mod:io_dofile(base.."combat_timeline")
 local TeamDamage=mod:io_dofile(base.."team_damage")
+local Times=mod:io_dofile(base.."mission_times")
 local C,F,commas,fmt=D.c,D.font,Overview.commas,Overview.compact
 local G={}
 local FAINT,FILL,GAP,BEST=D.rgba(221,183,99,.22),D.rgba(221,183,99,.08),D.rgba(169,191,153,.05),D.rgba(221,183,99,.09)
@@ -60,7 +61,7 @@ function G.series(run,width,cat)
  for _,s in ipairs(tl.segments)do local ev=Timeline.events(s);if ev and type(s.start_ms)=="number"and type(s.last_ms)=="number"and type(s.coverage)=="table"then
   use[#use+1]=s;n=n+#ev end end
  if #use==0 then return nil end
- local boss=run.completion_markers and run.completion_markers.boss_death
+ local boss=Times.boss_death(run)
  local c=cache[tl];if not c or c.n~=n or c.o~=o or c.boss~=boss then c={n=n,o=o,boss=boss};cache[tl]=c end
  if c.broken then return nil end
  local key=cat and cat~="total"and cat..width or width

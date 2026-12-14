@@ -8,7 +8,7 @@ local function pair(n,p,tail)if type(n)~="number"then return DASH end;return tos
 return function(view,cv,popup)
  local tracker=view:_tracker();local model=view.model
  if not tracker or not model or model.empty then K.empty(view,cv);return end
- view:_scope(cv,popup,model,nil,true)
+ view:_scope(cv,popup,model,true,true)
  local m=K.deaths(tracker,view.scope)
  local det=view.io_death_det or "all";local cur
  for _,o in ipairs(m.opts)do if o.value==det then cur=o end end

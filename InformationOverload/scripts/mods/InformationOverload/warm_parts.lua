@@ -10,15 +10,15 @@ local function damage(run)local d=run.damage;return type(d)=="table"and d or nil
 local function team(run)local t=run.team_damage;return type(t)=="table"and t or nil end
 -- what the match keeps for key, or nil
 function W.saved(run,key)local mt=getmetatable(run);local w=mt and mt.io_warm;return type(w)=="table"and w[key]or nil end
--- armour buckets with hits, each as hits, total, useful and overkill
+-- armour buckets with hits, each as hits, total, useful and overkill, and a DoT's lowest and highest tick where kept
 local function buckets(d)local out={};if type(d)~="table"then return out end
- for armour,b in pairs(d)do if type(b)=="table"and (b.hits or 0)>0 then out[armour]={b.hits,b.total or 0,b.useful or 0,b.overkill or 0}end end
+ for armour,b in pairs(d)do if type(b)=="table"and (b.hits or 0)>0 then out[armour]={b.hits,b.total or 0,b.useful or 0,b.overkill or 0,b.tick_low,b.tick_high}end end
  return out
 end
 local SLOTS={"melee","ranged","brain_burst","smite"}
 function W.slots(run)
  local d=safe(run);local weapons=d and d.weapons
- local p={soulblaze=buckets(d and d.dot_soulblaze),toxin=buckets(d and d.dot_toxin),burn=buckets(d and d.dot_burn),bleed=buckets(d and d.dot_bleed),slots={},weapons=weapons~=nil}
+ local p={soulblaze=buckets(d and d.dot_soulblaze),toxin=buckets(d and d.dot_toxin),sanctification=buckets(d and d.dot_sanctification),burn=buckets(d and d.dot_burn),bleed=buckets(d and d.dot_bleed),slots={},weapons=weapons~=nil}
  -- the Flamer's own share of the burn, on a match that keeps it
  if d and d.dot_burn_flamer then p.burn_flamer=buckets(d.dot_burn_flamer)end
  for _,slot in ipairs(SLOTS)do
@@ -27,17 +27,23 @@ function W.slots(run)
  end
  return p
 end
+-- your entries in the squad's damage: the character's own, and one kept for your unit before the character was known
+local function own(data,c)local ids,first={},nil
+ for id,p in pairs(data.members or {})do if id~="unknown_operative"and (p.personal==true or tostring(id)==tostring(c.character))then ids[id]=true;if tostring(id)==tostring(c.character)or not first then first=id end end end
+ return ids,first
+end
 function W.share(run)
- local c=run.context or {};local o={};local t=team(run);local data=t and Team.from_run(run)
+ local c=run.context or {};local o={};local data=team(run)
  if data and data.basis~="local_attack_snapshots"then
-  local ops,total,me={},0,nil
-  for id,p in pairs(data.members or {})do if id~="unknown_operative"then local u=Team.summary(data,id,"total").useful
-   if u>0 or p.personal then ops[#ops+1]={id=id,v=u,me=p.personal==true or id==tostring(c.character)};total=total+u;if ops[#ops].me then me=ops[#ops]end end end end
+  local ids,first=own(data,c);local ops,total,me={},0,nil
+  if first then me={id=first,v=0,me=true};ops[1]=me end
+  for id in pairs(data.members or {})do if id~="unknown_operative"then local u=Team.summary(data,id,"total").useful
+   if ids[id]then me.v=me.v+u;total=total+u elseif u>0 then ops[#ops+1]={id=id,v=u,me=false};total=total+u end end end
   table.sort(ops,function(a,b)if a.me~=b.me then return a.me end;return a.v>b.v end)
   if total>0 and me then o.team={ops=ops,total=total,mine=me.v,share=me.v/total}end
-  if me then local arm={};local p=data.members[me.id]
-   for _,groups in pairs(p.groups or {})do for key,b in pairs(groups)do if key~="void_shield"and (b.reported or 0)>0 then
-    local a=arm[key]or {t=key,dmg=0,useful=0,over=0,unc=key=="unknown"};arm[key]=a;a.dmg=a.dmg+(b.reported or 0);a.useful=a.useful+(b.useful or 0);a.over=a.over+(b.overkill or 0)end end end
+  if me then local arm={}
+   for id in pairs(ids)do for _,groups in pairs(data.members[id].groups or {})do for key,b in pairs(groups)do if key~="void_shield"and (b.reported or 0)>0 then
+    local a=arm[key]or {t=key,dmg=0,useful=0,over=0,unc=key=="unknown"};arm[key]=a;a.dmg=a.dmg+(b.reported or 0);a.useful=a.useful+(b.useful or 0);a.over=a.over+(b.overkill or 0)end end end end
    if next(arm)then o.armour=arm end end
  end
  return o
@@ -57,10 +63,11 @@ function W.melee(run)
 end
 -- your useful damage to bosses, for the End Screen's averages; none where the match kept no boss damage apart
 function W.boss(run)
- local c=run.context or {};local t=team(run);local data=t and Team.from_run(run)
+ local c=run.context or {};local data=team(run)
  if not (data and data.shield_partition)then return {}end
- for id,p in pairs(data.members or {})do if id~="unknown_operative"and (p.personal==true or id==tostring(c.character))then return {mine=Team.summary(data,id,"boss").useful or 0}end end
- return {}
+ local ids,first=own(data,c);if not first then return {}end
+ local n=0;for id in pairs(ids)do n=n+(Team.summary(data,id,"boss").useful or 0)end
+ return {mine=n}
 end
 -- a match that saved before it kept its boss damage has it read from its file once a launch, in the Mourningstar as the other pages' figures
 -- are, and held for the End Screen; kept on mod because io_dofile reruns this file, so the hub, Run Slots and the End Screen share it

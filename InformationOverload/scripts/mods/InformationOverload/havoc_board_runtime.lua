@@ -8,6 +8,11 @@ return function(mod, ports)
     local transport = ports.transport or mod:io_dofile(base .. "havoc_board_transport")(mod, Protocol)
     local service, K = {}, Protocol.fields
     local PASSING = {matchmaking = true, cinematic = true}
+    -- a launch still waiting on its owner, in the order it moves through
+    local IN_FLIGHT = {requesting = 1, accepted = 2, voting = 3}
+    -- How long each step waits for the owner's next reply. Presence can bring a reply LIVE seconds late, and a vote gets the
+    -- owner's 90 seconds plus that slack.
+    local WAIT = {requesting = Protocol.LIVE, accepted = Protocol.LIVE, voting = 120}
     local board, game, pending, event_manager, session, origin, scope, known
     local active, generation, elapsed, fetch_elapsed, useful = false, 0, 2, 30, false
     local assignment_status, shared, last_error, wire_error = "unknown", nil, nil, nil
@@ -91,7 +96,7 @@ return function(mod, ports)
     local function reset_note(reason) if board and mod.info then pcall(mod.info, mod, "Havoc board reset: %s", reason) end end
     -- A teammate who leaves takes only their own tile and votes, and one who joins starts with none: what the others had is carried onto the fresh board and shown
     -- while each teammate reconnects, up to LIVE seconds, then their own frames take over.
-    local function carry_over(old, members)
+    local function carry_over(old, members, mates)
         for owner, wanted in pairs(old.outgoing) do if members[owner] then board.outgoing[owner] = copy(wanted) end end
         for owner, assignment in pairs(old.held) do if members[owner] then board.held[owner] = copy(assignment) end end
         for owner, map in pairs(old.maps) do
@@ -99,10 +104,13 @@ return function(mod, ports)
                 local votes = {}
                 for id in pairs(members) do votes[id] = map.votes[id] or 0 end
                 board.maps[owner] = {assignment = copy(map.assignment), votes = votes}
-                if owner ~= board.myself then board.held[owner], board.ready[owner], carried_at[owner] = copy(map.assignment), old.ready[owner] or 0, now() end
+                if owner ~= board.myself then board.held[owner] = copy(map.assignment) end
             end
         end
-        board:emit("publish_own", {}); board:emit("publish_ready", {value = board:own_ready()})
+        -- every teammate whose I/O was heard from and who stays is carried, with a map or not, so their votes on yours outlast the reconnect
+        for id in pairs(members) do
+            if id ~= board.myself and mates[id] then board.ready[id], carried_at[id] = old.ready[id] or 0, now() end
+        end
     end
     local function synchronize()
         local myself, party, members = roster()
@@ -122,17 +130,23 @@ return function(mod, ports)
         local next_slots, signature = {}, {}
         for id in pairs(members) do next_slots[#next_slots + 1] = id end
         table.sort(next_slots)
-        if #next_slots > 4 then if board then clear() end; return nil, "strike team exceeds four members" end
+        if #next_slots > 4 then
+            if board then reset_note("strike team exceeds four members"); clear() end
+            return nil, "strike team exceeds four members"
+        end
         -- The party id and the accounts make the scope, so the scope alone tells another party or roster apart. Characters are left
         -- out: the assignment is the account's, and a character swapped or dropped for a moment must not start the board over.
         signature[1] = party
         for _, id in ipairs(next_slots) do signature[#signature + 1] = id end
         local next_scope = Protocol.digest(table.concat(signature, "|"))
         -- A PC clock belongs to a session: one stepped back would freeze the beat, so it starts a new session.
-        if origin and math.floor(now()) - origin < last_beat - 10 then clear() end
-        local carried
+        if origin and math.floor(now()) - origin < last_beat - 10 then reset_note("clock stepped back"); clear() end
+        local carried, mates
         if board and board.myself == myself and board.party == party and scope ~= next_scope then
-            carried = board
+            carried, mates = board, {}
+            -- a teammate without I/O is never carried, or their tile would read as running it
+            for id in pairs(peers) do mates[id] = true end
+            for id in pairs(carried_at) do mates[id] = true end
         end
         if not board or board.myself ~= myself or board.party ~= party or scope ~= next_scope then
             reset_note(board and (board.party ~= party and "another party" or board.myself ~= myself and "another account" or "a teammate joined or left, the rest kept") or "")
@@ -158,8 +172,7 @@ return function(mod, ports)
             for id, member in pairs(members) do useful = useful or id ~= myself and (member.activity == "hub" or PASSING[member.activity] == true) end
         end
         board:set_party(party, members)
-        if carried then carry_over(carried, members) end
-        board:drain_actions()
+        if carried then carry_over(carried, members, mates) end
         return board
     end
 
@@ -435,7 +448,6 @@ return function(mod, ports)
                 availability[id] = meta and "stale" or raw[K.meta] and raw[K.meta] ~= "" and "incompatible" or "unknown"
             end
         end end
-        board:drain_actions()
     end
 
     local function eligibility(owner, assignment_id, request_id)
@@ -458,7 +470,7 @@ return function(mod, ports)
         else local havoc = Managers.data_service and Managers.data_service.havoc; settings = havoc and havoc.get_settings and havoc:get_settings() end
         for _ in pairs(state.members) do count = count + 1 end
         if type(settings) == "table" and count < (tonumber(settings.min_participants) or 1) then blockers[#blockers + 1] = {reason = "party_too_small"} end
-        local outgoing = launch and launch.id ~= request_id and (launch.status == "requesting" or launch.status == "accepted" or launch.status == "voting")
+        local outgoing = launch and launch.id ~= request_id and IN_FLIGHT[launch.status]
         if owner_launch or outgoing then blockers[#blockers + 1] = {reason = "launch_in_progress"} end
         if owner and owner ~= state.myself and presence_full() then blockers[#blockers + 1] = {reason = "presence_full"} end
         if owner and owner ~= state.myself and presence_changed() then blockers[#blockers + 1] = {reason = "presence_changed"} end
@@ -480,16 +492,28 @@ return function(mod, ports)
     end
     function service.eligibility(owner, assignment_id) return eligibility(owner, assignment_id) end
 
-    -- a launch that turns to voting gets its own deadline, the owner's 90 seconds plus delivery slack
+    -- A launch only moves forward: the owner's frame keeps showing its last reply, so a stale one never revives a launch that
+    -- has ended. The one way back is a vote that began after a launch ran out before it ever reached voting.
     local function set_launch_status(status)
-        if status == "voting" and launch.status ~= "voting" then launch.voting_until = now() + 120 end
+        local from = launch.status
+        if from == status then return true end
+        if IN_FLIGHT[from] then
+            if IN_FLIGHT[status] and IN_FLIGHT[status] < IN_FLIGHT[from] then return false end
+        elseif not (from == "expired" and status == "voting" and not launch.voted) then return false end
         launch.status = status
+        if IN_FLIGHT[status] then
+            launch.expires = math.max(launch.expires, now() + WAIT[status])
+            launch.voted = launch.voted or status == "voting"
+            -- temporary consent lasts as long as the launch it was given for
+            local consent = board and board.consent
+            if consent and consent.attempt == launch.id then consent.expires = launch.expires end
+        end
+        return true
     end
     local function reply_to(sender, request, status)
         replies[sender] = {ack = request.session, status = status, id = request.id}
         if sender == board.myself and launch and launch.id == request.session .. "_" .. request.id then
-            set_launch_status(status)
-            if status ~= "accepted" and status ~= "voting" then board.consent = nil end
+            if set_launch_status(status) and not IN_FLIGHT[status] then board.consent = nil end
         end
         publish()
     end
@@ -566,10 +590,8 @@ return function(mod, ports)
                 end
                 if launch and launch.owner == id then
                     local response = Protocol.decode("R", peer.raw[K["reply" .. index[board.myself]]])
-                    if response and response.ack == session and session .. "_" .. response.id == launch.id then
-                        set_launch_status(response.status)
-                        if response.status ~= "accepted" and response.status ~= "voting" then board.consent, wire_request = nil, nil end
-                    end
+                    if response and response.ack == session and session .. "_" .. response.id == launch.id
+                        and set_launch_status(response.status) and not IN_FLIGHT[response.status] then board.consent, wire_request = nil, nil end
                 end
             end
         end
@@ -580,24 +602,25 @@ return function(mod, ports)
         if not state then return nil, reason end
         if not owner or not assignment_id then return nil, "owner and assignment ID required" end
         if not get_game().install() then return nil, "game voting hooks unavailable" end
-        if launch and (launch.status == "requesting" or launch.status == "accepted" or launch.status == "voting") then return nil, "launch already in progress" end
+        if launch and IN_FLIGHT[launch.status] then return nil, "launch already in progress" end
         local map = state.maps[owner]
         if not map or map.assignment.assignment_id ~= assignment_id then return nil, "assignment changed or unavailable" end
         if not eligibility(owner, assignment_id).allowed then return nil, "strike-team launch blocked" end
         local peer = peers[owner]
         if owner ~= state.myself and (not peer or not peer.synced or peer.meta.remote ~= 1) then return nil, "owner is unavailable or declines remote starts" end
-        local consent, err = state:prepare_start(owner, now())
-        if not consent then return nil, err end
+        local raw = Codec.encode(map.assignment, catalog())
+        if not raw then return nil, "assignment cannot be shared" end
         request_sequence = request_sequence + 1
         local id = session .. "_" .. request_sequence
-        state.consent.attempt = id
-        local raw = Codec.encode(map.assignment, catalog())
-        if not raw then state.consent = nil; return nil, "assignment cannot be shared" end
         local request = {session = session, owner = index[owner], ack = owner == state.myself and session or peer.session,
             assignment = Protocol.digest(raw), id = request_sequence, expires = now() + 30}
         local encoded, why = Protocol.encode("Q", request_frame(request))
-        if not encoded then state.consent = nil; return nil, why end
-        launch = {id = id, owner = owner, assignment_id = assignment_id, status = "requesting", expires = request.expires}
+        if not encoded then return nil, why end
+        -- the owner has 30 seconds to take the request up, and its reply can take a presence delivery more to come back
+        local deadline = now() + WAIT.requesting
+        local consent, err = state:prepare_start(owner, id, deadline)
+        if not consent then return nil, err end
+        launch = {id = id, owner = owner, assignment_id = assignment_id, status = "requesting", expires = deadline}
         if owner == state.myself then begin_launch(state.myself, request) else wire_request = request; publish() end
         return true, id
     end
@@ -609,7 +632,6 @@ return function(mod, ports)
         if assignment_id and (not map or map.assignment.assignment_id ~= assignment_id) then return nil, "assignment changed" end
         if owner ~= state.myself and (not peers[owner] or not peers[owner].synced) then return nil, "assignment owner unavailable" end
         local ok, err = state:request_vote(owner, value)
-        state:drain_actions()
         -- A vote decides an open prompt, so one cast while it is open answers it at once.
         if ok then publish(); check_prompt() end
         return ok, err
@@ -631,17 +653,13 @@ return function(mod, ports)
         local map = board.maps[owner]
         local left = remaining(owner, candidate.expires)
         if requester_session ~= candidate.ack or left <= 0 or left > 75 or not map or candidate.assignment ~= digest then return end
-        if type(mission_id) ~= "string" or candidate.mission ~= Protocol.digest(mission_id) then return nil, "different_mission" end
+        if type(mission_id) ~= "string" or candidate.mission ~= Protocol.digest(mission_id) then return end
         return {assignment_id = map.assignment.assignment_id, id = candidate.ack .. "_" .. candidate.id}
     end
     check_prompt = function()
         if not prompt or not board or prompt.view._has_voted or prompt.attempted then return end
-        local found, mismatch = correlated_attempt(prompt.owner, prompt.mission_id)
-        local consent = board.consent
-        -- The normal vote can reach the requester before the owner's presence
-        -- advertisement. Keep that prompt manual while correlation catches up.
-        if not found and mismatch ~= "different_mission" and consent and consent.owner == prompt.owner
-            and consent.expires >= now() and launch and launch.id == consent.attempt then return end
+        -- with the owner's attempt not yet read the prompt stays manual, and each tick tries again
+        local found = correlated_attempt(prompt.owner, prompt.mission_id)
         local decision = board:prompt_decision("havoc", found and prompt.owner, found and found.assignment_id, found and found.id, now())
         -- Prompts are only ever accepted for the player; everything else stays the game's normal prompt.
         if decision ~= "yes" then return end
@@ -663,7 +681,7 @@ return function(mod, ports)
             clear()
             after_vote = {at = now()}
         else
-            board:attempt_finished(false)
+            board.consent = nil
             if owner_launch then reply_to(owner_launch.sender, owner_launch.request, "rejected") end
             owner_launch, attempt, wire_request, prompt = nil, nil, nil, nil
             if launch then launch.status = "rejected" end
@@ -747,8 +765,7 @@ return function(mod, ports)
                 if board then reply_to(operation.sender, operation.request, "expired") end
             end
         end
-        if launch and ((launch.status == "voting" and launch.voting_until and now() > launch.voting_until)
-            or (now() > launch.expires and (launch.status == "requesting" or launch.status == "accepted"))) then
+        if launch and IN_FLIGHT[launch.status] and now() > launch.expires then
             launch.status, wire_request = "expired", nil
             if board then board.consent = nil end
         end

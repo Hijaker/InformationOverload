@@ -40,10 +40,10 @@ end
 
 function Records:run_mission_name(c)
     if c.psykhanium_log and c.mission_display_name then return c.mission_display_name end
-    if Records.mission_display_name and c.mission_name then local label=Records.mission_display_name(c.mission_name);if label and label~="Unknown mission" then return label end end
+    if Records.mission_display_name and c.mission_name then local label=Records.mission_display_name(c.mission_name);if label and label~="Unknown Mission" then return label end end
     local label=c.mission_display_name
     if type(label)=="string" and label~="" and not label:find("<unlocalized",1,true) and not label:match("^[%w]+_[%w_]+$") then return label end
-    return "Unknown mission"
+    return "Unknown Mission"
 end
 
 end

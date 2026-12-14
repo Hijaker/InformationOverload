@@ -7,13 +7,14 @@ function E.kind(stat)
  if stat=='warp_charge_amount'or stat=='warp_charge_amount_smite'then return 'peril_gain'end
  if stat=='warp_charge_dissipation_multiplier'then return 'peril_quell'end
  if stat=='vent_warp_charge_speed'then return 'peril_vent'end
+ -- Movement speed (182): measured only on the talents that ask for it (the roster drops it from every other), as uptime and a time-weighted average.
+ if stat=='movement_speed'then return 'uptime'end
  if has(stat,'movement')or has(stat,'movespeed')or has(stat,'threat')or has(stat,'coherency')or has(stat,'dodge')or has(stat,'immunity')or stat=='perfect_block_timing'or stat=='clip_size_modifier'or stat=='ammo_reserve_capacity'or stat=='ability_extra_charges'or stat=='extra_max_amount_of_grenades'or stat=='extra_max_amount_of_wounds'or stat=='stamina_modifier'or stat=='max_health_modifier'or stat=='toughness'or stat=='toughness_bonus'or stat=='toughness_bonus_flat'or stat=='fov_multiplier'then return 'excluded'end
  if has(stat,'toughness')then if has(stat,'damage_taken')then return 'in'end;return 'excluded'end
  if has(stat,"critical_strike_chance")and not has(stat,"convert")then return "crit"end
  if has(stat,"block")or has(stat,"deflect")then return "block"end
  if stat=='reload_speed'then return 'reload'end
  if stat=='wield_speed'then return 'swap'end
- if stat=='movement_speed'or stat=='sprint_movement_speed'then return 'movement'end
  if stat=='revive_speed_modifier'or stat=='assist_speed_modifier'then return 'support'end
  if has(stat,"damage_taken")or has(stat,"damage_reduction")or has(stat,"resistance")then return "in"end
  if armour[stat]or has(stat,"damage")or has(stat,"power_level")or has(stat,"rending")or has(stat,"hit_mass")or has(stat,"cleave")or has(stat,"finesse")or has(stat,"impact")or has(stat,"attack_speed")then return "out"end
@@ -39,7 +40,8 @@ function E.eligible(stat,e)
  if armour[stat]then return e.armour and e.armour==armour[stat]end
  if has(stat,'first_target_melee')and attack~='melee'then return false end
  if has(stat,'finesse')then if e.crit==nil or e.weakspot==nil then return nil end;if not e.crit and not e.weakspot then return false end end
- if stat=='finesse_close_range_modifier'or stat=='close_range_rending_multiplier'then return e.distance and e.distance<(e.close or 12.5)end
+ if stat=='finesse_close_range_modifier'then return e.attack_type=='ranged'and e.distance and e.distance<(e.close or 12.5)end
+ if stat=='close_range_rending_multiplier'then return e.distance and e.distance<(e.close or 12.5)end
  if has(stat,"weakspot")then if e.weakspot==nil then return nil end;if not e.weakspot then return false end end
  if has(stat,"critical")and not has(stat,"chance")then if e.crit==nil then return nil end;if not e.crit then return false end end
  if has(stat,"backstab")then return e.backstab end

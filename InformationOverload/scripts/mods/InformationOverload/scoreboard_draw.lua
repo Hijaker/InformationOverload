@@ -37,12 +37,13 @@ local function mw(pen,s,size,font)
  local v=bys[s];if not v then v=pen:width(s,size,font);bys[s]=v;all.n=all.n+1 end;return v
 end
 local function tw(pen,s,size,font,k)return pen.width and mw(pen,s,size,font)or #s*size*k end
--- the kill kinds' colours on the Tracker Panel's mix bar, in S.CATS order: melee horde, ranged horde, elite, special, boss
+-- the kill kinds' colours on the Tracker Panel's mix bar, in S.CATS order: melee horde, ranged horde, elite, special, boss; a kind that names
+-- its place in that order as its third value takes that place's colour
 local MIX={D.rgba(169,191,153,1),D.rgba(104,146,170,1),D.rgba(221,183,99,1),D.rgba(196,96,64,1),D.rgba(236,214,160,1)}
 -- the key's items, each name with its count and colour, kept between frames
 local ITEMS={}
 local function key_items(cats)
- for i,e in ipairs(cats)do local it=ITEMS[i]or {};ITEMS[i]=it;it[1],it[2],it[3]=e[1],commas(e[2]or 0),MIX[i]or C.label end
+ for i,e in ipairs(cats)do local it=ITEMS[i]or {};ITEMS[i]=it;it[1],it[2],it[3]=e[1],commas(e[2]or 0),MIX[e[3]or i]or C.label end
  for i=#ITEMS,#cats+1,-1 do ITEMS[i]=nil end;return ITEMS
 end
 local function key_iw(pen,it,s,pad,k)return pad+tw(pen,it[1],s,F.medium,k)+5+tw(pen,it[2],s+2,F.title,k)end
@@ -81,29 +82,34 @@ local function kills_best(t)
 end
 -- the time to beat the best clear as its own figure under the clock: gold while it is ahead, grey once past; nil with no best to chase
 local function beat(t,seconds)
- local rt=S.record(t,seconds);if not rt then return nil end
- local left=t.best_clear-(t.clock_seconds or seconds)
+ local left=S.record(t,seconds);if not left then return nil end
  if left>0 then return S.best_clock(t,t.final and left or math.ceil(left)),t.final and "Under Your Old Best"or "Left To Beat Your Best",true end
  return "+"..S.best_clock(t,-left),"Over Your Best",false
 end
 -- Kills Leads: the clock on the left with a bar toward the best clear and the time to beat under it; Kills across the top of the right with
 -- its best and its mix of kinds; the two kill streaks and Downs in three cells under it, every best a grey label with a gold figure
 -- w widens the Kills side, the clock keeping its column; f scales the whole panel from its corner, through a pen kept on the pen it scales
+-- A box sized on the Move screen spreads across by fx and down by fy; its type stays at f, or comes down with whichever is less than f, so a box
+-- made wider or taller spreads its layout around type of the same size and one made narrower or shorter shrinks its type with it.
 local SCALED={}
-function SCALED:rect(x,y,w,h,c,l)local f,ox,oy=self.f,self.ox,self.oy;self.pen:rect(ox+(x-ox)*f,oy+(y-oy)*f,math.max(1,w*f),math.max(1,h*f),c,l)end
-function SCALED:text(s,x,y,w,h,size,c,align,font)local f,ox,oy=self.f,self.ox,self.oy;self.pen:text(s,ox+(x-ox)*f,oy+(y-oy)*f,w*f,h*f,size*f,c,align,font)end
-local function scaled_width(q,s,size,font)return q.pen:width(s,size*q.f,font)/q.f end
+function SCALED:rect(x,y,w,h,c,l)local fx,fy,ox,oy=self.fx,self.fy,self.ox,self.oy;self.pen:rect(ox+(x-ox)*fx,oy+(y-oy)*fy,math.max(1,w*fx),math.max(1,h*fy),c,l)end
+function SCALED:text(s,x,y,w,h,size,c,align,font)local fx,fy,ox,oy=self.fx,self.fy,self.ox,self.oy;self.pen:text(s,ox+(x-ox)*fx,oy+(y-oy)*fy,w*fx,h*fy,size*self.f,c,align,font)end
+function SCALED:texture(m,x,y,w,h,c)if self.pen.texture then local f,ox,oy=self.f,self.ox,self.oy;self.pen:texture(m,ox+(x-ox)*self.fx,oy+(y-oy)*self.fy,w*f,h*f,c)end end
+local function scaled_width(q,s,size,font)return q.pen:width(s,size*q.f,font)/q.fx end
 local SCALED_META={__index=SCALED}
-local function scaled(pen,ox,oy,f)
+local function scaled(pen,ox,oy,f,fx,fy)
+ fx,fy=fx or f,fy or f;f=math.min(f,fx,fy)
  local q=pen.io_scaled;if not q then q=setmetatable({pen=pen},SCALED_META);pen.io_scaled=q end
- q.ox,q.oy,q.f=ox,oy,f;q.width=pen.width and scaled_width or false
- -- its widths are kept by the whole scale it measures at
- q.k=f*(pen.k or 1)
+ q.ox,q.oy,q.f,q.fx,q.fy=ox,oy,f,fx,fy;q.width=pen.width and scaled_width or false
+ -- its widths are kept by the whole scale it measures at, and how far across that is spread
+ local k=f*(pen.k or 1);if fx==f then q.k=k else if q.kf~=k or q.kx~=fx then q.kf,q.kx,q.kk=k,fx,k.."/"..fx end;q.k=q.kk end
  return q
 end
-function W.tm(pen,x,y,t,seconds,w,f)
- local bw,h=S.size("tm");w=w or bw;f=f or 1
- if f~=1 then pen=scaled(pen,x,y,f)end
+-- whether a box is drawn at other than its own size across or down
+local function spread(f,fx,fy)return (fx~=nil and fx~=f)or (fy~=nil and fy~=f)end
+function W.tm(pen,x,y,t,seconds,w,f,fx,fy)
+ local bw,h=S.TM[1],S.TM[2];w=w or bw;f=f or 1
+ if f~=1 or spread(f,fx,fy)then pen=scaled(pen,x,y,f,fx,fy)end
  box(pen,x,y,w,h,C.frame)
  pen:text(S.cut(t.title,46),x+24,y+12,w-48,34,26,C.value,"left",F.title);pen:rect(x+24,y+52,w-48,1,C.rule,1)
  local ay=y+64;local ax,bx=x+24,x+246;local rw=x+w-24-bx
@@ -129,7 +135,7 @@ function W.tm(pen,x,y,t,seconds,w,f)
  if t.kills_best then pen:text(kills_best(t),sx,ay+26,sw,20,15,C.muted,"left",F.medium)end
  local total=0;for _,e in ipairs(t.cats)do total=total+(e[2]or 0)end
  if total>0 then local cx=sx
-  for i,e in ipairs(t.cats)do if (e[2]or 0)>0 then local cw=math.max(1,(sw-2*(#t.cats-1))*e[2]/total);pen:rect(cx,ay+52,cw,6,MIX[i]or C.label,2);cx=cx+cw+2 end end
+  for i,e in ipairs(t.cats)do if (e[2]or 0)>0 then local cw=math.max(1,(sw-2*(#t.cats-1))*e[2]/total);pen:rect(cx,ay+52,cw,6,MIX[e[3]or i]or C.label,2);cx=cx+cw+2 end end
  else pen:rect(sx,ay+52,sw,6,C.track,1)end
  -- the key's items spread across the whole right side from their own measured widths, smaller where they would not fit
  local items=key_items(t.cats)
@@ -149,7 +155,7 @@ function W.tm(pen,x,y,t,seconds,w,f)
   if best then pen:text(best,cx+px,ay+204,cw-px-8,18,14,C.muted,"left",F.medium)end
   cx=cx+cw
  end
- return w*f,h*f
+ return w*(fx or f),h*(fy or f)
 end
 -- the Tab panel draws through these at its corner and scale, set as it starts
 local TP,TX,TY,TF
@@ -173,13 +179,22 @@ local function tab_name(pen,base,diff,room)
  if by then by[diff or false]={name,size}end
  return name,size
 end
+-- the Tracker Panel beside the Esc menu at (x,y): scaled to the menu's height, widened on the Kills side to its width, then sized as picked on the Move screen
+function W.esc_tm(pen,x,y,t,seconds,get,sw,sh)
+ local tw,th=S.size("tm_esc");local _,_,f,wx,hy=S.esc_size(get,sw,sh);local k=th/S.TM[2]
+ return W.tm(pen,x,y,t,seconds,tw/k,k*f,k*f*wx,k*f*hy)
+end
 -- Layout A, in the Tab overlay's top right corner: the game's difficulty icon and the mission over the Tracker Panel's Kills Leads, pressed to the
--- slot's 800 by 250. f scales it to the slot; ic holds the overlay's own difficulty icon, its space left empty when missing.
+-- slot's S.size("tm"), 800 by 250. f scales it to the slot; ic holds the overlay's own difficulty icon, its space left empty when missing.
 local NO_ICONS={}
-function W.tab(pen,x,y,t,seconds,f,_,ic)
+function W.tab(pen,x,y,t,seconds,f,ic,fx,fy)
  f=f or 1;ic=ic or NO_ICONS
+ local nw,nh=S.size("tm")
+ -- sized across or down on the Move screen, it is laid out at its own size through a pen that spreads it
+ local ow,oh=nw*(fx or f),nh*(fy or f)
+ if spread(f,fx,fy)then pen=scaled(pen,x,y,f,fx,fy);f=1 end
  TP,TX,TY,TF=pen,x,y,f
- local w,h=800*f,250*f
+ local w,h=nw*f,nh*f
  box(pen,x,y,w,h,C.frame)
  if ic.difficulty and pen.texture then pen:texture(ic.difficulty,x+24*f,y+14*f,40*f,40*f,C.value)end
  local room=696
@@ -207,7 +222,7 @@ function W.tab(pen,x,y,t,seconds,f,_,ic)
  if t.kills_best then tx(kills_best(t),sx,97,sw,16,13,C.muted)end
  local total=0;for _,e in ipairs(t.cats)do total=total+(e[2]or 0)end
  if total>0 then local cx=sx
-  for i,e in ipairs(t.cats)do if (e[2]or 0)>0 then local cw=math.max(1,(sw-2*(#t.cats-1))*e[2]/total);rc(cx,118,cw,6,MIX[i]or C.label,2);cx=cx+cw+2 end end
+  for i,e in ipairs(t.cats)do if (e[2]or 0)>0 then local cw=math.max(1,(sw-2*(#t.cats-1))*e[2]/total);rc(cx,118,cw,6,MIX[e[3]or i]or C.label,2);cx=cx+cw+2 end end
  else rc(sx,118,sw,6,C.track,1)end
  local items=key_items(t.cats)
  local ks=13
@@ -225,7 +240,7 @@ function W.tab(pen,x,y,t,seconds,f,_,ic)
   if best then tx(best,cx+px,227,lw,15,13,C.muted)end
   cx=cx+cw
  end
- return w,h
+ return ow,oh
 end
 local function gold(r,f)if f=="coherency"and r.coherency_share then f="coherency_share"end;return r.top[f]and C.gold or C.value end
 -- downs and deaths are never gold
@@ -244,8 +259,8 @@ local function table_rows(pen,x,y,rows,page)
   if r.you then pen:rect(x+20,ry+1,w-40,57,C.on,1);pen:rect(x+20,ry+1,4,57,C.gold,2)end
   pen:text(S.cut(r.name,20),x+30,ry+6,290,26,20,name_colour(r),"left",F.body);pen:text(class_line(r),x+30,ry+31,290,20,15,C.muted,"left",F.medium)
   if sup then pen:text(fig(r,"coherency"),x+320,ry+4,200,32,26,gold(r,"coherency"),"right",F.title);if r.coherency_share then bar(pen,x+400,ry+40,120,r.coherency_share,r.you and C.gold or C.label)end
-  else pen:text(S.commas(r.damage),x+320,ry+4,200,32,26,gold(r,"damage"),"right",F.title);bar(pen,x+400,ry+40,120,r.share,r.you and C.gold or C.label)end
-  for j=2,#cols do local c=cols[j];pen:text(S.commas(r[c[3]]),x+c[2]-80,ry,80,58,26,plain[c[3]]and C.value or gold(r,c[3]),"right",F.title)end
+  else pen:text(commas(r.damage),x+320,ry+4,200,32,26,gold(r,"damage"),"right",F.title);bar(pen,x+400,ry+40,120,r.share,r.you and C.gold or C.label)end
+  for j=2,#cols do local c=cols[j];pen:text(commas(r[c[3]]),x+c[2]-80,ry,80,58,26,plain[c[3]]and C.value or gold(r,c[3]),"right",F.title)end
  end
  return w,h
 end
@@ -257,17 +272,17 @@ local function cards(pen,x,y,rows,page)
   pen:text(sup and "Time In Coherency"or "Damage",cx+16,y+62,cw-32,20,15,C.muted,"left",F.medium);pen:text(sup and "SUPPORT"or "COMBAT",cx+16,y+62,cw-32,20,13,C.muted,"right",F.body)
   if sup then pen:text(fig(r,"coherency"),cx+16,y+82,cw-32,46,40,gold(r,"coherency"),"left",F.title)
    if r.coherency_share then bar(pen,cx+16,y+134,cw-32,r.coherency_share,r.you and C.gold or C.label);pen:text("With at least one teammate",cx+16,y+144,cw-32,20,15,C.muted,"left",F.medium)end
-  else pen:text(S.commas(r.damage),cx+16,y+82,cw-32,46,40,gold(r,"damage"),"left",F.title)
+  else pen:text(commas(r.damage),cx+16,y+82,cw-32,46,40,gold(r,"damage"),"left",F.title)
    bar(pen,cx+16,y+134,cw-32,r.share,r.you and C.gold or C.label)
    pen:text(string.format("%.0f%% of the squad's damage",100*r.share),cx+16,y+144,cw-32,20,15,C.muted,"left",F.medium)
   end
   pen:rect(cx+16,y+172,cw-32,1,C.rule,1)
   for j,f in ipairs(sup and SUP_CARD or CARD)do local ry=y+176+(j-1)*26
-   pen:text(f[1],cx+16,ry,120,26,17,C.label,"left",F.medium);pen:text(S.commas(r[f[2]]),cx+16,ry,cw-32,26,22,gold(r,f[2]),"right",F.title)
+   pen:text(f[1],cx+16,ry,120,26,17,C.label,"left",F.medium);pen:text(commas(r[f[2]]),cx+16,ry,cw-32,26,22,gold(r,f[2]),"right",F.title)
   end
   pen:rect(cx+16,y+258,cw-32,1,C.rule,1)
-  pen:text("Downs",cx+16,y+262,90,26,17,C.label,"left",F.medium);pen:text(S.commas(r.downs),cx+16,y+262,90,26,22,C.value,"right",F.title)
-  pen:text("Deaths",cx+124,y+262,90,26,17,C.label,"left",F.medium);pen:text(S.commas(r.deaths),cx+124,y+262,cw-140,26,22,C.value,"right",F.title)
+  pen:text("Downs",cx+16,y+262,90,26,17,C.label,"left",F.medium);pen:text(commas(r.downs),cx+16,y+262,90,26,22,C.value,"right",F.title)
+  pen:text("Deaths",cx+124,y+262,90,26,17,C.label,"left",F.medium);pen:text(commas(r.deaths),cx+124,y+262,cw-140,26,22,C.value,"right",F.title)
  end
  return w,h
 end
@@ -300,8 +315,9 @@ local TIPS={damage={"Damage","Damage dealt to enemies."},boss={"Boss Damage","Da
  blitzes={"Blitzes Used","Blitzes used.","A teammate's are worked out from their charges, so they can be slightly off."},
  abilities={"Abilities Used","Combat abilities used.","A teammate's are worked out from their charges, so they can be slightly off."}}
 local EMPTY={}
--- FX the scale across, which the Squad Table alone may stretch past FS to fill the room it is given, its type kept at FS
-local PEN,X0,Y0,FS,FX=nil,0,0,1,1
+-- FX the scale across, which the Squad Table alone may stretch past FS to fill the room it is given, its type kept at FS; FY the scale down,
+-- FS unless sized on the Move screen, and WK what a width measured at the type's size comes to in the layout's units across
+local PEN,X0,Y0,FS,FX,FY,WK=nil,0,0,1,1,1,1
 local CARDS=false
 -- the cursor in screen units while it is up, and what is under it this frame: a figure's name, or "kind" with its row and kind
 local HP,HIT,HR,HK,HX,HY,HW,HH
@@ -325,18 +341,18 @@ function share(p,kills)
  local by=SHARE[p];if not by then by={};SHARE[p]=by end
  local k=kills or false;local s=by[k];if not s then s=kills and p.."%  ·  "..commas(kills)or p.."%";by[k]=s;share_n=share_n+1 end;return s
 end
-local function width(s,size,font)if not PEN.width then return #s*size*.55 end;return mw(PEN,s,size,font)end
-local function R(ax,ay,aw,ah,c,l)PEN:rect(X0+ax*FX,Y0+ay*FS,math.max(1,aw*FX),math.max(1,ah*FS),c,l)end
+local function width(s,size,font)if not PEN.width then return #s*size*.55*WK end;return mw(PEN,s,size,font)*WK end
+local function R(ax,ay,aw,ah,c,l)PEN:rect(X0+ax*FX,Y0+ay*FY,math.max(1,aw*FX),math.max(1,ah*FY),c,l)end
 -- a text too long for its box comes down in size to fit it, as the mockup's do
 local function T(s,ax,ay,aw,ah,size,c,align,font)
- local room=aw*FX/FS;local tw=width(s,size,font);if tw>room then size=math.max(9,math.floor(2*size*room/tw)/2)end
- PEN:text(s,X0+ax*FX,Y0+ay*FS,aw*FX,ah*FS,size*FS,c,align,font)
+ local room=aw*FX/FS;local tw=width(s,size,font)/WK;if tw>room then size=math.max(9,math.floor(2*size*room/tw)/2)end
+ PEN:text(s,X0+ax*FX,Y0+ay*FY,aw*FX,ah*FY,size*FS,c,align,font)
 end
 local function B(ax,ay,aw,k,fill)R(ax,ay,aw,5,C.track,1);if k>0 then R(ax,ay,math.max(1,aw*math.min(1,k)),5,fill,2)end end
 local function hit(ax,ay,aw,ah,key,r,k)
  if not HP then return end
- local x,y=X0+ax*FX,Y0+ay*FS
- if HP.x>=x and HP.x<x+aw*FX and HP.y>=y and HP.y<y+ah*FS then HIT,HR,HK,HX,HY,HW,HH=key,r,k,ax,ay,aw,ah end
+ local x,y=X0+ax*FX,Y0+ay*FY
+ if HP.x>=x and HP.x<x+aw*FX and HP.y>=y and HP.y<y+ah*FY then HIT,HR,HK,HX,HY,HW,HH=key,r,k,ax,ay,aw,ah end
 end
 -- the table's row: the rule above, the player's own tinted with its gold edge, name and class, then the damage with its share and the other figures
 local function row_start(r,ry,w)
@@ -346,8 +362,8 @@ local function row_start(r,ry,w)
 end
 local function table_row(r,ry,w)
  row_start(r,ry,w)
- local d=BAR_COLS[1];T(commas(r.damage),d[3]-d[4],ry+4,d[4],32,26,gold(r,"damage"),"right",F.title);B(d[3]-120,ry+40,120,r.share,r.you and C.gold or C.label);hit(d[3]-d[4],ry,d[4],52,"damage")
- for j=2,#BAR_COLS do local c=BAR_COLS[j];T(commas(r[c[1]]),c[3]-c[4],ry,c[4],52,24,plain[c[1]]and C.value or gold(r,c[1]),"right",F.title);hit(c[3]-c[4],ry,c[4],52,c[1])end
+ local d=BAR_COLS[1];T(commas(r.damage),d[3]-d[4],ry+4,d[4],32,26,gold(r,"damage"),"right",F.title);B(d[3]-120,ry+40,120,r.share,r.you and C.gold or C.label);hit(d[3]-d[4],ry,d[4],52,"damage",r)
+ for j=2,#BAR_COLS do local c=BAR_COLS[j];T(commas(r[c[1]]),c[3]-c[4],ry,c[4],52,24,plain[c[1]]and C.value or gold(r,c[1]),"right",F.title);hit(c[3]-c[4],ry,c[4],52,c[1],r)end
 end
 -- the Support page's row: the same start, then a column for each figure
 local function support_row(r,ry,w)
@@ -407,8 +423,8 @@ local function key(t,ky,w)
 end
 -- Squad Table: Damage, Boss Dmg, Weakspots, Crits, Kills, Downs and Deaths, the kinds bar along each row and the key under them
 local function table_extra(rows,page)
- local n=#rows;local w,h=S.size("squad","table",n,nil,true);local support=page=="support"
- box(PEN,X0,Y0,w*FX,h*FS,C.frame)
+ local n=#rows;local w,h=S.size("squad","table",n,true);local support=page=="support"
+ box(PEN,X0,Y0,w*FX,h*FY,C.frame)
  T("PLAYER",30,8,200,22,15,C.muted,"left",F.body);T(support and "SUPPORT"or "COMBAT",110,8,120,22,15,C.gold_hi,"left",F.body)
  for _,c in ipairs(support and SUPPORT_COLS or BAR_COLS)do T(c[2],c[3]-c[4],8,c[4],22,15,C.muted,"right",F.body);hit(c[3]-c[4],8,c[4],22,c[1])end
  if support then for i,r in ipairs(rows)do support_row(r,52+(i-1)*84,w)end;return w,h end
@@ -429,9 +445,9 @@ local function card_row(r,cx,e)
 end
 -- Squad Cards: each card grows down with Boss Dmg, Weakspots Hit and Critical Hits, and the kinds of kill under Kills
 local function cards_extra(rows,page)
- local w,h=S.size("squad","cards",#rows,nil,true);local support=page=="support"
+ local w,h=S.size("squad","cards",#rows,true);local support=page=="support"
  for i,r in ipairs(rows)do local cx=(i-1)*240
-  box(PEN,X0+cx*FS,Y0,230*FS,h*FS,r.you and C.gold or C.frame)
+  box(PEN,X0+cx*FX,Y0,230*FX,h*FY,r.you and C.gold or C.frame)
   T(cut(r.name,16),cx+16,12,198,26,20,name_colour(r),"left",F.body);T(class_line(r),cx+16,38,198,20,15,C.muted,"left",F.medium)
   T("Damage",cx+16,62,198,20,15,C.muted,"left",F.medium);T(support and "SUPPORT"or "COMBAT",cx+16,62,198,20,13,C.muted,"right",F.body)
   T(commas(r.damage),cx+16,82,198,46,40,gold(r,"damage"),"left",F.title);hit(cx+16,62,198,106,"damage")
@@ -466,7 +482,7 @@ local function caption(bw,bh)
  if HIT=="downs"or HIT=="deaths"then local list={}
   for _,e in ipairs(falls)do local died=e.outcome~="down"
    if HIT=="downs"and e.outcome~="direct_death"or HIT=="deaths"and died then local t=HIT=="deaths"and e.died_t or e.t
-    list[#list+1]=(t and S.clock(t).." "or "")..(e.what or "Unknown cause")..(HIT=="downs"and e.outcome=="down_to_death"and ", then died"or "")end end
+    list[#list+1]=(t and S.clock(t).." "or "")..(e.what or "Unknown Cause")..(HIT=="downs"and e.outcome=="down_to_death"and ", then died"or "")end end
   if #list>0 then lines={TIPS[HIT][1],unpack(list)}elseif CARDS then lines=nil end
  elseif HIT=="revives"then local list={}
   for _,q in ipairs(HR and HR.lifted or EMPTY)do list[#list+1]=q.name..(q.n>1 and " x"..q.n or "")end
@@ -491,22 +507,32 @@ end
 -- the Strip: a row each, its name and class, its headline figure over a bar and a line of figures under it; Combat leads with damage and its
 -- share of the squad's, Support with time in coherency. Each figure on the line is its own text, so it can be hovered, and a line too long
 -- for the row comes down in size to fit it.
+-- a Strip row's name and class on one line short of room, the class cut first and then the name
+local CLASS_INK=D.rgba(132,149,120)
+local function name_line(r,ry,room)
+ local full=class_line(r);local name,cl=cut(r.name,18),full;local nw,cw=width(name,20,F.body),width(cl,20,F.body)
+ local n=#full;while n>4 and nw+10+cw>room do n=n-1;cl=cut(full,n);cw=width(cl,20,F.body)end
+ local m=18;while m>4 and nw+10+cw>room do m=m-1;name=cut(r.name,m);nw=width(name,20,F.body)end
+ T(name,22,ry+6,nw+2,28,20,name_colour(r),"left",F.body)
+ if cl~=""then T(cl,32+nw,ry+6,cw+2,28,20,CLASS_INK,"left",F.body)end
+end
 local function strip(rows,seconds,page)
  local w,h=S.size("squad","strip",#rows);local support=page=="support"
- box(PEN,X0,Y0,w*FS,h*FS,C.frame)
+ box(PEN,X0,Y0,w*FX,h*FY,C.frame)
  T("Scoreboard",22,12,300,36,28,C.value,"left",F.title)
  local right=w-22
  if seconds then local c=S.clock(seconds);T(c,22,12,w-44,36,18,C.muted,"right",F.medium);right=right-width(c,18,F.medium)-16 end
- if page then T(support and "SUPPORT"or "COMBAT",right-140,12,140,36,15,C.gold_hi,"right",F.body)end
+ T(support and "SUPPORT"or "COMBAT",right-140,12,140,36,15,C.gold_hi,"right",F.body)
  R(22,54,w-44,1,C.rule,1)
  local list=support and STRIP_SUPPORT or STRIP;local gap=width(" · ",16,F.medium)
  for i,r in ipairs(rows)do local ry=60+(i-1)*72
   if i>1 then R(22,ry,w-44,1,C.rule,1)end
   if r.you then R(10,ry+8,3,58,C.gold,2)end
-  PEN:text(cut(r.name,18).."  "..MUTED..class_line(r).."{#reset()}",X0+22*FS,Y0+(ry+6)*FS,300*FS,28*FS,20*FS,name_colour(r),"left",F.body)
   local f,big,k="damage",commas(r.damage),r.share or 0
-  if support then f,big,k="coherency",fig(r,"coherency"),r.coherency_share or 0
-   T("In Coherency",250,ry+11,w-282-width(big,26,F.title),22,15,C.muted,"right",F.medium)end
+  if support then f,big,k="coherency",fig(r,"coherency"),r.coherency_share or 0 end
+  local bw=width(big,26,F.title);local edge=w-34-bw
+  if support then edge=edge-10-width("In Coherency",15,F.medium);T("In Coherency",250,ry+11,w-282-bw,22,15,C.muted,"right",F.medium)end
+  name_line(r,ry,edge-22)
   T(big,250,ry+4,w-272,30,26,gold(r,f),"right",F.title);hit(250,ry+2,w-272,34,f,r)
   B(22,ry+38,w-44,k,r.you and C.gold or C.label)
   local total=0
@@ -525,18 +551,23 @@ end
 -- extra says Extra Stats is on, f the scale its layouts are drawn at, page "support" for the Support page and hover the cursor, {x,y,sw,sh} in
 -- screen units, while it is up; every layout has both pages, and the Strip no extra figures. wide, for the Squad Table with Extra Stats, is how wide
 -- it may run: shrunk to fit its height it keeps that scale up and down and stretches across to wide
-function W.squad(pen,layout,x,y,rows,seconds,extra,f,page,hover,wide)
+-- wx and hy, for a squad sized on the Move screen, spread it across and down as shares of its own size at f
+function W.squad(pen,layout,x,y,rows,seconds,extra,f,page,hover,wide,wx,hy)
+ wx,hy=wx or 1,hy or 1
  if layout=="strip"or extra and (layout=="table"or layout=="cards")then
   -- the Squad Cards caption only Downs, Deaths and Revives, with what the card cannot say: when and what, and who
-  PEN,X0,Y0,FS,HP,HIT=pen,x,y,f or 1,hover,nil;FX=FS;CARDS=layout=="cards"
-  if layout=="table"and wide then FX=math.max(FS,wide/S.size("squad","table",#rows,nil,true))end
+  PEN,X0,Y0,FS,HP,HIT=pen,x,y,f or 1,hover,nil;FX,FY=FS*wx,FS*hy;FS=FS*math.min(1,wx,hy);WK=FS/FX;CARDS=layout=="cards"
+  if layout=="table"and wide then FX=math.max(FS,wide/S.size("squad","table",#rows,true));WK=FS/FX end
   local w,h
   if layout=="strip"then w,h=strip(rows,seconds,page)else w,h=(layout=="table"and table_extra or cards_extra)(rows,page)end
-  if HIT then caption(w*FX,h*FS)end;HP,HR=nil,nil
-  local dw=w*FX;FX=FS;return dw,h*FS
+  if HIT then caption(w*FX,h*FY)end;HP,HR=nil,nil
+  local dw,dh=w*FX,h*FY;FX,FY,WK=FS,FS,1;return dw,dh
  end
- if layout=="table"then return table_rows(pen,x,y,rows,page)end
- return cards(pen,x,y,rows,page)
+ f=f or 1
+ if f~=1 or wx~=1 or hy~=1 then pen=scaled(pen,x,y,f,f*wx,f*hy)end
+ local w,h
+ if layout=="table"then w,h=table_rows(pen,x,y,rows,page)else w,h=cards(pen,x,y,rows,page)end
+ return w*f*wx,h*f*hy
 end
 return W
 end

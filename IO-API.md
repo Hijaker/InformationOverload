@@ -92,7 +92,7 @@ A number doesn't mean a slot. `api.player_damage(1)` finds no one.
 local live, history = api.revision()
 ```
 
-Two numbers that only ever go up. `live` goes up when anything `squad()`, `player_damage()`, `roster()`, `whoami()` or `streaks()` would show has changed: damage, kills, downs, deaths, who's in the squad, your streaks. `history` goes up when a match is saved, deleted or recounted, a clear time is edited, history is rebuilt, imported or restored, or the Boss timing setting, Imported Matches Count For Records or Keep Private Games Separate is changed.
+Two numbers that only ever go up. `live` goes up when anything `squad()`, `player_damage()`, `roster()`, `whoami()` or `streaks()` would show has changed: damage, kills, downs, deaths, who's in the squad, your streaks. `history` goes up when a match is saved, deleted or recounted, a clear time is edited, history is rebuilt, imported, restored or split by Split Patch Records, or the Boss timing setting, Imported Matches Count For Records or Keep Private Games Separate is changed.
 
 `mission()`'s `tracked_seconds` counts up until the mission is won, or the boss dies with Boss timing on, without moving `live`, so read `mission()` directly when you want a timer.
 
@@ -171,7 +171,7 @@ One player's damage this mission.
 
 When `found` is `false`, the zeros are real zeros, not an error. A player who's in the mission but hasn't hit anything yet is `found = true` with zeros.
 
-`category` can be `"total"` (the default), `"melee"`, `"ranged"`, `"other"`, `"boss"`, `"dot"` for all damage over time, or one kind of it: `"dot_bleed"`, `"dot_burn"`, `"dot_soulblaze"`, `"dot_toxin"`, `"dot_other"`. A companion's damage, such as a Cyber-Mastiff's, counts in `"total"` but has no category of its own here, and isn't in `"other"`.
+`category` can be `"total"` (the default), `"melee"`, `"ranged"`, `"other"`, `"boss"`, `"dot"` for all damage over time, or one kind of it: `"dot_bleed"`, `"dot_burn"`, `"dot_soulblaze"`, `"dot_toxin"`, `"dot_sanctification"`, `"dot_other"`.
 
 `armour` is the game's own armour key: `"unarmored"`, `"armored"` (Flak), `"resistant"` (Unyielding), `"disgustingly_resilient"` (Infested), `"super_armor"` (Carapace), `"berserker"` (Maniac) or `"unknown"`.
 
@@ -246,8 +246,8 @@ Each match in `matches`:
 | `victory` | `true` for a win, `false` for a loss |
 | `full` | `false` if I/O only saw part of it |
 | `started_at` | when it started, as local date and time text like `"2026-11-08 14:02:11"` |
-| `seconds` | how long it took, if I/O knows; a match imported from Power DI has only an estimate, so it gives none here |
-| `imported` | `true` for a match imported from Power DI. I/O counts these in totals, averages and streaks, but they hold no records or bests unless the player switches on Imported Matches Count For Records (the setting `imported_records`), so leave them out of your records too unless it's on |
+| `seconds` | how long it took, if I/O knows; a match imported from another mod has only an estimate, so it gives none here |
+| `imported` | `true` for a match imported from Power DI, Scores or DOPAMINE. I/O counts these in totals, averages and streaks, but they hold no records or bests unless the player switches on Imported Matches Count For Records (the setting `imported_records`), so leave them out of your records too unless it's on |
 | `mission`, `display_name` | the mission's internal and shown names |
 | `difficulty`, `mode`, `patch` | as in [mission](#mission) |
 | `class`, `character`, `character_name` | who you played |
@@ -259,7 +259,7 @@ Each match in `matches`:
 
 Only matches I/O counts in its own statistics are listed. Missions you left, late joins and rejoins are included, marked by `run_kind` and `full`, unless your Counting settings leave them out. What isn't listed (discarded or hidden matches, matches your Counting settings exclude, and games with no result) is counted in `excluded`. Private games are listed with their real `mode`, but I/O counts them in its own Private mode, apart from public games, unless the player switches off Keep Private Games Separate (the setting `keep_private_games_separate`: unset or `true` keeps them apart, `false` counts them with the rest).
 
-SoloPlay matches are kept separately and don't appear here.
+SoloPlay matches are listed as private games.
 
 ### history_match
 
@@ -271,6 +271,8 @@ One match with everything I/O saved about it: the damage tables, the timeline, i
 
 The fields follow I/O's frontend contract (`capabilities.frontend_contract` says which version). An `availability` table says which of the big parts the match has, since older matches may not have them all.
 
+Frontend contract 3: `history_match` no longer hands out `experimental`, `availability.experimental` or `haymaker`, and a match imported from DOPAMINE has `kill_categories.horde` in place of `horde_melee` and `horde_ranged`. Everything else is as in contract 2.
+
 Frontend contract 2 (I/O 1.0.4): a saved match keeps what I/O's pages read, and older saves are tidied to match. I/O packs some parts on disk, but `history_match` hands them out read back, in the shapes below.
 
 - `party_records.members[]` no longer has `enemy`, `armour`, `weapons` or `quality`. Kills and `best` are as before.
@@ -279,9 +281,13 @@ Frontend contract 2 (I/O 1.0.4): a saved match keeps what I/O's pages read, and 
 - `enemy_kill_counts.members[]` keeps `personal` and `enemy_kills`, without `class`.
 - `damage` tallies no longer count `health_hits`.
 - `team_damage.minutes`, in matches played since it was added, holds each operative's useful damage and kills by minute of the mission, read back as `{version, origin_ms, count, start, members = {[character_id] = {useful = {...}, kills = {...}}}}`. Each array is `count` long, minute `k` at `[k + 1]`, running from minute 0 to the last minute anyone has a figure in; a minute with nothing is `0`. `start` is how many seconds after the match's 0:00 minute 0 begins, which is `0` unless the minutes were counted from another start. Useful damage is in whole numbers, rounded so the minutes add up to the operative's total. A match from before they were kept has no `minutes`, and a match joined from two parts has the parts added minute by minute.
-- A match imported from Power DI has `imported = {from = "power_di", session, version}`: `session` is Power DI's id for the mission, the same as `context.mission_instance`, and `version` the Power DI version that saved it. A match played with I/O has no `imported`.
-- A win imported from Power DI keeps `completion_time = {seconds, source = "power_di_estimate"}`, an estimate worked out from where Power DI's data stops. I/O shows it with a leading `~` and leaves it out of every best clear, record and average; do the same. With Imported Matches Count For Records on (`get_mod("information_overload"):get("imported_records") == true`), I/O counts it as a clear time in all of them, still shown with its `~`.
-- `experimental` is gone from saved matches, and the old research blocks `talent_calibration`, `compact_damage_test`, `hyperviolence_poc`, `performance`, `damage_diagnostics` and `talent_test` with it.
+- A match imported from Power DI has `imported = {from = "power_di", session, version}`: `session` is Power DI's id for the mission, the same as `context.mission_instance`, and `version` the Power DI version that saved it. A match imported from Scores or DOPAMINE has `imported = {from, session, stop}`: `from` is `"scores"` or `"dopamine"`, `session` is `from` and the time in that mod's file name, such as `"dopamine:1765000000"`, and `stop` is that time, and may add `class_from = "dopamine"` or `squad_from = "scoreboard"` when those parts came from another mod's copy of the same mission. A match played with I/O has no `imported`.
+- `kill_categories` holds your kills by kind: `horde_melee`, `horde_ranged`, `elite`, `special` and `boss`. DOPAMINE keeps no horde count, so a match imported from it has `horde` instead of the two horde fields, worked out as its total kills less elites, specials and bosses, never below 0. A save missing any of those four gives no `horde`, and the match page shows its Horde as a dash.
+- A win imported from Power DI keeps `completion_time = {seconds, source = "power_di_estimate"}`, an estimate worked out from where Power DI's data stops. A win imported from Scores or DOPAMINE carries the same source, its seconds the length that mod saved. I/O shows it with a leading `~` and leaves it out of every best clear, record and average; do the same. With Imported Matches Count For Records on (`get_mod("information_overload"):get("imported_records") == true`), I/O counts it as a clear time in all of them, still shown with its `~`.
+- `experimental` is gone from saved matches, and the old research blocks `talent_calibration`, `compact_damage_test`, `hyperviolence_poc`, `performance`, `damage_diagnostics` and `talent_test` with it. `history_match` no longer hands out `experimental` or `availability.experimental`.
+- `haymaker` is gone from saved matches. Haymaker executions are counted only in the Build page's talent and blessing figures.
+
+`measurements.squad_proximity`, in a match played with Squad Proximity on (the setting `squad_proximity`: unset or `true` records it), is what the match page's Squad Proximity reads: `{observed_seconds, coherent_seconds, members = {[character_id] = {observed_seconds, coherent_seconds, distance_seconds, metre_seconds}}}`. It's your own coherency: `coherent_seconds` out of `observed_seconds` is the time you were in coherency with anyone at the top level, and with that teammate under `members`. `metre_seconds / distance_seconds` is your average distance from them in metres. An Arbitrator's mastiff that counts towards coherency is under `members` as `"mastiff:"` followed by its owner's character id. A match can also keep figures for its parts under `measurements.segments`, each with its own `squad_proximity`; add them up as I/O does.
 
 A match the tidy has not reached yet is handed out as it was saved, so it may still carry the parts above and every reset in `streak_events`: read downs and deaths by their cause. A saved timeline segment comes with its hits read back under `events`, as the seven-number tuples above, though it keeps `version = 3`.
 
@@ -335,7 +341,7 @@ Get told when a mission starts or ends instead of checking yourself.
 |---|---|
 | `victory` | `true` for a win, `false` for a loss |
 | `saved` | `true` if the match was saved |
-| `id` | the saved match's id, for [history_match](#history_match); `nil` for SoloPlay, whose matches aren't in `history()` |
+| `id` | the saved match's id, for [history_match](#history_match); `nil` when the match wasn't saved |
 
 Your handler runs safely: if it errors, I/O carries on, and the error is logged once. Each handler gets its own table, so changing it doesn't affect anyone else.
 
@@ -402,8 +408,8 @@ Damage to void shields is left out of every number, as it is on I/O's own pages.
 ## What isn't shared
 
 - Steam ids, Steam names, account ids and friends' names. Other players didn't agree to share those with every mod, so they're taken out of everything, full matches included. Where a match keeps something under a player's account id, you get it under their character id instead.
-- Anything that changes I/O: recording, settings, deleting or importing matches.
-- Talents & Blessings figures. What I/O records of your own talents and blessings in a match, shown on its Build tab, isn't handed out, not even by `history_match()`.
+- Anything that changes I/O: recording, settings, deleting or importing matches. The mod's own `io_*` functions are for its own pages and can change without notice: `io_delete_match(id, source)` deletes only SoloPlay matches (`"solo"`) and Psykhanium logs (`"logs"`), and Match History's matches go through `io_delete_matches(ids)`, which keeps a backup.
+- Talent and blessing figures. With Talents & Blessings on, I/O records what your own talents and blessings did for a match's Build tab, but `history_match()` doesn't hand them out.
 
 ## Versions
 

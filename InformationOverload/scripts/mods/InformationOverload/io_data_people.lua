@@ -3,6 +3,7 @@ local mod=get_mod("information_overload")
 local base="InformationOverload/scripts/mods/InformationOverload/"
 local D=mod:io_dofile(base.."io_view_definitions")
 local Overview=mod:io_dofile(base.."io_overview")
+local Labels=mod:io_dofile(base.."saved_labels")
 local Private=mod:io_dofile(base.."private_games")
 local Records=mod:io_dofile(base.."records")
 local Imported=mod:io_dofile(base.."imported_records")
@@ -10,10 +11,13 @@ local Times=mod:io_dofile(base.."mission_times")
 local Nav=mod:io_dofile(base.."dashboard_navigation")
 local Sum=mod:io_dofile(base.."psyk_summary")
 local Identity=mod:io_dofile(base.."player_identity")
+local Patch=mod:io_dofile(base.."game_patch")
+local Catalog=mod:io_dofile(base.."enemy_catalog")
+local Team=mod:io_dofile(base.."team_damage")
 local C,DASH=D.c,Overview.dash
 local P={dash=DASH,commas=Overview.commas,compact=Overview.compact,class_names=Overview.class_names,mode_names=Overview.mode_names,mode_of=Private.mode}
-P.ARMOUR={{"unarmored","Unarmoured"},{"armored","Flak"},{"berserker","Maniac"},{"super_armor","Carapace"},{"resistant","Unyielding"},{"disgustingly_resilient","Infested"}}
-P.ARMOUR_NAME={};for _,a in ipairs(P.ARMOUR)do P.ARMOUR_NAME[a[1]]=a[2]end
+function P.class_name(id)return Overview.class_name(id)end
+P.ARMOUR,P.ARMOUR_NAME=Team.ARMOUR,Team.ARMOUR_NAME
 local function plural(n,one,many)return tostring(n).." "..(n==1 and one or many or one.."s")end
 P.plural=plural
 function P.times(n)return n==1 and "Once"or n==2 and "Twice"or n.." Times"end
@@ -21,11 +25,11 @@ function P.day(ts)local y,m,d=tostring(ts or ""):match("^(%d%d%d%d)%-(%d%d)%-(%d
 function P.dm(ts)local _,m,d=tostring(ts or ""):match("^(%d%d%d%d)%-(%d%d)%-(%d%d)");return m and d.."/"..m or DASH end
 function P.mss(s)s=math.max(0,math.floor(s or 0));return string.format("%d:%02d",math.floor(s/60),s%60)end
 -- Character Select's record figures, kept short for that screen whatever Number Format says
-function P.short(n)n=math.floor(n+.5);if n>=1e6 then return string.format("%.2fM",n/1e6)elseif n>=1e4 then return string.format("%.0fK",n/1e3)end;return Overview.commas(n)end
+function P.short(n)n=math.floor(n+.5);if n>=999500 then return string.format("%.2fM",n/1e6)elseif n>=1e4 then return string.format("%.0fK",n/1e3)end;return Overview.commas(n)end
 -- one row per teammate: a row saved under their Steam id before account keys and one under their account since add up
 function P.allies(allies)
  local by,out={},{}
- local function most(m,e,n,c)if (e[n]or 0)>(m[n]or 0)then m[n]=e[n];m[c]=e[c]end end
+ local function most(m,e,n,c)if (e[n]or 0)>(m[n]or 0)then m[n]=e[n];m[c]=e[c];m[n.."_patch"]=e[n.."_patch"]end end
  for id,e in pairs(allies or {})do local k=Identity.steam_id(id)or tostring(id);local m=by[k]
   if not m then m={};for f,v in pairs(e)do m[f]=v end;by[k]=m;out[#out+1]=m
   else m.clutch_wins=(m.clutch_wins or 0)+(e.clutch_wins or 0);m.personal=m.personal or e.personal;m.name=m.name or e.name
@@ -77,7 +81,7 @@ function P.select(view,cv,popup,id,x,y,w,value,options,pick)
   if not o.dis then view:_hit("popup",x+1,oy,pw-2,30,function()view.dd=nil;pick(o.value)end,{bg=C.fill_h},nil,nil,id.."|"..tostring(o.value))end
  end
 end
-function P.open_run(view,id)return function()view.io_params=view.io_params or {};view.io_params.run=id;view.io_tab="overview";if view.scroll then view.scroll.run=0 end;view:_go("run")end end
+function P.open_run(view,id)return function()D.open_run(view,id)end end
 
 local function damage(run)return (Records.run_mission_damage(run))end
 local function mode_label(c)local l=Overview.diff_label(c):gsub(" Maelstrom$","");return c.mode=="expedition"and "Expedition "..l or c.mode=="mortis"and "Mortis Trial "..l or l end
@@ -108,13 +112,13 @@ local function lethality(tracker,runs)
  for _,run in ipairs(runs)do local own=not run.lethality_events and run.incidents and run.incidents.personal or {}
   if run.lethality_events or run.incidents and (own.downs or 0)+(own.deaths or 0)==0 then with[#with+1]=run.id
   for _,e in ipairs(run.lethality_events or {})do if e.personal and (e.outcome=="down"or e.outcome=="down_to_death"or e.outcome=="direct_death")then
-   local named,seen={},{};for _,s in ipairs(e.sources or {})do local l=s.label;if l and l~="Unknown cause"and not seen[l]then seen[l]=true;named[#named+1]=l end end
+   local named,seen={},{};for _,s in ipairs(e.sources or {})do local l=s.label and Catalog.label(s.label);if l and l:lower()~="unknown cause"and not seen[l]then seen[l]=true;named[#named+1]=l end end
    if #named==0 then named={"Unknown Cause"}end;if #named>1 then two=true end
    for _,l in ipairs(named)do local x=E[l];if not x then x={n=l,down=0,death=0,assist=0,runs={}};E[l]=x;order[#order+1]=x end
     if e.outcome=="down"then x.down=x.down+1 else x.death=x.death+1 end;if x.runs[#x.runs]~=run.id then x.runs[#x.runs+1]=run.id end
    end
    -- a specialist that held you while something else downed or killed you; a cause seen later can name the holder itself
-   for _,a in ipairs(e.assists or {})do local l=a.label
+   for _,a in ipairs(e.assists or {})do local l=a.label and Catalog.label(a.label)
     if l and not seen[l]then seen[l]=true;local x=E[l];if not x then x={n=l,down=0,death=0,assist=0,runs={}};E[l]=x;order[#order+1]=x end
      x.assist=x.assist+1;if x.runs[#x.runs]~=run.id then x.runs[#x.runs+1]=run.id end end
    end
@@ -162,13 +166,15 @@ function P.dossier(tracker)
   local ch=chars[id];if not ch then ch={id=id,cls=c.class,runs={},names={},first_seen={},seen=0};chars[id]=ch;list[#list+1]=ch end
   ch.runs[#ch.runs+1]=run;local n=c.character_name;if type(n)=="string"and n~=""then ch.names[n]=(ch.names[n]or 0)+1;ch.seen=ch.seen+1;ch.first_seen[n]=ch.first_seen[n]or ch.seen end
  end
- local basis=(mod.io_display_options and mod.io_display_options()or {}).boss_map_timing and "boss"or "victory"
+ local basis=Times.basis()
  for _,ch in ipairs(list)do local ms=ch.runs;local N=#ms
   local names={};for n in pairs(ch.names)do names[#names+1]=n end
   table.sort(names,function(a,b)if ch.names[a]~=ch.names[b]then return ch.names[a]>ch.names[b]end;return ch.first_seen[a]<ch.first_seen[b]end)
   ch.name=names[1]or "Unknown Operative";ch.others={};for i=2,#names do ch.others[#ch.others+1]={n=names[i],k=ch.names[names[i]]}end
   table.sort(ch.others,function(a,b)return ch.first_seen[a.n]<ch.first_seen[b.n]end)
   ch.first,ch.last=ms[1],ms[N];ch.newest_ts=tostring(ms[N].started_at or "")
+  -- the class the newest match knows, as an import may have kept none
+  for i=N,1,-1 do local k=ms[i].context.class;if Overview.class_names[k]then ch.cls=k;break end end
   local fig=P.figures(ms);ch.won=fig.won
   for i=N,1,-1 do local lo=Sum.loadout(ms[i])
    if lo and (lo.keystone or lo.blitz)then ch.keystone=lo.keystone;ch.blitz=lo.blitz;break end end
@@ -209,72 +215,104 @@ end
 
 local BOSS_ORDER={["Beast of Nurgle"]=1,["Chaos Spawn"]=2,["Plague Ogryn"]=3,["Pack Master"]=4,["Hammer-captain"]=5,["Sword-captain"]=6,["Melee-Twin"]=7,["Ranged-Twin"]=8,["Rodin Karnak, Prophet of Decay"]=9,["Daemonhost"]=10}
 local RITUAL=" %- Ritual stopped$"
-local function tally(tracker,patch,mode)
- if type(tracker.running_tallies)=="function"then return tracker:running_tallies(patch,mode)end
- local g=tracker.data.running_tallies;return g and g[patch]and g[patch][mode]or {}
+-- reads only: the tracker's running_tallies would make the patch and mode's tally for the next save to keep
+local function tally(tracker,patch,mode)return Nav.read(tracker.data,"running_tallies",patch or "Unknown patch",mode)or {}end
+local older,where=Patch.older,Patch.label
+-- every patch's store for the mode, oldest first; one copied into the next patch's when that began is marked, as the next already counts it
+local function stores(tracker,name,cat,mode)
+ local map=tracker.data[name]or {};local copied={}
+ for _,e in ipairs(tracker.data.history_patch_carries or {})do local cats=type(e.policy)=="table"and e.policy.categories or {};if cats[cat]~=false and map[e.new]then copied[e.old]=true end end
+ local list={};for p,modes in pairs(map)do if type(modes)=="table"and modes[mode]then list[#list+1]={p=p,v=modes[mode],copied=copied[p]}end end
+ table.sort(list,function(a,b)return older(a.p,b.p)end);return list
 end
-function P.team(tracker,patch,mode)
- local t={bosses={},rituals={},clutches={},quiet=0,fun={},leave={},bots={}}
+local CLUTCH_BESTS={{"clutch_episodes","clutch_record_class"},{"full_clutch_episodes","full_clutch_record_class"},{"semi_clutch_episodes","semi_clutch_record_class"},{"failed_clutches_game","failed_clutch_record_class"}}
+-- All Patches: counts add up over the patches, a best is the highest, kept with the oldest patch that reached it
+local function all_tallies(tracker,mode)
+ local tl={psyker_total=0,psyker_detonating=0,repeats={},allies={},leave_abuse={}}
+ for _,s in ipairs(stores(tracker,"running_tallies","tallies",mode))do local v=s.v
+  if not s.copied then tl.psyker_total=tl.psyker_total+(tonumber(v.psyker_total)or 0);tl.psyker_detonating=tl.psyker_detonating+(tonumber(v.psyker_detonating)or 0)
+   for n,c in pairs(v.repeats or {})do tl.repeats[n]=(tl.repeats[n]or 0)+(tonumber(c)or 0)end
+   for id,e in pairs(v.leave_abuse or {})do local x=tl.leave_abuse[id]or {count=0,failed=0};tl.leave_abuse[id]=x;x.name=e.name or x.name
+    x.count=x.count+(e.count or 0);x.failed=x.failed+(e.failed or 0);if e.bot_clutches then x.bot_clutches=(x.bot_clutches or 0)+e.bot_clutches end end
+  end
+  for id,e in pairs(v.allies or {})do local x=tl.allies[id]or {games=0,wins=0,clutch_wins=0};tl.allies[id]=x;x.name=e.name or x.name;x.personal=x.personal or e.personal
+   if not s.copied then for _,k in ipairs({"games","wins","clutch_wins","full_clutch_wins","semi_clutch_wins"})do if e[k]then x[k]=(x[k]or 0)+e[k]end end end
+   for _,b in ipairs(CLUTCH_BESTS)do if (e[b[1]]or 0)>(x[b[1]]or 0)then x[b[1]]=e[b[1]];x[b[2]]=e[b[2]];x[b[1].."_patch"]=s.p end end
+  end
+ end
+ return tl
+end
+function P.team(tracker,patch,mode,all)
+ local t={bosses={},rituals={},clutches={},quiet=0,more=0,fun={},leave={},leave_total=0,bots={}}
  local groups=tracker.data.boss_tallies or {};local entries=groups[patch or "Unknown patch"]and groups[patch or "Unknown patch"][mode]or {}
- for _,e in pairs(entries)do local label=tostring(e.label or "Unknown boss");local n=(e.count or 0)-(e.weakened or 0)
+ if all then entries={};for _,s in ipairs(stores(tracker,"boss_tallies","tallies",mode))do if not s.copied then for id,e in pairs(s.v)do
+  local x=entries[id]or {label=e.label,count=0,weakened=0};entries[id]=x;x.count=x.count+(e.count or 0);x.weakened=x.weakened+(e.weakened or 0)end end end end
+ for _,e in pairs(entries)do local label=tostring(e.label or "Unknown Boss");local n=(e.count or 0)-(e.weakened or 0)
   local v=tostring(n)..((e.weakened or 0)>0 and " · "..e.weakened.." Weakened"or "")
   if label:find(RITUAL)then t.rituals[#t.rituals+1]={label:gsub(RITUAL,""),v}
-  else t.bosses[#t.bosses+1]={label,v,BOSS_ORDER[label]or 99}end
+  else t.bosses[#t.bosses+1]={Catalog.label(label),v,BOSS_ORDER[label]or 99}end
  end
  table.sort(t.bosses,function(a,b)if a[3]~=b[3]then return a[3]<b[3]end;return a[1]<b[1]end)
- local tl=tally(tracker,patch,mode)
+ local tl=all and all_tallies(tracker,mode)or tally(tracker,patch,mode)
  local people=P.allies(tl.allies)
- local cn=function(id)return Overview.class_names[id]or Records.class_name(id)end
+ local cn=Overview.class_name
+ local function at(e,k)local p=all and e[k.."_patch"];return p and " · "..where(p)or ""end
  for _,e in ipairs(people)do if (e.clutch_wins or 0)>0 then
-  local rows={{"Missions Won With A Clutch",tostring(e.clutch_wins)},{"Most Clutches In One Win",e.clutch_episodes.." · "..cn(e.clutch_record_class)}}
-  if (e.full_clutch_episodes or 0)>0 then rows[#rows+1]={"Most Full Clutches In One Win",e.full_clutch_episodes.." · "..cn(e.full_clutch_record_class)}end
-  if (e.semi_clutch_episodes or 0)>0 then rows[#rows+1]={"Most Semi-Clutches In One Win",e.semi_clutch_episodes.." · "..cn(e.semi_clutch_record_class)}end
-  if (e.failed_clutches_game or 0)>0 then rows[#rows+1]={"Most Failed Clutches In One Loss",e.failed_clutches_game.." · "..cn(e.failed_clutch_record_class)}end
+  local rows={{"Missions Won With A Clutch",tostring(e.clutch_wins)},{"Most Clutches In One Win",(e.clutch_episodes or 0).." · "..cn(e.clutch_record_class)..at(e,"clutch_episodes")}}
+  if (e.full_clutch_episodes or 0)>0 then rows[#rows+1]={"Most Full Clutches In One Win",e.full_clutch_episodes.." · "..cn(e.full_clutch_record_class)..at(e,"full_clutch_episodes")}end
+  if (e.semi_clutch_episodes or 0)>0 then rows[#rows+1]={"Most Semi-Clutches In One Win",e.semi_clutch_episodes.." · "..cn(e.semi_clutch_record_class)..at(e,"semi_clutch_episodes")}end
+  if (e.failed_clutches_game or 0)>0 then rows[#rows+1]={"Most Failed Clutches In One Loss",e.failed_clutches_game.." · "..cn(e.failed_clutch_record_class)..at(e,"failed_clutches_game")}end
   t.clutches[#t.clutches+1]={name=(e.name or "Steam Name Unavailable")..(e.personal and " (You)"or ""),me=e.personal==true,wins=e.clutch_wins,rows=rows}
  else t.quiet=t.quiet+1 end end
  table.sort(t.clutches,function(a,b)if a.me~=b.me then return a.me end;if a.wins~=b.wins then return a.wins>b.wins end;return a.name<b.name end)
- while #t.clutches>10 do table.remove(t.clutches);t.quiet=t.quiet+1 end
+ while #t.clutches>10 do table.remove(t.clutches);t.more=t.more+1 end
  local fun=t.fun
- local fi=type(tracker.mode_streak)=="function"and tracker:mode_streak(patch,mode)or {}
+ local fi=not all and Nav.read(tracker.data,"mode_streaks",patch or "Unknown patch",mode)or {}
+ if all then local n=0;for _,s in ipairs(stores(tracker,"mode_streaks","streaks",mode))do if not s.copied then n=n+(s.v.field_improv_missing_total or 0)end end;fi={field_improv_missing_total=n}end
  if (fi.field_improv_missing_total or 0)>0 then fun[#fun+1]={"Veterans Without Field Improvisation",tostring(fi.field_improv_missing_total)}end
  if (tonumber(tl.psyker_total)or 0)>0 then
   fun[#fun+1]={"Psykers Who Detonated",tostring(tl.psyker_detonating or 0)};fun[#fun+1]={"Psykers In Your Teams",tostring(tl.psyker_total)}
-  local ns={};for n,v in pairs(tl.repeats or {})do if (tonumber(v)or 0)>0 then ns[#ns+1]=tonumber(n)end end;table.sort(ns)
-  for _,n in ipairs(ns)do fun[#fun+1]={"Psykers With "..n.." Detonations",tostring(tl.repeats[tostring(n)])}end
+  -- repeats[n] counts the psykers with n detonations or more, so each row takes off the next
+  local reps=tl.repeats or {};local ns={};for n,v in pairs(reps)do if (tonumber(v)or 0)>0 then ns[#ns+1]=tonumber(n)end end;table.sort(ns)
+  for _,n in ipairs(ns)do local k=(tonumber(reps[tostring(n)])or 0)-(tonumber(reps[tostring(n+1)])or 0);if k>0 then fun[#fun+1]={"Psykers With "..n.." Detonations",tostring(k)}end end
  end
- local s=Nav.incident_outcome_summary(tracker,patch,mode)
+ local s=Nav.incident_outcome_summary(tracker,not all and patch or nil,mode)
+ -- on All Patches a record names the patch its mission was played on
+ local byid;local function set_in(id)if not all or not id then return ""end
+  if not byid then byid={};for _,run in ipairs(tracker.data.run_history or {})do if run.id~=nil then byid[run.id]=run end end end
+  local run=byid[id];return run and run.context and " · "..where(run.context.patch)or ""end
  for _,f in ipairs({{"lethal_kicks","Downed After A Specialist Kick"},{"murders","Murders"},{"suicides","Suicides"}})do
   local team=s.best["team_"..f[1].."_mission"]
-  if (team or 0)>0 then fun[#fun+1]={f[2]..", Team",tostring(team),s.record_runs["team_"..f[1].."_mission"]}
+  if (team or 0)>0 then fun[#fun+1]={f[2]..", Team",tostring(team)..set_in(s.record_runs["team_"..f[1].."_mission"]),s.record_runs["team_"..f[1].."_mission"]}
    local own,other=s.best["personal_"..f[1].."_mission"]or 0,s.best["teammate_"..f[1].."_mission"]or 0
    if math.max(own,other)>0 then local mine=own>=other;local id=mine and "personal_"..f[1].."_mission"or "teammate_"..f[1].."_mission";local src=s.sources[id]or {}
-    local who=mine and "You"or src.friend_name;fun[#fun+1]={f[2]..", Top Operative",math.max(own,other).." · "..cn(src.class)..(who and " ("..who..")"or ""),s.record_runs[id]}
+    local who=mine and "You"or src.friend_name;fun[#fun+1]={f[2]..", Top Operative",math.max(own,other).." · "..cn(src.class)..(who and " ("..who..")"or "")..set_in(s.record_runs[id]),s.record_runs[id]}
    end
   end
  end
  if mode=="havoc"then
   local rows={};for _,e in pairs(tl.leave_abuse or {})do rows[#rows+1]=e end;table.sort(rows,function(a,b)return (a.name or "")<(b.name or "")end)
-  for _,e in ipairs(rows)do if (e.count or 0)>0 then t.leave[#t.leave+1]={e.name or "Steam Name Unavailable",e.count..((e.failed or 0)>0 and " · "..e.failed.." Failed"or "")}end
+  for _,e in ipairs(rows)do if (e.count or 0)>0 then t.leave_total=t.leave_total+e.count;t.leave[#t.leave+1]={e.name or "Steam Name Unavailable",e.count..((e.failed or 0)>0 and " · "..e.failed.." Failed"or "")}end
    if (e.bot_clutches or 0)>0 then t.bots[#t.bots+1]={e.name or "Steam Name Unavailable",tostring(e.bot_clutches)}end end
  end
  t.named=Nav.show_leave_abuse();return t
 end
 
-function P.friends(tracker,patch,mode)
- local rows=mod.io_friend_rows and mod.io_friend_rows(patch,mode)or {}
+function P.friends(tracker,patch,mode,all)
+ local rows=mod.io_friend_rows and mod.io_friend_rows(not all and patch or nil,mode)or {}
  local out={}
  for _,r in ipairs(rows)do local s=r.stats or {};local games=s.games or 0
   local f={id=r.id,name=r.name,info={},clutch={},enemies={}}
   f.info[#f.info+1]={"Missions Together",tostring(games)};f.info[#f.info+1]={"Wins Together",tostring(s.wins or 0)}
   f.info[#f.info+1]={"Win Rate With You",games>0 and string.format("%.1f%%",100*(s.wins or 0)/games)or DASH}
   local best,class;for id,x in pairs(s.classes or {})do if id~="unknown"and (x.games or 0)>=5 and (not best or x.wins*best.games>best.wins*x.games or x.wins*best.games==best.wins*x.games and x.games>best.games)then best=x;class=id end end
-  f.info[#f.info+1]={"Most Successful Class",best and (Overview.class_names[class]or Records.class_name(class))or DASH}
+  f.info[#f.info+1]={"Most Successful Class",best and Overview.class_name(class)or DASH}
   f.info[#f.info+1]={"Class Win Rate",best and string.format("%.1f%%",100*best.wins/best.games).." Of "..best.games or DASH}
-  local cn=function(id)return Overview.class_names[id]or Records.class_name(id)end
+  local cn=Overview.class_name
   f.clutch[#f.clutch+1]={"Missions Won With A Clutch",tostring(s.clutch_wins or 0)}
   for _,k in ipairs({{"clutch_episodes","Most Clutches In One Win","clutch_record_class"},{"full_clutch_episodes","Most Full Clutches In One Win","full_clutch_record_class"},{"semi_clutch_episodes","Most Semi-Clutches In One Win","semi_clutch_record_class"},{"failed_clutches_game","Most Failed Clutches In One Loss","failed_clutch_record_class"}})do
-   if (s[k[1]]or 0)>0 then f.clutch[#f.clutch+1]={k[2],s[k[1]].." · "..cn(s[k[3]])}end end
-  for _,e in pairs(s.enemies or {})do if (e.downs or 0)+(e.deaths or 0)>0 or (e.count or 0)>0 then f.enemies[#f.enemies+1]={n=e.label or "Unknown Enemy",down=e.downs,death=e.deaths,count=e.count or 0}end end
+   if (s[k[1]]or 0)>0 then local p=s[k[1].."_patch"];f.clutch[#f.clutch+1]={k[2],s[k[1]].." · "..cn(s[k[3]])..(p and " · "..where(p)or "")}end end
+  for _,e in pairs(s.enemies or {})do if (e.downs or 0)+(e.deaths or 0)>0 or (e.count or 0)>0 then f.enemies[#f.enemies+1]={n=Catalog.label(e.label or "Unknown Enemy"),down=e.downs,death=e.deaths,count=e.count or 0}end end
   table.sort(f.enemies,function(a,b)if a.count~=b.count then return a.count>b.count end;return a.n<b.n end)
   out[#out+1]=f
  end
@@ -295,18 +333,15 @@ local function saved_armour(run)local a=saved_hits[run];if not a then local ok,h
 -- the whole session where the counter kept it (all_*), else the last burst alone, as older saves have it
 local function dps(state)if not state or not state.first or not state.last then return end;local d=(state.all_span or 0)+state.last-state.first;local tot=state.all_total or state.total or 0;return {total=tot,hits=state.all_hits or state.hits or 0,dur=d,wh=d>0 and tot/d or nil}end
 -- the first saved logs kept no loadout, only the melee weapon the session started with
-local function first_melee(c)if c.category~="melee"or not c.weapon or not mod.io_weapon_name then return end;local ok,n=pcall(mod.io_weapon_name,c.weapon);if ok and type(n)=="string"and n~=""and n~="Unknown weapon"then return n end end
+local function first_melee(c)if c.category=="melee"then return Labels.weapon(c.weapon)end end
 function P.bench_session(run,id,live)
  local lo=melee_of(run);local c=run.context or {};local arm=live and armour_hits(run)or saved_armour(run);local d=dps(run.psyk_dps)
  local single=run.records and run.records.single_hit
  return {id=id,live=live,run=run,weapon=lo.melee or first_melee(c)or "Unknown Weapon",blessings=lo.melee_blessings,perks=lo.melee_perks,op=c.character_name or "Unknown Operative",cls=c.class,
   arm=arm,dps=d,dmg=d and d.total or arm.all.dmg,hits=d and d.hits or arm.all.n,best=single,dur=d and d.dur or 0,label=c.mission_display_name}
 end
--- The main file keeps the summary; a page loaded without it, as the tests do, counts one here.
-local function summary(data)
- if mod.io_psyk_summary then return mod.io_psyk_summary(data)end
- local c=mod.io_psyk_local;if not Sum.ready(c,data)then local job=Sum.job(data);c=Sum.step(job,function()return true end)and job.sum or nil;mod.io_psyk_local=c end;return c
-end
+-- the main file keeps the summary, counted over frames in the hub
+local function summary(data)if mod.io_psyk_summary then return mod.io_psyk_summary(data)end end
 -- Each session's mission figures are its own loadout's (s.own) or, when that loadout was never taken into a mission, its weapon's.
 function P.psyk(tracker)
  local session=mod.io_psykhanium and mod.io_psykhanium()

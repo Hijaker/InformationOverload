@@ -12,6 +12,16 @@ D.font={body="proxima_nova_bold",medium="proxima_nova_medium",title="machine_med
 -- the game measures a text by its ink, short of the room around a narrow glyph such as 1, and a box only that wide draws nothing, so a text is as
 -- wide as its ink or its caret, where the next glyph would start, whichever is more
 function D.advance(w,caret)if caret==nil or not (Vector3 and Vector3.to_elements)then return w end;local x=Vector3.to_elements(caret);return type(x)=="number"and x>w and x or w end
+-- text cut to a width with an ellipsis, a whole character at a time; every page cuts this way, through the view's _fit or here
+function D.fit(view,text,size,w,font)text=tostring(text);if view:_w(text,size,font)<=w then return text end;while #text>1 and view:_w(text.."…",size,font)>w do text=text:gsub("[^\128-\191]?[\128-\191]*$","")end;return (text:gsub("[%s,|]+$","")).."…"end
+-- a mission opened from any page opens on its Overview tab, at its top
+function D.open_run(view,id)view.io_params=view.io_params or {};view.io_params.run=id;view.io_tab="overview";if view.scroll then view.scroll.run=0 end;view:_go("run")end
+-- an error is said once a panel, whatever was said in between; the set is kept off the io_ values a step puts back
+function D.once(view,key)local s=view._said or {};view._said=s;if s[key]then return false end;s[key]=true;return true end
+-- whether Match History lists on Private: picked as a mode or over Match History, or the only matches are SoloPlay or private ones
+function D.history_private(view)local s,m=view.scope or {},view.model or {};return s.mode=="private"or s.private==true or m.empty==true and m.private~=nil and (m.private.count or 0)>0 end
+-- whether Match History has a match to list, and so draws its Mode dropdown; the page and the intro's tour both ask this
+function D.history_listed(view)local m=view.model;return view:_tracker()~=nil and m~=nil and view.scope~=nil and (not m.empty or m.private~=nil and (m.private.count or 0)>0)end
 D.mat={grain="content/ui/materials/backgrounds/terminal_basic",frame="content/ui/materials/frames/frame_tile_2px"}
 local sys,opt="content/ui/materials/icons/system/escape/","content/ui/materials/icons/system/settings/"
 D.icons={overview=opt.."category_interface",last=sys.."leave_mission",history=sys.."news",trends=opt.."category_video",records=sys.."credits",
@@ -83,6 +93,7 @@ function Canvas:chevron(x,y,dir,h,c,k)
  for i=0,d do
   if dir=="right"then self:rect(x+i,y+i,2,2,c,true,k);self:rect(x+i,y+h-i,2,2,c,true,k)
   elseif dir=="left"then self:rect(x+d-i,y+i,2,2,c,true,k);self:rect(x+d-i,y+h-i,2,2,c,true,k)
+  elseif dir=="up"then self:rect(x+i,y+d-i,2,2,c,true,k);self:rect(x+h-i,y+d-i,2,2,c,true,k)
   else self:rect(x+i,y+i,2,2,c,true,k);self:rect(x+h-i,y+i,2,2,c,true,k)end
  end
 end
@@ -116,9 +127,17 @@ function Canvas:icon(rows,x,y,c,k,size)
  for _,r in ipairs(pixels(rows,s))do self:rect(x+r[1]*m,y+r[2]*m,r[3]*m,r[5]*m/s,c,true,(k or 1)*r[4])end
  if rows.dim then self:icon(rows.dim,x,y,c,(k or 1)*.45,size)end
 end
-function Canvas:circle(cx,cy,r,c)
+-- k scales its alpha; under puts it among the under passes at the canvas's z, so it can sit beneath lines and textures
+function Canvas:circle(cx,cy,r,c,k,under)
  if self.sc then local ok,y=fits(self.sc,cy-r,2*r);if not ok then return end;cy=y+r end
- self.over[#self.over+1]={pass_type="circle",style={color=copy(c),offset={cx-r,cy-r,self.z},size={2*r,2*r}}}
+ local list=under and self.under or self.over
+ list[#list+1]={pass_type="circle",style={color=copy(c,k),offset={cx-r,cy-r,self.z},size={2*r,2*r}}}
+end
+-- a square turned on its corner, r from its centre to each corner, among the under passes
+function Canvas:diamond(cx,cy,r,c,k)
+ local a=r*math.sqrt(2)
+ if self.sc then local ok,y=fits(self.sc,cy-a/2,a);if not ok then return end;cy=y+a/2 end
+ self.under[#self.under+1]={pass_type="rotated_rect",style={color=copy(c,k),offset={cx-a/2,cy-a/2,self.z},size={a,a},angle=math.pi/4,pivot={a/2,a/2}}}
 end
 
 -- I/O's cog from the intro's rects, s across, turned by a degrees about its centre

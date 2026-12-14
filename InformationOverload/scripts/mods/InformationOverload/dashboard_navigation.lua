@@ -1,26 +1,29 @@
 local MissionRecords=get_mod("information_overload"):io_dofile("InformationOverload/scripts/mods/InformationOverload/records")
 local Imported=get_mod("information_overload"):io_dofile("InformationOverload/scripts/mods/InformationOverload/imported_records")
 local Private=get_mod("information_overload"):io_dofile("InformationOverload/scripts/mods/InformationOverload/private_games")
+local Patch=get_mod("information_overload"):io_dofile("InformationOverload/scripts/mods/InformationOverload/game_patch")
+local Counting=get_mod("information_overload"):io_dofile("InformationOverload/scripts/mods/InformationOverload/match_counting")
 local N={}
+N.counted=Counting.counted
+-- a saved map read without making any of it, as the tracker's accessors would: nil where any key along the way is missing
+function N.read(data,name,...)local t=data and data[name];for i=1,select("#",...)do if type(t)~="table"then return nil end;t=t[(select(i,...))]end;return t end
 function N.show_leave_abuse()
  local mod=type(get_mod)=="function"and get_mod("information_overload")
  return not mod or not mod.get or mod:get("show_leave_abuse")~=false
 end
 function N.modes()return {"havoc","non-havoc","expedition","mortis","private"}end
-N.classes={"veteran","zealot","psyker","ogryn","adamant","broker","cryptic"}
+N.classes={"veteran","zealot","psyker","ogryn","adamant","broker","cryptic","dauntless"}
 N.armours={"unarmored","armored","berserker","super_armor","resistant","disgustingly_resilient","unknown"}
-function N.patches(tracker)
-    -- the unknown patch, game_patch.lua's P.UNKNOWN, is no patch to pick: its matches show under All Patches only
-    local seen,list={["unverified-patch"]=true},{}
-    local function add(p) if p and not seen[p] then seen[p]=true;list[#list+1]=p end end
-    for _,row in pairs(tracker.data.rows or {}) do add(row.context.patch) end
-    for _,run in ipairs(tracker.data.run_history or {}) do add(run.context.patch) end
-    for p in pairs(tracker.data.blo_global or {}) do add(p) end
-    table.sort(list,function(a,b)
-        local aa={a:match("^(%d+)%.(%d+)%.(%d+)$")};local bb={b:match("^(%d+)%.(%d+)%.(%d+)$")}
-        if #aa==3 and #bb==3 then for i=1,3 do if tonumber(aa[i])~=tonumber(bb[i]) then return tonumber(aa[i])<tonumber(bb[i]) end end end
-        return a<b
-    end);return list
+-- every patch with figures saved, oldest first, so a best tied across patches goes to the one it was set in;
+-- the unknown patch is no patch to pick, so it is left out unless include_unknown is set: its matches show under All Patches only
+function N.patches(tracker,opts)
+    local d,seen,list=tracker.data,{},{}
+    if not (opts and opts.include_unknown) then seen[Patch.UNKNOWN]=true end
+    local function add(p) if p~=nil and not seen[p] then seen[p]=true;list[#list+1]=p end end
+    for _,run in ipairs(d.run_history or {}) do add(run.context and run.context.patch) end
+    for _,row in pairs(d.rows or {}) do add(row.context and row.context.patch) end
+    for _,map in ipairs({"class_overview","class_boss_tallies","class_events","blo_global","blo_weapons"}) do for p in pairs(d[map] or {}) do add(p) end end
+    table.sort(list,Patch.older);return list
 end
 function N.summary(tracker,filters,armour)
     local result={best={},sources={},record_runs={}}
@@ -39,15 +42,6 @@ function N.summary(tracker,filters,armour)
     end
     return result
 end
-function N.has_weapon_data(tracker,patch,screen,weapon)
- if screen=="pbb"then return (N.summary(tracker,{patch=patch,class="ogryn",weapon=weapon}).best.pbb_ammo_mission or 0)>0 end
- if screen=="blo"then
-  local data=tracker.data.blo_weapons and tracker.data.blo_weapons[patch]and tracker.data.blo_weapons[patch][weapon]
-  local bucket=data and data.blo_global and data.blo_global[tostring(patch)]and data.blo_global[tostring(patch)].base
-  return bucket and ((bucket.shots or 0)>0 or (bucket.best or 0)>0 or (bucket.procs or 0)>0)or false
- end
- return true
-end
 -- Most Damage In A Mission is useful damage, overkill left out, read from what a saved match keeps resident: summary navigation must never materialise a match's file-backed details.
 local function useful(run)return (MissionRecords.run_useful(run))end
 -- a match imported from Power DI counts in games and wins, and holds a record only while Imported Matches Count For Records is on
@@ -59,27 +53,86 @@ function N.damage_share(tracker,id)
   return
  end end
 end
-function N.class_missions(tracker,patch,mode,class)
- local groups=tracker.data.class_overview;local saved=groups and groups[patch]and groups[patch][mode]and groups[patch][mode][class];if saved then
-  -- the saved overview keeps reported damage, so the best comes from the matches alone
-  local copy={};for key,value in pairs(saved)do copy[key]=value end;copy.damage=0
-  for _,run in ipairs(tracker.data.run_history or {})do local c=run.context or {};if c.patch==patch and Private.mode(c)==mode and c.class==class and not run.stats_excluded and not run.data_only and ranked(run)then copy.damage=math.max(copy.damage,useful(run)or 0)end end
-  return copy
+-- the patch a stats group copied its figures from when it was made, if it did, and that carry: its counts hold that patch's too
+function N.copied_from(tracker,patch,cat,class)
+ for _,e in ipairs(tracker.data.history_patch_carries or {})do local p=e.policy or {}
+  if e.new==patch and (p.categories or {})[cat]~=false and not (class and (p.classes or {})[class])then return e.old,e end end
+end
+-- each patch a stats group was copied through, nearest first, as {old, carry}
+function N.carry_chain(tracker,patch,cat,class)
+ local list,seen,p={},{[patch]=true},patch
+ while true do local old,e=N.copied_from(tracker,p,cat,class)
+  if old==nil or seen[old]then return list end
+  seen[old]=true;list[#list+1]={old,e};p=old
  end
- local result={games=0,wins=0,kills=0,damage=0,clutch_wins=0,clutch_episodes=0,categories={}}
+end
+-- every patch with figures saved, the unknown one too, oldest first, so a best tied across patches goes to the one it was set in
+function N.patch_list(tracker)return N.patches(tracker,{include_unknown=true})end
+-- the one All Patches summer: counts kept per patch, added up over every patch, less what each copied from its old patch when it was made
+function N.sum_patches(tracker,cat,class,read)
+ local out={}
+ for _,p in ipairs(N.patch_list(tracker))do local own,old=read(p)or {},N.copied_from(tracker,p,cat,class);old=old and read(old)or {}
+  for k,n in pairs(own)do if type(n)=="number"then out[k]=(out[k]or 0)+math.max(0,n-(tonumber(old[k])or 0))end end end
+ return out
+end
+local COUNTS={"games","wins","clutch_wins","full_clutch_wins","semi_clutch_wins"}
+-- the bests a saved overview holds beside its counts, damage left to the matches
+local BESTS={"kills","clutch_episodes","failed_clutches_game","full_clutch_episodes","semi_clutch_episodes"}
+-- one class's counted matches on one patch, or on every patch: counts added up, each best the highest with the match behind it in runs,
+-- and each patch's own counts
+local function scan(tracker,patch,mode,class)
+ local r={games=0,wins=0,kills=0,damage=0,clutch_wins=0,clutch_episodes=0,failed_clutches_game=0,full_clutch_wins=0,semi_clutch_wins=0,full_clutch_episodes=0,semi_clutch_episodes=0,categories={},runs={}}
+ local own={}
+ local function best(t,k,n,run)if (n or 0)>(t[k]or 0)then t[k]=n;r.runs[k]=run end end
  for _,run in ipairs(tracker.data.run_history or {})do local c=run.context
-  if (not patch or c.patch==patch)and Private.mode(c)==mode and c.class==class and not c.training_history_test and c.difficulty~="psykhanium"and not run.stats_excluded and c.difficulty~="TEST ONLY"and not run.data_only and type(run.victory)=="boolean"then
-   result.games=result.games+1;if run.victory then result.wins=result.wins+1 end
-   if run.victory and run.clutches and run.clutches.seen then result.clutch_wins=result.clutch_wins+1 end
-   if ranked(run)then
-    result.kills=math.max(result.kills,run.kills or 0)
-    result.damage=math.max(result.damage,useful(run)or 0)
-    for kind,n in pairs(run.kill_categories or {})do result.categories[kind]=math.max(result.categories[kind]or 0,n)end
-    if run.victory and run.clutches and run.clutches.seen then result.clutch_episodes=math.max(result.clutch_episodes,run.clutches.episodes or 0)end
+  if N.counted(run)and (patch==nil or c.patch==patch)and Private.mode(c)==mode and c.class==class then
+   local k=run.victory and run.clutches and run.clutches.seen and run.clutches;local top=ranked(run)
+   local o=own[c.patch]or {games=0,wins=0,clutch_wins=0,full_clutch_wins=0,semi_clutch_wins=0};own[c.patch]=o
+   for _,t in ipairs({r,o})do t.games=t.games+1;if run.victory then t.wins=t.wins+1 end;if k then t.clutch_wins=t.clutch_wins+1 end end
+   for _,kind in ipairs({"full","semi"})do local n=k and k[kind.."_episodes"]or 0
+    if n>0 then for _,t in ipairs({r,o})do t[kind.."_clutch_wins"]=t[kind.."_clutch_wins"]+1 end;if top then best(r,kind.."_clutch_episodes",n,run)end end end
+   if top then best(r,"kills",run.kills,run);best(r,"damage",(useful(run)),run)
+    for kind,n in pairs(run.kill_categories or {})do best(r.categories,kind,n,run)end
+    if k then best(r,"clutch_episodes",k.episodes,run)end
+    if not run.victory then best(r,"failed_clutches_game",run.clutches and run.clutches.attempts,run)end
    end
   end
  end
- return result
+ return r,own
+end
+-- one class's figures on a patch, or with patch nil on every patch
+function N.class_missions(tracker,patch,mode,class)
+ local groups=tracker.data.class_overview
+ if patch==nil then
+  -- every counted match, and the part of each patch's saved overview its matches do not hold, as an overview older than the history
+  -- keeps; an overview copied from an older patch holds only that patch's, counted there. a saved best higher than the matches'
+  -- has no match to link, so patches names the patch it was set in
+  local r,own=scan(tracker,nil,mode,class);r.patches={}
+  local function lift(t,k,n,p)n=tonumber(n)or 0;if n>(t[k]or 0)then t[k]=n;r.runs[k]=nil;r.patches[k]=p end end
+  local list={};for p in pairs(groups or {})do list[#list+1]=p end;table.sort(list,Patch.older)
+  for _,p in ipairs(list)do local modes=groups[p];local s=type(modes)=="table"and modes[mode]and modes[mode][class]
+   if type(s)=="table"and not N.copied_from(tracker,p,"class",class)then local o=own[p]or {}
+    for _,k in ipairs(COUNTS)do r[k]=r[k]+math.max(0,(tonumber(s[k])or 0)-(o[k]or 0))end
+    for _,k in ipairs(BESTS)do lift(r,k,s[k],p)end
+    if type(s.categories)=="table"then for id,n in pairs(s.categories)do lift(r.categories,id,n,p)end end
+   end
+  end
+  return r
+ end
+ local saved=groups and groups[patch]and groups[patch][mode]and groups[patch][mode][class]
+ if not saved then return (scan(tracker,patch,mode,class))end
+ -- the best damage comes from the matches alone, and so do the counts of a stats group made from
+ -- another, which starts from a copy of that group's overview, while its damage best starts from the matches of the patch it copied
+ local copy={};for key,value in pairs(saved)do copy[key]=value end
+ local m=scan(tracker,patch,mode,class);copy.damage=m.damage
+ if N.copied_from(tracker,patch,"class",class)then for _,k in ipairs(COUNTS)do copy[k]=m[k]end
+  for _,link in ipairs(N.carry_chain(tracker,patch,"class",class))do local old,e=link[1],link[2]
+   if ((e.policy or {}).categories or {}).damage==false then break end
+   copy.damage=math.max(copy.damage,scan(tracker,old,mode,class).damage)
+   if not N.read(tracker.data,"class_overview",old,mode,class)then break end
+  end
+ end
+ return copy
 end
 function N.overall_missions(tracker,patch,mode)
  local result={games=0,wins=0,kills=0,damage=0,clutch_wins=0,clutch_episodes=0,failed_clutches_game=0,categories={}}
@@ -91,10 +144,10 @@ function N.overall_missions(tracker,patch,mode)
  end
  return result
 end
-function N.mission_sources(tracker,patch,mode,stats,class)
+local function sources_in(tracker,patch,mode,stats,class)
  local sources={};local wins,best=0,0
  for _,run in ipairs(tracker.data.run_history or {})do local c=run.context
-  if c and not run.stats_excluded and not run.data_only and not c.training_history_test and c.difficulty~="psykhanium"and c.difficulty~="TEST ONLY"and (not patch or c.patch==patch)and Private.mode(c)==mode and (not class or c.class==class)and type(run.victory)=="boolean"then
+  if N.counted(run)and (not patch or c.patch==patch)and Private.mode(c)==mode and (not class or c.class==class)then
    if run.victory then wins=wins+1 else wins=0 end
    if wins>best then best=wins;sources.win=run.id end
    if ranked(run)and run.kills==stats.kills and stats.kills>0 then sources.kills=run.id end
@@ -103,6 +156,14 @@ function N.mission_sources(tracker,patch,mode,stats,class)
    for id,n in pairs(ranked(run)and run.kill_categories or {})do if n>0 and n==stats.categories[id]then sources[id]=run.id end end
   end
  end
+ return sources,best
+end
+function N.mission_sources(tracker,patch,mode,stats,class)
+ local sources,best=sources_in(tracker,patch,mode,stats,class)
+ -- a best a stats group copied from an older patch was set in that patch's matches
+ if patch then for _,link in ipairs(N.carry_chain(tracker,patch,"class",class))do
+  for k,id in pairs((sources_in(tracker,link[1],mode,stats,class)))do if k~="win"and sources[k]==nil then sources[k]=id end end
+ end end
  sources.win_value=best;return sources
 end
 function N.incident_outcome_summary(tracker,patch,mode,outcome)
@@ -113,7 +174,7 @@ function N.incident_outcome_summary(tracker,patch,mode,outcome)
   if type(value)=="number"and value>(result.best[id]or 0)then result.best[id]=value;result.sources[id]=source or {class=run.context.class};result.record_runs[id]=run.id end
  end
  for _,run in ipairs(tracker.data.run_history or {})do local c=run.context
-  if not run.stats_excluded and c and (not patch or c.patch==patch)and (not mode or Private.mode(c)==mode)and not c.training_history_test and c.difficulty~="psykhanium"and type(run.victory)=="boolean"and not run.data_only and ranked(run)and (not outcome or run.victory==(outcome=="win"))then
+  if N.counted(run)and (not patch or c.patch==patch)and (not mode or Private.mode(c)==mode)and ranked(run)and (not outcome or run.victory==(outcome=="win"))then
    local stats=tracker.incident_counts and tracker.incident_counts(run)or run.incidents or {}
    for _,field in ipairs({"downs","pounces","nets","mutant_charges","deaths","pickups","friendly_fire","lethal_kicks","murders","suicides"})do
     local own=field=="mutant_charges"and "mutant_charges_mission"or "personal_"..field.."_mission"

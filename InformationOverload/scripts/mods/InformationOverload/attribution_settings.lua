@@ -2,7 +2,7 @@
 -- Track is All (the default), Nothing or Customise; Customise picks Talents, Melee Blessings and Ranged Blessings,
 -- and the classes recorded when you play them. Only the player's own build is ever read.
 local A={TRACK="attribution_track"}
-A.CLASSES={"veteran","zealot","psyker","ogryn","adamant","broker","cryptic"}
+A.CLASSES={"veteran","zealot","psyker","ogryn","adamant","broker","cryptic","dauntless"}
 A.PARTS={{"talents","Talents"},{"melee","Melee Blessings"},{"ranged","Ranged Blessings"}}
 A.TRACKS={{"all","All"},{"nothing","Nothing"},{"custom","Customise"}}
 function A.part_key(part)return "attribution_"..part end
@@ -17,15 +17,5 @@ function A.any(get)
  local part=false;for _,p in ipairs(A.PARTS)do part=part or A.part(get,p[1])end
  local class=false;for _,c in ipairs(A.CLASSES)do class=class or A.class(get,c)end
  return part and class
-end
--- the keys the attribution engine asks for, derived from the choices above
-function A.option(get,key)
- if A.track(get)=="nothing"then return false end
- local group=key:match("^(%a+)_")
- if group=="talents"then return A.part(get,"talents")end
- if group=="blessings"then return A.part(get,"melee")or A.part(get,"ranged")end
- if key=="melee"or key=="ranged"then return A.part(get,key)end
- if key=="direct_ranged"then return A.any(get)end
- return nil
 end
 return A

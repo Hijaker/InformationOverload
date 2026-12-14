@@ -1,5 +1,10 @@
 local Records = {}
-local Private=(function()local P="InformationOverload/scripts/mods/InformationOverload/private_games";local mod=get_mod and get_mod("information_overload");if mod and mod.io_dofile then return mod:io_dofile(P)end;return dofile(P..".lua")end)()
+local Private
+do
+    local path="InformationOverload/scripts/mods/InformationOverload/private_games"
+    local mod=get_mod and get_mod("information_overload")
+    if mod and mod.io_dofile then Private=mod:io_dofile(path) else Private=dofile(path..".lua") end
+end
 
 local function copy(t)
     local result = {}
@@ -34,18 +39,62 @@ local function key(c, aggregate, real)
     return table.concat(parts, "|")
 end
 
-local function fresh_row(c, aggregate)
-    return { context = copy(c), aggregate = aggregate, best = {}, blo_histogram = {}, blo_censored = {}, boss_attacks = 0 }
+-- a copy of a context for a row or record source: of the squad's builds it keeps your own, as the rest are the match's, in its file
+local function source_copy(c)
+    local s=copy(c);local L=s.operative_loadouts
+    if type(L)=="table" then
+        local me,name=s.character~=nil and tostring(s.character) or nil,s.character_name
+        local mine,cut={},false;for k,v in pairs(L) do if k==me or k==name then mine[k]=v else cut=true end end
+        if cut then s.operative_loadouts=next(mine) and mine or nil end
+    end
+    return s
 end
 
+-- how a match was played, as its saved run keeps it
+local function run_kind(run)
+    if run.run_kind then return run.run_kind end
+    if run.interrupted then return "early_leave" end;if run.resumed then return "rejoined" end
+    if run.full==false then return run.context and run.context.mode=="havoc" and "partial_unknown" or "late_join" end;return "full"
+end
+
+local function fresh_row(c, aggregate)
+    return { context = source_copy(c), aggregate = aggregate, best = {}, blo_histogram = {}, blo_censored = {}, boss_attacks = 0 }
+end
+
+-- the aggregate row, then the weapon row, and their keys
 function Records:rows_for(c)
-    local rows = {}
+    local rows,keys = {},{}
     for _, aggregate in ipairs({true, false}) do
         local k = key(c, aggregate)
         if not self.data.rows[k] then self.data.rows[k] = fresh_row(c, aggregate) end
-        rows[#rows + 1] = self.data.rows[k];if self.mission then self.mission.recovery_rows=self.mission.recovery_rows or {};self.mission.recovery_rows[k]=true end
+        rows[#rows + 1] = self.data.rows[k];keys[#rows]=k;if self.mission then self.mission.recovery_rows=self.mission.recovery_rows or {};self.mission.recovery_rows[k]=true end
     end
-    return rows
+    return rows,keys
+end
+
+-- a record a mission set, kept by its row's key so a checkpoint holds it as it is; the latest value per row and name
+local credit_index=setmetatable({},{__mode="k"})
+local function credit(m,list_name,k,field,id,value)
+    local list=m[list_name] or {};m[list_name]=list
+    local index=credit_index[list]
+    if not index then index={};for i,u in ipairs(list)do index[tostring(u.key).."|"..tostring(u[field])]=i end;credit_index[list]=index end
+    local at=index[k.."|"..tostring(id)]
+    if at then list[at].value=value else list[#list+1]={key=k,[field]=id,value=value};index[k.."|"..tostring(id)]=#list end
+end
+Records.credit=credit
+-- a checkpoint the released 1.1 and 1.2 builds wrote keeps those records as record_update_keys and enemy_update_keys
+function Records.adopt_update_keys(m)
+    if type(m)~="table"then return end
+    for _,pair in ipairs({{"record_update_keys","record_updates","name"},{"enemy_update_keys","enemy_updates","enemy"}})do
+        local kept=m[pair[1]];m[pair[1]]=nil
+        for _,u in ipairs(type(kept)=="table"and kept or {})do if type(u)=="table"and type(u.key)=="string"and u[pair[3]]~=nil then credit(m,pair[2],u.key,pair[3],u[pair[3]],u.value)end end
+    end
+end
+-- the run a mission saved as, on every record it set that still holds
+function Records:credit_run(m,run_id)
+    local rows=self.data.rows or {}
+    for _,u in ipairs(m.enemy_updates or {})do local row=rows[u.key];local hit=row and row.enemy_hits and row.enemy_hits[u.enemy];if hit and hit.damage==u.value then hit.run_id=run_id end end
+    for _,u in ipairs(m.record_updates or {})do local row=rows[u.key];if row and row.best and row.best[u.name]==u.value then row.best_runs=row.best_runs or {};row.best_runs[u.name]=run_id end end
 end
 
 function Records:best(c, name, value)
@@ -54,24 +103,22 @@ function Records:best(c, name, value)
         self.mission.record_values=self.mission.record_values or {}
         self.mission.record_values[name]=math.max(self.mission.record_values[name] or 0,value)
     end
+    local rows,keys=self:rows_for(c)
     if name=="single_hit" and c.enemy then
-        for _,row in ipairs(self:rows_for(c)) do
+        for i,row in ipairs(rows) do
             row.enemy_hits=row.enemy_hits or {}
             local old=row.enemy_hits[c.enemy]
-            if not old or value>old.damage then row.enemy_hits[c.enemy]={damage=value,weapon=c.weapon,class=c.class};if self.mission then self.mission.enemy_updates=self.mission.enemy_updates or {};self.mission.enemy_updates[#self.mission.enemy_updates+1]={row=row,enemy=c.enemy,value=value} end;self.dirty=true end
+            if not old or value>old.damage then row.enemy_hits[c.enemy]={damage=value,weapon=c.weapon,class=c.class};if self.mission then credit(self.mission,"enemy_updates",keys[i],"enemy",c.enemy,value) end;self.dirty=true end
         end
     end
     local improved = false
-    for _, row in ipairs(self:rows_for(c)) do
+    for i, row in ipairs(rows) do
         if value > (row.best[name] or 0) then
             row.best[name] = value
             row.best_runs=row.best_runs or {};row.best_runs[name]=nil
-            if self.mission then
-                self.mission.record_updates=self.mission.record_updates or {}
-                self.mission.record_updates[#self.mission.record_updates+1]={row=row,name=name,value=value}
-            end
+            if self.mission then credit(self.mission,"record_updates",keys[i],"name",name,value) end
             row.best_weapons = row.best_weapons or {}
-            row.best_weapons[name] = copy(c)
+            row.best_weapons[name] = source_copy(c)
             improved = true; self.dirty = true
         end
     end
@@ -89,4 +136,7 @@ Records.deep_copy=deep_copy
 Records.checkpoint_copy=checkpoint_copy
 Records.key=key
 Records.fresh_row=fresh_row
+Records.source_copy=source_copy
+Records.run_kind=run_kind
+Records.Private=Private
 return Records

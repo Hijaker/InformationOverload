@@ -5,10 +5,11 @@ local function rgba(r,g,b,a)return {math.floor((a or 1)*255+.5),r,g,b}end
 local C={lab=rgba(150,168,148),rule=rgba(88,106,89),white=rgba(182,190,170),grey=rgba(117,136,119),bar=rgba(103,144,103),icon=rgba(152,255,180),gold=rgba(232,198,102),
  lit=rgba(88,106,89,.45),hair=rgba(88,106,89,.6),ggold=rgba(240,196,92),gtext=rgba(214,214,204),gdim=rgba(160,160,150),gpanel=rgba(6,9,8),
  gedge=rgba(200,200,190,.22),io=rgba(0,0,0,.88),blank=rgba(5,7,6),black=rgba(0,0,0),lost=rgba(103,144,103,.35),ts=rgba(196,204,186),
- nomod=rgba(0,0,0,.7),tabon=rgba(88,106,89,.22),tabhv=rgba(88,106,89,.14),tabrest=rgba(88,106,89,0),tabedge=rgba(232,198,102,.45),tabtext=rgba(236,228,206)}
+ nomod=rgba(0,0,0,.7),tabon=rgba(88,106,89,.22),tabhv=rgba(88,106,89,.14),tabrest=rgba(88,106,89,0),tabedge=rgba(232,198,102,.45),tabtext=rgba(236,228,206),
+ tpanel=rgba(23,28,21),tedge=rgba(88,106,89,.75),tfaint=rgba(88,106,89,.35),tgold=rgba(236,214,160)}
 L.C=C
-local REG,MED,BOLD,FIG="mono_tide_regular","mono_tide_medium","mono_tide_bold","proxima_nova_bold"
-L.font={reg=REG,med=MED,bold=BOLD,body=FIG}
+local REG,MED,BOLD,FIG,TITLE="mono_tide_regular","mono_tide_medium","mono_tide_bold","proxima_nova_bold","machine_medium"
+L.font={reg=REG,med=MED,bold=BOLD,body=FIG,title=TITLE}
 -- the mockup's mono at the game size that matches its widths (mono_tide's mean advance 0.611 em, its bold's 0.603, against Plex Mono's 0.6):
 -- 0.98 of the mockup's size for regular and medium, its own size for bold; its body type at its own size
 L.PITCH={[REG]=.98,[MED]=.98,[BOLD]=1}
@@ -91,7 +92,10 @@ local function pieces(wd)
  end
  return out
 end
--- words of mixed runs filled into lines w wide; a run's gap replaces the space after it
+-- a run's width with its letter spacing, sp of its size after every character
+local function SW(t,sg)return W(t,sg.font,sg.size)+(sg.sp and sg.sp*sg.size*select(2,t:gsub("[^\128-\191]",""))or 0)end
+-- words of mixed runs filled into lines w wide; a run's gap replaces the space after it, and a gap of 0 glues the runs, so a line that
+-- breaks there takes the glued pieces down with it
 local function flow(segs,w)
  local lines,cur,cw={},{},0
  local function nl()lines[#lines+1]=cur;cur={};cw=0 end
@@ -100,14 +104,23 @@ local function flow(segs,w)
    for pi,wd in ipairs(pieces(word))do
     local last=cur[#cur]
     if last and last.sg==sg and not first then
-     local t=last.s..(pi>1 and ""or " ")..wd;local tw=W(t,sg.font,sg.size)
+     local t=last.s..(pi>1 and ""or " ")..wd;local tw=SW(t,sg)
      if last.x+tw<=w+TOL then last.s,last.w=t,tw;cw=last.x+tw;wd=nil else nl()end
     end
     if wd then
-     local ww=W(wd,sg.font,sg.size);local x=0
-     if #cur>0 then local p=segs[si-1];x=cw+((first and p and p.gap)or space(sg.font,sg.size));if x+ww>w+TOL then nl();x=0 end end
-     if ww>w+TOL then wd=cut(wd,sg.font,sg.size,w);ww=W(wd,sg.font,sg.size)end
-     cur[#cur+1]={s=wd,x=x,w=ww,sg=sg};cw=x+ww
+     local ww=SW(wd,sg);local x=0;local p=segs[si-1];local glued=first and p and p.gap==0
+     if #cur>0 then x=cw+((first and p and p.gap)or space(sg.font,sg.size))
+      if x+ww>w+TOL then
+       local k=#cur;if glued then while k>1 and cur[k].glue do k=k-1 end end
+       if glued and k>1 then
+        local moved={};for j=k,#cur do moved[#moved+1]=cur[j];cur[j]=nil end;nl()
+        local dx=moved[1].x;for _,m in ipairs(moved)do m.x=m.x-dx;cur[#cur+1]=m end;cw=moved[#moved].x+moved[#moved].w;x=cw
+        if x+ww>w+TOL then nl();x=0 end
+       else nl();x=0 end
+      end
+     end
+     if ww>w+TOL then wd=cut(wd,sg.font,sg.size,w);ww=SW(wd,sg)end
+     cur[#cur+1]={s=wd,x=x,w=ww,sg=sg,glue=glued and x>0 or nil};cw=x+ww
     end
     first=false
    end
@@ -131,7 +144,37 @@ local function clamp(lines,max,w)
  local drawn={};for _,l2 in ipairs(keep)do for _,p in ipairs(l2)do drawn[#drawn+1]=p.s end end
  fit(table.concat(full," "),table.concat(drawn," "),"capped at "..max.." lines");return keep
 end
-local function lines_put(lines,x,y,lh,id)for j,ln in ipairs(lines)do for _,p in ipairs(ln)do put(p.s,x+p.x,y+(j-1)*lh,p.w,lh,p.sg.font,p.sg.size,p.sg.c,"left",p.w,id..j)end end end
+local function lines_put(lines,x,y,lh,id)for j,ln in ipairs(lines)do for _,p in ipairs(ln)do
+ local n=#ops;put(p.s,x+p.x,y+(j-1)*lh,p.w,lh,p.sg.font,p.sg.size,p.sg.c,"left",p.w,id..j);if p.sg.sp and #ops>n then ops[#ops].spacing=p.sg.sp end
+end end end
+-- a line as runs, every figure its own in gc as the mockup's Havoc tips mark them: a number with its %, m, seconds or ×, and each →;
+-- the spaces about a run decide its gap, so 35%. or 3–5 stay glued
+local ARROW,TIMES="\226\134\146","\195\151"
+local function figure_at(s,i)
+ if s:sub(i,i+2)==ARROW then return i+2 end
+ local _,e=s:find("^%d[%d,%.]*",i);if not e then return nil end
+ -- a full stop or comma after a number ends the sentence, not the figure
+ while s:sub(e,e):find("[,%.]")do e=e-1 end
+ if s:sub(e+1,e+1)=="%"then return e+1 end
+ for _,suf in ipairs({"^%s?m","^%s?seconds?"})do local _,f=s:find(suf,e+1);if f and not s:sub(f+1,f+1):find("^[%w_]")then return f end end
+ if s:sub(e+1,e+2)==TIMES then return e+2 end
+ return e
+end
+local function figures(s,font,size,c,gc)
+ s=tostring(s or "")
+ local parts,i,from={},1,1
+ while i<=#s do local e=figure_at(s,i)
+  if e then if i>from then parts[#parts+1]={s:sub(from,i-1),c}end;parts[#parts+1]={s:sub(i,e),gc};i=e+1;from=i else i=i+1 end
+ end
+ if from<=#s then parts[#parts+1]={s:sub(from),c}end
+ local segs,spaced={},true
+ for _,pt in ipairs(parts)do local core=pt[1]:match("^%s*(.-)%s*$")
+  if core==""then spaced=true
+  else local prev=segs[#segs];if prev and not spaced and not pt[1]:find("^%s")then prev.gap=0 end
+   segs[#segs+1]={s=core,font=font,size=size,c=pt[2]};spaced=pt[1]:find("%s$")~=nil end
+ end
+ return segs
+end
 -- a fade as bands of black, each step no more than 3 of 255 in alpha
 local function fade(x,y,w,h,stops)
  for i=1,#stops-1 do local a,b=stops[i],stops[i+1];local y0,y1=y+h*a[1],y+h*b[1]
@@ -161,7 +204,7 @@ local function rankup(rank,mine,top)if not rank or not mine or mine>=(top or 40)
 local function wintext(u)if u>0 then return "Win: +"..u..(u==1 and " Rank"or " Ranks")end;return "No Rank Up"end
 local function runs_of(rec)return rec and rec.runs or 0 end
 -- the standing under a name: this week's best, or the season's where the week is not known, as the model marks it
-local function standing(p,label)if (p.sub or 0)>0 then return (p.when or label)..": "..p.sub end;return "None This Season"end
+local function standing(p)if (p.sub or 0)>0 then return (p.when or "This Week")..": "..p.sub end;return "None This Season"end
 -- one button: a frame round its words, gold when pressed; tw is the room its words were given
 local function button(s,x,y,w,tw,key,on,hv)
  local z=gs(MED,12)
@@ -210,9 +253,8 @@ local function tile(model,st,k,who)
   put(cut(a.base or a.name,MED,z17,CW),cx,139.4,CW,22,MED,z17,C.white,"left",CW,key..".map")
   put(cut(join({a.rank and "Havoc "..a.rank,a.faction,a.type},DOT),MED,z11,CW),cx,164.4,CW,15,MED,z11,C.ts,"left",CW,key..".sub")
  else
-  local lab=model.standing_label or "This Week"
   put(cut(p.none and "No Assignment"or "Assignment Not Shared",MED,z17,CW),cx,139.4,CW,22,MED,z17,C.grey,"left",CW,key..".map")
-  put(cut(standing(p,lab),MED,z11,CW),cx,164.4,CW,15,MED,z11,C.ts,"left",CW,key..".sub")
+  put(cut(standing(p),MED,z11,CW),cx,164.4,CW,15,MED,z11,C.ts,"left",CW,key..".sub")
  end
  SHADOW=nil
  -- from the foot up: the vote, the rank a win gives, then the records
@@ -286,19 +328,14 @@ local function solo_band(model,st)
   {"At Havoc "..(a.rank or ""),ar and (ar[1]or 0)+(ar[2]or 0)>0 and (ar[1]or 0).."–"..(ar[2]or 0)or "No Runs Yet"},{"Best Damage Here",bd and bd[1]or DASH}}
  local z12=gs(MED,12)
  for j,r in ipairs(kv)do pair(r[1],r[2],cx+((j-1)%2)*277.2,343.6+math.floor((j-1)/2)*17,257.2,17,MED,z12,C.grey,C.white,"solo.kl"..j,"solo.kv"..j)end
- -- who to invite, newest first, and Party Finder under them
+ -- the people played with recently, newest first
  local hx,hw,hz=711.5,551.9,gs(MED,11.9)
- local rw=-10
- if model.invites then local rt="Invite To The Strike Team";rw=math.min(W(rt,MED,hz),hw*.5);rt=cut(rt,MED,hz,rw);rw=W(rt,MED,hz);put(rt,hx+hw-rw,109.6,rw,17,MED,hz,C.grey,"right",rw,"people.right")end
- put(cut("Played With Recently",MED,hz,hw-rw-10),hx,109.6,hw-rw-10,17,MED,hz,C.grey,"left",hw-rw-10,"people.left")
+ put(cut("Played With Recently",MED,hz,hw),hx,109.6,hw,17,MED,hz,C.grey,"left",hw,"people.left")
  local ry=132.6
  for i,r in ipairs(model.recent or {})do if i>3 then break end
   frame(hx,ry,hw,47.6,1,C.hair,"recent"..i)
-  local tx,z12=hx+10.8,gs(MED,12);local rwid
-  if not model.invites then rwid=-12
-  elseif r.can_invite then local itw;rwid,itw=bw_of("Invite");button("Invite",hx+hw-10.8-rwid,ry+11.8,rwid,itw,"invite"..i,false,st.hover);hit(hx+hw-10.8-rwid,ry+11.8,rwid,24,"invite"..i,"invite",i)
-  else local s="Can't Invite Now";rwid=math.min(W(s,MED,z12),160);s=cut(s,MED,z12,rwid);rwid=W(s,MED,z12);put(s,hx+hw-10.8-rwid,ry+15.3,rwid,17,MED,z12,C.grey,"right",rwid,"recent"..i..".cant")end
-  local room=hw-21.6-12-rwid
+  local tx=hx+10.8
+  local room=hw-21.6
   local nz=gs(BOLD,14);local nm=tostring(r.who or "")
   if r.where then
    local wz=gs(MED,12);local wn,ww2=W(nm,BOLD,nz),W(r.where,MED,wz)
@@ -324,7 +361,7 @@ local function head(model,a,rec)
  local room=bx-12-150.8
  put(cut(a.name,FIG,22,room),150.8,415.8,room,26,FIG,22,C.gtext,"left",room,"head.name")
  put(cut(a.zone,FIG,14,room),150.8,441.8,room,17,FIG,14,C.gdim,"left",room,"head.zone")
- duo(model.objective_label or "Primary Objective:",a.type,150.8,458.8,room,17,FIG,14,C.gdim,C.gtext,space(FIG,14),2,"head.objective","head.type")
+ duo("Primary Objective:",a.type,150.8,458.8,room,17,FIG,14,C.gdim,C.gtext,space(FIG,14),2,"head.objective","head.type")
 end
 
 -- the record plate: two rows of cells, then the game's Assignment reset line; a figure wider than its cell runs on into the 12 before
@@ -342,7 +379,8 @@ local function plate(model,a,rec)
  local y=774.4
  cell(147.6,98,y,"Won",n>0 and pct(won,n).."%"or DASH,"Win Rate",n>0 and C.white or C.grey,"plate.won")
  cell(257.6,84,y,"Runs",tostring(n),rec and rec.since and "Since "..rec.since or "No Runs Yet",C.white,"plate.runs")
- if bd then cell(353.6,132.8,y,"Best Damage",bd[1],join({bd[2],bd[3]},DOT),C.gold,"plate.damage")else cell(353.6,132.8,y,"Best Damage",DASH,"No Runs Yet",C.grey,"plate.damage")end
+ local bsub=bd and join({bd[2],bd[3]},DOT);if bsub and W(bsub,MED,gs(MED,11))>132.8+TOL then bsub=bd[2]or bd[3]end
+ if bd then cell(353.6,132.8,y,"Best Damage",bd[1],bsub,C.gold,"plate.damage")else cell(353.6,132.8,y,"Best Damage",DASH,"No Runs Yet",C.grey,"plate.damage")end
  if at>0 then cell(498.4,96,y,"At Havoc "..(a.rank or ""),(ar[1]or 0).."–"..(ar[2]or 0),pl(at,"Run","Runs"),C.white,"plate.at")
  else cell(498.4,96,y,"At Havoc "..(a.rank or ""),DASH,"No Runs Yet",C.grey,"plate.at")end
  rect(131.6,842.4,478.8,2,C.rule,"plate.divider")
@@ -425,25 +463,25 @@ local function briefing(model,a,rec,team)
 end
 local function threats(a,rec)
  hd(696.6,"What Downs You On "..(a.base or a.name or ""),"Most First","threats")
- local d=rec and rec.downs;local bars=d and d.bars or {}
+ local d=rec and rec.downs;local all=d and d.all or {}
  local z,bz,rz=gs(MED,11.9),gs(BOLD,11.9),gs(REG,11.9)
- if #bars==0 then local s=cut(d and (d.line or "")~=""and d.line or "No downs or deaths recorded here yet.",REG,rz,615.8);put(s,641.6,839.6,615.8,17,REG,rz,C.grey,"center",615.8,"threats.none");return end
- local top=bars[1][2]or 1;if top<=0 then top=1 end;local y=744.8
- for i=1,math.min(L.BARS,#bars)do local b=bars[i]
+ if #all==0 then local s=cut(d and (d.line or "")~=""and d.line or "No downs or deaths recorded here yet.",REG,rz,615.8);put(s,641.6,839.6,615.8,17,REG,rz,C.grey,"center",615.8,"threats.none");return end
+ local bars,rest={},{};for i,x in ipairs(all)do if i<=L.BARS then bars[i]=x else rest[#rest+1]=x end end
+ -- downs from no known cause: a last outlined bar while the bars have room, else first on the Also line
+ local unk=tonumber(d.unknown)or 0
+ if unk>0 then local u={"Unknown Cause",unk,"unknown",false};if #bars<L.BARS then bars[#bars+1]=u else table.insert(rest,1,u)end end
+ local top=1;for _,b in ipairs(bars)do top=math.max(top,b[2]or 0)end;local y=744.8
+ for i=1,#bars do local b=bars[i]
   put(cut(b[1],MED,z,228),641.6,y,228,19,MED,z,C.white,"left",228,"threat"..i..".name")
   local bw=math.floor((b[2]or 0)/top*100+.5)/100*345.8
   -- filled when the cause is of a headline kind (several on a tie), outlined otherwise
-  local lit=b[4];if lit==nil then lit=b[3]~=nil and b[3]==d.kind end
-  if lit then rect(877.6,y+5.5,bw,8,C.bar,"threat"..i..".bar")else frame(877.6,y+5.5,bw,8,1,C.bar,"threat"..i..".bar")end
+  if b[4] then rect(877.6,y+5.5,bw,8,C.bar,"threat"..i..".bar")else frame(877.6,y+5.5,bw,8,1,C.bar,"threat"..i..".bar")end
   -- a count wider than its column grows left into the gap, its box reaching the track's end at most
   local cs=tostring(b[2]or 0);local cr=W(cs,BOLD,bz)>26+TOL and 30 or 26;cs=cut(cs,BOLD,bz,cr);put(cs,1257.4-cr,y,cr,19,BOLD,bz,C.white,"right",cr,"threat"..i..".count")
   y=y+23
  end
- -- every cause from the ninth on one line, whole names, as many as fill.js lets in: while L.ALSO characters hold "Also: " and each name
+ -- every cause past the bars on one line, whole names, as many as fill.js lets in: while L.ALSO characters hold "Also: " and each name
  -- with a separator after it, and while the drawn line fits its room
- local rest={}
- if d.all then for i=L.BARS+1,#d.all do rest[#rest+1]=d.all[i]end
- else for i=L.BARS+1,#bars do rest[#rest+1]=bars[i]end;for _,x in ipairs(d.also or {})do rest[#rest+1]=x end end
  local s,len=nil,6
  for _,x in ipairs(rest)do local item=x[1].." "..(x[2]or "");len=len+#item-select(2,item:gsub("[\128-\191]",""))+3;if len>L.ALSO then break end
   local t=s and s..DOT..item or "Also: "..item;if W(t,REG,rz)>615.8+TOL then s=s or cut(t,REG,rz,615.8);break end;s=t end
@@ -451,8 +489,7 @@ local function threats(a,rec)
  put(s,641.6,y-4+12,615.8,17,REG,rz,C.grey,"left",615.8,"threats.also")
 end
 local function team_tab(model,st,team)
- local lab=model.standing_label or "This Week"
- hd(696.6,"Havoc Standing","Highest Rank · Best "..lab,"stand")
+ hd(696.6,"Havoc Standing","Highest Rank · Best This Week","stand")
  local people={}
  if team then for i,p in ipairs(model.players)do people[i]=p end else people[1]=model.players[1];for _,r in ipairs(model.recent or {})do people[#people+1]=r end end
  local nz,hz,ez=gs(MED,12.5),gs(BOLD,34),gs(MED,11)
@@ -461,7 +498,7 @@ local function team_tab(model,st,team)
   frame(x,731.1,sw,100.6,1,C.hair,id);local cx,cw=x+7,sw-14
   put(cut(p.who,MED,nz,cw),cx,743.9,cw,16,MED,nz,C.white,"center",cw,id..".name")
   put(cut(p.high and tostring(p.high)or DASH,BOLD,hz,cw),cx,760.9,cw,40,BOLD,hz,C.gold,"center",cw,id..".high")
-  put(cut(standing(p,lab),MED,ez,cw),cx,803.9,cw,14,MED,ez,C.white,"center",cw,id..".sub")
+  put(cut(standing(p),MED,ez,cw),cx,803.9,cw,14,MED,ez,C.white,"center",cw,id..".sub")
  end
  hd(830,team and "Played Together"or "Played With Recently","Every Mode","mates")
  local list=model.together or {};local n=math.min(3,#list);local z,bz=gs(MED,12.5),gs(BOLD,12.5)
@@ -499,9 +536,10 @@ local function strip(a,rec)
  local z1,z2=gs(MED,14),gs(MED,11);local runs=rec and rec.strip or {}
  local cw=0;for i=1,math.min(12,#runs)do local r=runs[i];cw=math.max(cw,W("Havoc"..(r[1]and " "..r[1]or ""),MED,z2),W(tostring(r[2]or ""),MED,z2),W(r[3]and "Won"or "Lost",MED,z2))end
  local lw=math.max(W("Latest Runs",MED,z1),W("Newest First",MED,z2));local base=a.base or a.name or ""
- local avail=1143.8-1.6-24;local need=12*cw+66;local labw=math.max(lw,W(base,MED,z2))
+ local cols=math.min(12,#runs);local gaps=6*math.max(cols-1,0)
+ local avail=1143.8-1.6-24;local need=cols*cw+gaps;local labw=math.max(lw,W(base,MED,z2))
  -- the map name gives way first, then the run columns
- if 32+labw+need>avail then labw=math.max(lw,avail-need-32);if 32+labw+need>avail then cw=(avail-32-labw-66)/12 end end
+ if 32+labw+need>avail then labw=math.max(lw,avail-need-32);if 32+labw+need>avail then cw=(avail-32-labw-gaps)/cols end end
  local LW=32+labw
  put(cut("Latest Runs",MED,z1,labw),147.6,992.5,labw,19,MED,z1,C.white,"center",labw,"strip.title")
  put(cut(base,MED,z2,labw),147.6,1011.5,labw,15,MED,z2,C.grey,"center",labw,"strip.map")
@@ -517,37 +555,44 @@ local function strip(a,rec)
  end
 end
 
--- Draw the inspected effect beside the board, over the rank column.
+-- Draw the inspected effect beside the board, over the rank column, as the mockup's version A: a 2 px gold top over a 1 px frame and a soft
+-- shadow, 16 inside at the top, 22 a side, 18 at the foot; the title in the game's title type at 25 and 1.15, headings at 14 and 1.2 with 14
+-- above and 4 below, each line at 17 and 1.4 with 5 inside a faint rule above it
 local function modifier_details(hover, details)
  if not (hover and details)then return end
  for _,h in ipairs(modifier_hits)do
   if h.key==hover then
    local groups=details(h.m,h.a)
    if not groups then return end
-   local x,y,w,pad,lh=1304,102,590,16,19
-   local body=w-2*pad
-   local title=flow({{s=h.m.title,font=FIG,size=21,c=C.ggold}},body)
-   local chunks,height={},18+25*#title
-   local function chunk(value,font,size,color,line_height,divider)
-    if not value or value==""then return end
-    local lines=flow({{s=value,font=font,size=size,c=color}},body)
-    chunks[#chunks+1]={lines=lines,y=height,lh=line_height,divider=divider}
-    height=height+#lines*line_height+5
-   end
+   local x,y,w=1304,102,590
+   local cx,body=x+23,w-46
+   local title=flow({{s=tostring(h.m.title or ""):upper(),font=TITLE,size=25,c=C.tgold,sp=.02}},body)
+   local rows,cy,margin={},18+28.75*#title,10
    for _,group in ipairs(groups)do
     if #group[2]>0 then
-     chunk(group[1],FIG,15,C.ggold,20)
-     for _,line in ipairs(group[2])do chunk(line,FIG,15,C.gtext,lh,true)end
-     height=height+4
+     if group[1] and group[1]~=""then
+      cy=cy+math.max(margin,14)
+      local ls=flow({{s=group[1]:upper(),font=FIG,size=14,c=C.ggold,sp=.08}},body)
+      rows[#rows+1]={lines=ls,y=cy,lh=16.8};cy=cy+16.8*#ls;margin=4
+     end
+     for _,line in ipairs(group[2])do
+      if line and line~=""then
+       cy=cy+margin;margin=0
+       local ls=flow(figures(line,FIG,17,C.gtext,C.tgold),body)
+       rows[#rows+1]={lines=ls,y=cy+6,lh=23.8,rule=cy};cy=cy+6+23.8*#ls+5
+      end
+     end
     end
    end
-   rect(x,y,w,height+pad,C.gpanel,"modifier.details")
-   frame(x,y,w,height+pad,1,C.rule,"modifier.details")
-   rect(x,y,w,2,C.gold,"modifier.details.accent")
-   lines_put(title,x+pad,y+9,25,"modifier.details.title")
-   for i,row in ipairs(chunks)do
-    if row.divider then rect(x+pad,y+row.y-3,body,1,C.hair,"modifier.details.rule"..i)end
-    lines_put(row.lines,x+pad,y+row.y,row.lh,"modifier.details.row"..i)
+   local hh=cy+margin+19
+   for k=1,8 do local e=40*(9-k)/8;rect(x-e,y+14-e,w+2*e,hh+2*e,rgba(0,0,0,.049),"modifier.details.shadow"..k)end
+   rect(x,y,w,hh,C.tpanel,"modifier.details")
+   frame(x,y,w,hh,1,C.tedge,"modifier.details")
+   rect(x,y,w,2,C.ggold,"modifier.details.accent")
+   lines_put(title,cx,y+18,28.75,"modifier.details.title")
+   for i,row in ipairs(rows)do
+    if row.rule then rect(cx,y+row.rule,body,1,C.tfaint,"modifier.details.rule"..i)end
+    lines_put(row.lines,cx,y+row.y,row.lh,"modifier.details.row"..i)
    end
    return
   end

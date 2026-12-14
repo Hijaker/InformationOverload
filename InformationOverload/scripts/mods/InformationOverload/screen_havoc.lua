@@ -246,10 +246,14 @@ return function(mod,api,collectors)
   resize(view,"detail_header",nil,70);resize(view,"detail_location",nil,sg.detail_location.size[2]+cut)
   move(view,"detail_location",nil,sg.detail_location.position[2]+cut)
  end
+ -- what the game's picture and badge were last set from, so a teammate's changed Assignment or a new teammate in that tile sets them again
+ local function shown_key(p)local a=p.a;return tostring(p.account).."|"..tostring(a.assignment_id).."|"..tostring(a.rank).."|"..tostring(a.texture)end
  -- your own Assignment on the game's picture and badge, or a teammate's once it is shared
  local function show(view,hv,i,force)
   local st=hv.st;local p=hv.model.players[i]
   if not force and (i==st.shown or not p or i~=1 and not p.a)then return false end
+  st.shown_key=i~=1 and p and p.a and shown_key(p)or nil
+  st.shown_account=i~=1 and p and p.a and p.account or nil
   local d=view._widgets_by_name.detail;local mv=d.style.location_image.material_values
   if i==1 or not (p and p.a)then i=1;back(hv,mv,"texture_map");back(hv,d.content,"locked")
    if hv.kept.badge then swap(view,hv,badge(view,own_rank(view),hv.b))end;weekly(view,hv,own_rank(view))
@@ -267,7 +271,15 @@ return function(mod,api,collectors)
   if not (m and m.players and m.players[1]and m.players[1].a)then return false end
   if m~=hv.model or fresh then hv.model,hv.dirty=m,true
    local st=hv.st;st.team=m.team==true
-   local p=m.players[st.shown];if st.shown~=1 and not (p and p.a)then show(view,hv,1,true)end
+   -- the shown tile follows the teammate picked: gone or without an Assignment, your own comes back
+   if st.shown~=1 then local j;for k=2,#m.players do if st.shown_account~=nil and m.players[k].account==st.shown_account then j=k end end
+    local p=j and m.players[j]
+    if not (p and p.a)then show(view,hv,1,true)elseif j~=st.shown or shown_key(p)~=st.shown_key then show(view,hv,j,true)end end
+   -- a post's rest belongs to whoever posted it, not to the tile they sat in
+   if st.post_who then local pw,pa,ps={},{},{};local at,was=st.post_at or {},st.posted or {}
+    for k,v in pairs(at)do if st.post_who[k]==nil then pa[k],ps[k]=v,was[k]end end
+    for k,who in pairs(st.post_who)do for j=1,#m.players do if m.players[j].account==who then pw[j],pa[j],ps[j]=who,at[k],was[k]end end end
+    st.post_who,st.post_at,st.posted=pw,pa,ps end
   end
   if m.reset~=hv.reset then local was=hv.reset;hv.reset=m.reset;if was and m.reset and was[1]==m.reset[1]then hv.retime=true else hv.dirty=true end end
   return true
@@ -306,7 +318,7 @@ return function(mod,api,collectors)
    elseif k=="frame"then local t=o.t or 2
     sids[i]={rect(passes,x,y,w,t,o.c,z),rect(passes,x,y+h-t,w,t,o.c,z),rect(passes,x,y+t,t,h-2*t,o.c,z),rect(passes,x+w-t,y+t,t,h-2*t,o.c,z)}
    elseif k=="text"then local id="t"..i;content[id]=o.s;local cl=o.c;sids[i]={id};if o.id=="plate.reset_time"then slot={id=id,i=i,font=o.font,size=o.size,w=o.room or o.w}elseif o.id=="plate.reset"then words=o.s end
-    passes[#passes+1]={pass_type="text",value_id=id,style_id=id,style={font_type=o.font,font_size=o.size,text_color={cl[1],cl[2],cl[3],cl[4]},drop_shadow=o.shadow and true or nil,
+    passes[#passes+1]={pass_type="text",value_id=id,style_id=id,style={font_type=o.font,font_size=o.size,text_color={cl[1],cl[2],cl[3],cl[4]},drop_shadow=o.shadow and true or nil,character_spacing=o.spacing,
      text_horizontal_alignment=o.align or "left",text_vertical_alignment="center",offset={x,y,z},size={w,h}}}
    elseif k=="icon"and o.material and loaded("material",o.material)then local cl=o.c;local id="s"..(#passes+1);sids[i]={id}
     passes[#passes+1]={pass_type="texture",value=o.material,style_id=id,style={color={cl[1],cl[2],cl[3],cl[4]},offset={x,y,z},size={w,h}}}
@@ -465,7 +477,7 @@ return function(mod,api,collectors)
   local st,now=hv.st,hv.t or 0;st.post_at=st.post_at or {};st.posted=st.posted or {}
   if st.post_at[k]and now-st.post_at[k]<Post.WAIT then return end
   local lines=Post.messages(hv.model and hv.model.players[k]);if not lines or not Post.send(lines)then return end
-  st.post_at[k]=now;st.posted[k]="done";hv.dirty=true
+  st.post_at[k]=now;st.posted[k]="done";st.post_who=st.post_who or {};st.post_who[k]=hv.model.players[k].account;hv.dirty=true
  end
  -- each posted button's state from the time since its post: the tick, then waiting, then ready again
  local function posts(hv,t)
@@ -515,7 +527,8 @@ return function(mod,api,collectors)
   Gallery=Gallery or mod:io_dofile(base.."havoc_gallery");gal=gal or Gallery.new()
   local me=hv.model.players[1];gal:mine(me and me.a and me.a.map)
   if not gal:want(a.map)then return end
-  if hv.gal_shown~=hv.st.shown then hv.gal_shown=hv.st.shown;gal:reset()end
+  local key=hv.st.shown==1 and 1 or shown_key(p)
+  if hv.gal_shown~=key then hv.gal_shown=key;gal:reset()end
   local x,y,w,h=at(view,"detail_location");local c=hv.cursor
   local over=c~=nil and c[1]>=x and c[1]<x+w and c[2]>=y and c[2]<y+h
   if over and hv.st.hover==nil and input then local function down(k)local ok,v=pcall(input.get,input,k);return ok and v==true end
@@ -671,7 +684,7 @@ return function(mod,api,collectors)
   return out
  end
  -- why the game shut Play, from what its _update_can_play reads: each player's Havoc status, who is in the Mourningstar (the Psykhanium
- -- counts for a teammate, not for you), the fewest players and the order's own participants; a mission vote only adds to them, so nil
+ -- counts for a teammate, not for you), the fewest players and the order's own participants; a mission vote is left to note(), so nil
  -- where none of these explains it and the game's own words stay; nil and true where your own presence is matchmaking
  local function shut(view,m)
   local mg=Managers;local party=mg and mg.party_immaterium;local hs=mg and mg.data_service and mg.data_service.havoc
@@ -691,7 +704,6 @@ return function(mod,api,collectors)
    if ps then local found=false;for _,q in ipairs(ps)do if q==acc then found=true;break end end;if not found then out[#out+1]=phrase("outsider",who,you)end end
   end
   if #out==0 then return nil end
-  local v=call(party,"party_vote_state");if type(v)=="table"and v.state=="ONGOING"then out[#out+1]=phrase("mission_vote_ongoing")end
   return out
  end
  -- the squad readying up: a mission vote under way
