@@ -91,8 +91,8 @@ function T.install(mod,api,invoke)
 -- a host gets none of those RPCs for its own player: the boon, the family and the island come from the server's own calls
  local function hosting(m,player)local players=Managers.player
   return type(m._is_hosting_client)=="function"and m:_is_hosting_client()and players and player~=nil and player==players:local_player_safe(1)end
- function T.hosted_boon(m,player,id)if not hosting(m,player)then return end
-  local g=m._game_mode;T.boon(id,g and type(g.get_last_wave_completed)=="function"and g:get_last_wave_completed()or 0)end
+ function T.hosted_boon(m,player,name)local ids=NetworkLookup and NetworkLookup.buff_templates;if not ids or not hosting(m,player)then return end
+  local g=m._game_mode;T.boon(ids[name],g and type(g.get_last_wave_completed)=="function"and g:get_last_wave_completed()or 0)end
  function T.hosted_family(m,player,family)local ids=NetworkLookup and NetworkLookup.hordes_build_families;if ids and hosting(m,player)then T.family(ids[family])end end
  function T.hosted_island(g)local ids=NetworkLookup and NetworkLookup.hordes_island_names;if ids and g._is_server and type(g._island_selected)=="string"then T.island(ids[g._island_selected])end end
  function T.update()
@@ -110,7 +110,7 @@ function T.install(mod,api,invoke)
   if type(M)~="table"or M.io_trials==T then return end;M.io_trials=T
   if type(M.rpc_client_mission_buffs_buff_received)=="function"then mod:hook_safe(M,"rpc_client_mission_buffs_buff_received",function(_,_,id,wave)invoke(T.boon,id,wave)end)end
   if type(M.rpc_client_mission_buffs_family_received)=="function"then mod:hook_safe(M,"rpc_client_mission_buffs_family_received",function(_,_,id)invoke(T.family,id)end)end
-  if type(M.notify_buff_given_to_player)=="function"then mod:hook_safe(M,"notify_buff_given_to_player",function(m,player,id)invoke(T.hosted_boon,m,player,id)end)end
+  if type(M.notify_buff_given_to_player)=="function"then mod:hook_safe(M,"notify_buff_given_to_player",function(m,player,name)invoke(T.hosted_boon,m,player,name)end)end
   if type(M._notify_buff_family_given_to_player)=="function"then mod:hook_safe(M,"_notify_buff_family_given_to_player",function(m,player,family)invoke(T.hosted_family,m,player,family)end)end
  end)
  mod:hook_require("scripts/managers/game_mode/game_modes/game_mode_survival",function(G)

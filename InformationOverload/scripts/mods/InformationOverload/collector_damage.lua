@@ -93,7 +93,8 @@ return function(mod,api,C,Timeline,mission_time)
         local blitz=profile.name=="psyker_smite_kill"and "brain_burst"
             or profile.name=="psyker_protectorate_channel_chain_lightning_activated"and "smite"
         if not blitz and Blitz.excluded(profile.name,context)==true then return end
-        if blitz and is_enemy(target)then slot,special=blitz,false end
+        -- a blitz hit no attack was matched to brings no armour; read the target's, as the fallback below does
+        if blitz then local enemy,b=is_enemy(target);if enemy then slot,special=blitz,false;if armour==nil or armour=="unknown"then armour=Armor.armor_type(target,b,nil,attack_type)end end end
         if context and not slot then
             if context.grenade then return end
             slot,special=context.weapon_slot,context.weapon_special

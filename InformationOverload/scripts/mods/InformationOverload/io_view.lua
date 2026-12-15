@@ -48,7 +48,7 @@ function View:on_enter()
  self.io_key_armed=nil;self.pinned=mod:get("rail_pinned")==true;self.rail_mode=nil;self.rows=nil;self.leaving=nil;self.swap_t0=nil;self.io_bar_drag=nil;self.io_slide=nil;self.io_paint=nil
  self.page="overview";self.stack={};self.io_steps=nil;self.io_psyk_deleting=nil;self.io_hist_deleting=nil;self.io_hist_del=nil;self.dd=nil;self.drawer=self.pinned;self.drawer_t0=nil;self.drawer_k=nil;self.scope=nil;self._said=nil
  -- a mission opened from the End Screen sits on Match History, so Back and right click have somewhere to go
- if self.io_run then self.page="run";self.stack={"history"};self.io_params={run=self.io_run};self.io_tab="overview";self.io_run=nil end
+ if self.io_run then self.page="run";self.stack={"history"};self.io_params={run=self.io_run};self.io_tab=nil;self.io_run=nil end
  -- the first open plays the intro instead of the page, unless a tap in a mission opened it
  self.intro=mod:get("intro_seen")~=true and not self.io_tap and not mod.io_intro_broken and Intro.new()or nil
  -- saved data that would not open stops all saving: once a session the cog says so and shows Make Report and Send Report,
@@ -108,10 +108,10 @@ function View:_w(text,size,font)
 end
 -- text cut to a width with an ellipsis, a whole character at a time
 function View:_fit(text,size,w,font)return D.fit(self,text,size,w,font)end
--- a stack entry is the page left, and for a mission which mission it was, so Back shows that mission again
+-- a stack entry is the page left, and for a mission which mission it was and its tab, Last Mission its tab, so Back shows it again as it was left
 local function page_of(e)return type(e)=="table"and e.page or e end
 function View:_push()
- local e=self.page;if e=="run"then e={page="run",run=self.io_params and self.io_params.run}end
+ local e=self.page;if e=="run"then e={page="run",run=self.io_params and self.io_params.run,tab=self.io_tab}elseif e=="last"then e={page="last",tab=self.io_tab}end
  self.stack[#self.stack+1]=e;if #self.stack>60 then table.remove(self.stack,1)end
 end
 function View:_go(page)
@@ -184,11 +184,12 @@ function View:_back(page_only)
  local up=not page_only and self:_up()
  if up then local before=trail(self);up();self:_render();if trail(self)~=before or not same(snap,self:_snap())then return self:_remember(snap)end end
  local e=table.remove(self.stack)
- if e then local page=page_of(e);self.page=page;if page=="run"and type(e)=="table"and e.run~=nil then self.io_params=self.io_params or {};self.io_params.run=e.run end;self:_remember(snap)end
+ if e then local page=page_of(e);self.page=page;if type(e)=="table"then if e.run~=nil then self.io_params=self.io_params or {};self.io_params.run=e.run end;self.io_tab=e.tab end;self:_remember(snap)end
 end
 -- a page picked from the bar opens at its start, unless Keep Your Place is on and it is another page; the page you are on always goes back to its start
+-- Last Mission shares its tab with a match, so from the bar it opens on its own first tab, never the one left on another match
 function View:_page_click(key)
- local same=self.page==key;self:_go(key)
+ local same=self.page==key;if key=="last"and not same then self.io_tab=nil end;self:_go(key)
  if same or mod:get("keep_page_place")~=true then self:_page_top()end
 end
 function View:_page_top()
@@ -612,7 +613,7 @@ function View:_overview(cv,popup)
  -- Win Streak opens the mission that reached the best streak, or Match History when the history holds no streak that long
  local tiles={{"Games",games[2]},{"Win Rate",rate[2]},{"Win Streak",tostring(cur[2] or DASH)..(best[2]and best[2]~=DASH and " · Best "..best[2]or ""),best[3]and function()open_run(best[3])end or best[3]==false and open_history or nil},
   {"Fastest Clear",fast[2],fast[3]and function()open_run(fast[3])end},{"Most Damage",most[2],most[3]and function()open_run(most[3])end},
-  {"Last Mission",result or DASH,m.last.id and function()self.io_tab="overview";self:_go("last")end,result and (result:find("^Victory")and C.gold or C.bad)}}
+  {"Last Mission",result or DASH,m.last.id and function()self.io_tab=nil;self:_go("last")end,result and (result:find("^Victory")and C.gold or C.bad)}}
  local TW,TH=(D.width-5*D.gap)/6,76
  for i,t in ipairs(tiles)do local x=L+(i-1)*(TW+D.gap)
   self:_card(cv,x,D.row2,TW,TH,"",nil,nil,t[3])
@@ -629,7 +630,7 @@ function View:_overview(cv,popup)
   end
  end
  -- Last Mission and Recent Form have nothing to click inside, so each opens from anywhere on it
- card(L,y1,"Last Mission",Overview.mode_names[m.last.mode]or mode,m.last.id and function()self.io_tab="overview";self:_go("last")end)
+ card(L,y1,"Last Mission",Overview.mode_names[m.last.mode]or mode,m.last.id and function()self.io_tab=nil;self:_go("last")end)
  rows(L,y1+45,m.last.rows)
  card(R,y1,"Personal Bests",mode)
  rows(R,y1+45,m.bests,open_run)

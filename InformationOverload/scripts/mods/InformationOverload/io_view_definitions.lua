@@ -14,8 +14,8 @@ D.font={body="proxima_nova_bold",medium="proxima_nova_medium",title="machine_med
 function D.advance(w,caret)if caret==nil or not (Vector3 and Vector3.to_elements)then return w end;local x=Vector3.to_elements(caret);return type(x)=="number"and x>w and x or w end
 -- text cut to a width with an ellipsis, a whole character at a time; every page cuts this way, through the view's _fit or here
 function D.fit(view,text,size,w,font)text=tostring(text);if view:_w(text,size,font)<=w then return text end;while #text>1 and view:_w(text.."…",size,font)>w do text=text:gsub("[^\128-\191]?[\128-\191]*$","")end;return (text:gsub("[%s,|]+$","")).."…"end
--- a mission opened from any page opens on its Overview tab, at its top
-function D.open_run(view,id)view.io_params=view.io_params or {};view.io_params.run=id;view.io_tab="overview";if view.scroll then view.scroll.run=0 end;view:_go("run")end
+-- a mission opened from any page opens on its first tab, Debrief where it has one, at its top
+function D.open_run(view,id)view.io_params=view.io_params or {};view.io_params.run=id;view.io_tab=nil;if view.scroll then view.scroll.run=0 end;view:_go("run")end
 -- an error is said once a panel, whatever was said in between; the set is kept off the io_ values a step puts back
 function D.once(view,key)local s=view._said or {};view._said=s;if s[key]then return false end;s[key]=true;return true end
 -- whether Match History lists on Private: picked as a mode or over Match History, or the only matches are SoloPlay or private ones

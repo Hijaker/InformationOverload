@@ -242,10 +242,8 @@ function DRAW.endscreen()
   text(e[1],30,y,9,VALUE);rect(76,y-5,150,4,FAINT);rect(76,y-6,e[3],6,LABEL);rect(76+e[4],y-9,2,10,VALUE);text(e[2],252,y,10,VALUE,"end")end
  text("Most Killed",348,220,8,LABEL,"end");text("Poxwalker 155",348,233,10,VALUE,"end")
 end
--- Havoc: I/O's Havoc screen as it stands in game (29 Nov 2026), at 16:10: the Strike Team band as a party of four
--- the map's panel and record, the modifiers, the Briefing, Threats and Team tabs, the latest runs, and the side panel with the
--- Assignment Rank, your Weekly Best, the pips, Party Finder and Play; mission pictures as soft light, with no hard shapes
-local HK=346/1920;local HY0=14+(247-1200*HK)/2
+-- Havoc: I/O's Havoc screen as it stands in game (15 Dec 2026), placed where a 2000 by 1250 screenshot has it; mission pictures as soft light
+local HK=346/2000;local HY0=14+(247-1250*HK)/2
 local function hr(x,y,w,h,c,e)rect(16+x*HK,HY0+y*HK,w*HK,h*HK,c,e)end
 -- only the big titles are written; every smaller word, too small to read at card size, is a faint bar its length, so the picture keeps the
 -- screen's shape with no smudged text
@@ -255,55 +253,73 @@ local function ht(s,x,y,u,c,align,title)
  hr(bx,y-u*.62,w,u*.5,{math.floor(c[1]*.55+.5),c[2],c[3],c[4]})
 end
 local HV={rule=rgba(88,106,89),white=rgba(214,214,204),grey=rgba(117,136,119),gold=rgba(232,198,102),ggold=rgba(240,196,92),io=rgba(0,0,0,.9),
- green=rgba(150,200,110),gdim=rgba(160,160,150),red=rgba(200,60,50),bronze=rgba(222,160,84)}
+ green=rgba(150,200,110),gdim=rgba(160,160,150),red=rgba(200,60,50),bronze=rgba(222,160,84),pale=rgba(228,228,218)}
 -- a soft light from the middle of a box, stepped finely enough to read as a gradient at card size
 local function glow(x,y,w,h,c,a)local n=24;for k=1,n do local f=k/n;local iw,ih=w*(1-.8*f),h*(1-.55*f);hr(x+(w-iw)/2,y+(h-ih)/2,iw,ih,rgba(c[1],c[2],c[3],a/n*1.6))end end
 local function mpic(x,y,w,h)hr(x,y,w,h,rgba(18,34,22));glow(x,y+h*.2,w,h*.8,{110,190,90},.55);hr(x,y+h-h*.18,w,h*.18,rgba(0,0,0,.35))end
-local function badge(r,c,cy)local n=14;for i=0,n-1 do local t=(i+.5)/n;local w=2*r*math.sqrt(math.max(0,1-(2*t-1)^2));hr(1636-w/2,cy-r+i*2*r/n,w,2*r/n+.6,c)end end
+local function badge(r,c,cy)local n=14;for i=0,n-1 do local t=(i+.5)/n;local w=2*r*math.sqrt(math.max(0,1-(2*t-1)^2));hr(1703-w/2,cy-r+i*2*r/n,w,2*r/n+.6,c)end end
+-- the Strike Team's tiles: you first, then the others; the fourth hasn't shared its assignment
+local HT={{"You","Archivum Sycorax","Havoc 20 · Dregs · Investigation","Your Record Here","4 Won, 9 Lost","Last Played Here","21 Oct","Win: +1 Rank","No Votes"},
+ {"Ashgrave","Consignment Yard","Havoc 25 · Scabs · Raid","Your Record There","4 Won, 10 Lost","Playing Together","22 Won, 21 Lost","Win: +1 Rank","2 Votes: Ashgrave, Mirelle"},
+ {"Mirelle","Spillway","Havoc 31 · Dregs · Assassination","Your Record There","5 Won, 10 Lost","Playing Together","17 Won, 20 Lost","Win: +3 Ranks","1 Vote: Mirelle"}}
+local HMODS={{"The Encroaching Garden",604,497,5,120},{"Pus-hardened Skin",939,497,3,120},{"The Emperor's Fading light (I)",604,626,2,71},{"Ventilation Purge",939,626,2,71}}
+local HBRIEF={{"Ogryn.","The operative that wins this map most: 4 Won, 5 Lost."},{"Gunfire.","14 of your 39 downs and deaths here were from ranged enemies."},
+ {"Team.","With these players here: 1 Won, 4 Lost."},{"Ranks.","Every run here was at Havoc 40."}}
+local HRUNS,HWON={"Arbitrator","Zealot","Zealot","Zealot","Ogryn","Ogryn","Ogryn","Ogryn","Ogryn","Ogryn","Ogryn","Ogryn"},{[9]=true,[11]=true,[12]=true}
 function DRAW.havoc()
- hr(0,0,1920,1200,rgba(12,18,14));glow(0,0,1920,1200,{40,90,50},.10)
- ht("HAVOC",77,122,44,HV.gold,"start",true)
- hr(77,136,1144,301,HV.io,HV.rule)
- -- the Strike Team band in a party of four: a tile each, the shown one edged gold, Most Votes on the leader, the rank a win gives and a vote under each
- local TW4=(1126-24)/4
- for i,p in ipairs({{"Ashgrave",true,2},{"Mirelle",false,1},{"Kessel",false,0},{"Dross",false,1}})do
-  local x,y,w,h=86+(i-1)*(TW4+8),146,TW4,281;local cx,cw=x+12,TW4-24
-  mpic(x,y,w,h);hr(x,y,w,h,rgba(0,0,0,.25));hr(x,y,w,h,nil,i==1 and HV.gold or HV.rule);if i==1 then hr(x+1,y+1,w-2,h-2,nil,HV.gold)end
-  ht(p[1],cx,y+26,14,HV.white,"start");if i==1 then hr(x+w-12-84,y+12,84,20,HV.gold)end
-  ht("Warren 6-19",cx,y+50,17,HV.white,"start");ht("Havoc 20 · Scabs · Disruption",cx,y+70,11.5,HV.gdim,"start")
-  for j=0,3 do hr(cx+j*30,y+84,24,24,HV.ggold)end
-  ht("Your Record There",cx,y+196,12,HV.grey,"start");ht("No Runs Yet",cx+cw,y+196,12,HV.white,"end")
-  ht("Win: +1 Rank",cx,y+222,15,HV.green,"start")
-  hr(cx,y+238,cw,1,HV.rule);ht(p[3]>0 and p[3].." Votes: Ashgrave, Mirelle"or "No Votes",cx,y+262,11,HV.grey,"start")
-  hr(cx+cw-70,y+246,70,24,p[2]and HV.gold or rgba(0,0,0),p[2]and HV.gold or HV.rule)
+ hr(0,0,2000,1250,rgba(12,18,14));glow(0,0,2000,1250,{40,90,50},.10)
+ ht("HAVOC",79,124,48,HV.gold,"start",true)
+ hr(79,143,1194,312,HV.io,HV.rule)
+ for i=0,3 do local x,y,w,h=89+i*296,152,286,293;local l,r,p=x+13,x+w-13,HT[i+1]
+  if p then mpic(x,y,w,h);hr(x,y,w,h,rgba(0,0,0,i==0 and .55 or .35))
+   ht(p[1],l,y+26,14,HV.white,"start");ht(p[2],l,y+53,18,HV.white,"start");ht(p[3],l,y+73,12,HV.gdim,"start")
+   for j=0,3 do hr(l+j*31,y+86,22,24,HV.ggold)end
+   ht(p[4],l,y+193,12,HV.grey,"start");ht(p[5],r,y+193,12,HV.white,"end");ht(p[6],l,y+214,12,HV.grey,"start");ht(p[7],r,y+214,12,HV.white,"end")
+   ht(p[8],l,y+237,15,HV.green,"start");hr(r-18,y+224,18,18,nil,HV.gdim)
+   hr(l,y+252,w-26,1,HV.rule);ht(p[9],l,y+275,12,HV.grey,"start");hr(r-57,y+258,57,25,rgba(0,0,0),HV.gdim);ht("Vote",r-28.5,y+275,13,HV.white,"middle")
+  else hr(x,y,w,h,rgba(0,0,0))
+   ht("GRUNDLE",l,y+26,14,HV.white,"start");ht("Highest Rank 28",r,y+26,14,HV.grey,"end");ht("Assignment Not Shared",l,y+53,18,HV.grey,"start");ht("This Season: 26",l,y+73,12,HV.white,"start")
+   ht("Playing Together",l,y+224,12,HV.grey,"start");ht("6 Won, 21 Lost",r,y+224,12,HV.white,"end");hr(l,y+261,w-26,1,HV.rule);ht("Can't Vote Unless Shared",l,y+279,12,HV.grey,"start")
+  end
+  hr(x,y,w,h,nil,i==0 and HV.gold or HV.rule);if i==0 then hr(x+1,y+1,w-2,h-2,nil,HV.gold)end
  end
- hr(77,451,480,549,HV.io,HV.rule)
- ht("Warren 6-19",97,475,21,HV.white,"start");ht("Habzone HL-70-04, \"The Carnival\"",97,494,14,HV.gdim,"start");ht("Primary Objective: Disruption",97,511,14,HV.white,"start")
- ht("Your Best Clear",541,472,11,HV.grey,"end");ht("No Timed Win Yet",541,512,11,HV.grey,"end")
- mpic(77,518,480,275)
- hr(77,804,480,159,nil,HV.rule);hr(77,883,480,1,HV.rule)
- for _,c in ipairs({{"Won","—",94},{"Runs","0",204},{"Best Damage","—",300},{"At Havoc 20","—",444}})do ht(c[1],c[3],826,11,HV.grey,"start");ht(c[2],c[3],850,17,HV.white,"start");ht(c[1]=="Won"and "Win Rate"or "No Runs Yet",c[3],868,11,HV.grey,"start")end
- for _,c in ipairs({{"Downs And Deaths",94},{"Per Run",280},{"Win–Loss",416}})do ht(c[1],c[2],906,11,HV.grey,"start");ht("—",c[2],928,17,HV.white,"start")end
- ht("Time until Assignment reset: 9 hours, 16 minutes",94,986,14,HV.white,"start")
- hr(571,451,648,242,HV.io,HV.rule)
- for _,m in ipairs({{"The Final Toll",590,478,4},{"Pus-hardened Skin",912,478,3},{"The Emperor's Fading light (I)",590,584,2},{"Ventilation Purge",912,584,2}})do
-  hr(m[2]-10,m[3]-14,3,m[4]*18+24,HV.ggold);hr(m[2],m[3]-14,22,22,HV.ggold);ht(m[1],m[2]+32,m[3],15,HV.ggold,"start")
-  for i=0,m[4]-1 do hr(m[2]+32,m[3]+10+i*17,250-i*30,7,rgba(214,214,204,.55))end
+ hr(576,163,82,20,HV.gold);ht("Most Votes",617,178,11,rgba(0,0,0),"middle")
+ -- the map's panel: its picture with the dot strip, then your record on it and the reset
+ hr(79,469,502,576,HV.io,HV.rule)
+ ht("Archivum Sycorax",101,497,22,HV.white,"start");ht("Throneside",101,516,14,HV.gdim,"start");ht("Primary Objective: Investigation",101,535,14,HV.white,"start")
+ ht("Your Best Clear",563,488,11,HV.grey,"end");ht("31:41",563,514,22,HV.gold,"end");ht("Havoc 40 · 18 Oct",563,532,11,HV.grey,"end")
+ mpic(79,541,502,286);for j=0,11 do hr(437+j*11,808,8,8,j==0 and HV.gold or rgba(117,136,119,.6))end
+ hr(79,838,502,207,nil,HV.rule);hr(79,919,502,1,HV.rule);hr(79,1003,502,1,HV.rule)
+ for _,c in ipairs({{97,"Won","31%","Win Rate"},{212,"Runs","13","Since 5 Oct"},{312,"Best Damage","1,363,808","Ogryn · 21 Oct",HV.gold},{462,"At Havoc 20","—","No Runs Yet"}})do
+  ht(c[2],c[1],860,11,HV.grey,"start");ht(c[3],c[1],887,19,c[5]or HV.white,"start");ht(c[4],c[1],905,11,HV.grey,"start")end
+ for _,c in ipairs({{97,"Downs And Deaths","39","In 12 Of 13 Runs"},{291,"Per Run","3.3","Downs And Deaths"},{433,"Win–Loss","0.44","4 Won, 9 Lost"}})do
+  ht(c[2],c[1],943,11,HV.grey,"start");ht(c[3],c[1],970,19,HV.white,"start");ht(c[4],c[1],987,11,HV.grey,"start")end
+ ht("Time until Assignment reset: 4 days, 6 hours",97,1027,14,HV.white,"start")
+ hr(594,469,676,253,HV.io,HV.rule)
+ for _,m in ipairs(HMODS)do local x,y=m[2],m[3]
+  hr(x,y-17,3,m[5],HV.ggold);hr(x+12,y-14,24,24,HV.ggold);ht(m[1],x+49,y,15,HV.ggold,"start")
+  for i=0,m[4]-1 do hr(x+49,y+12+i*18,i==m[4]-1 and 150 or 252,7,rgba(214,214,204,.55))end
  end
- for i,s in ipairs({"Briefing","Threats","Team"})do local x=581+(i-1)*212;hr(x,701,206,30,i==1 and rgba(30,30,24)or rgba(0,0,0,.9),i==1 and HV.gold or HV.rule);ht(s,x+103,721,13,HV.white,"middle")end
- hr(571,739,648,264,HV.io,HV.rule);hr(571,773,648,1,HV.rule);ht("Briefing: Warren",587,760,12,HV.grey,"start");ht("From Saved Matches",1203,760,12,HV.grey,"end")
- ht("»",590,890,26,HV.green,"start");ht("No Runs Yet.",628,886,14,HV.white,"start");ht("Your saved Havoc matches on this map will show here.",722,886,12,HV.grey,"start")
- hr(77,1018,1144,76,HV.io,HV.rule);hr(198,1018,1,76,HV.rule);ht("Latest Runs",137,1046,13,HV.white,"middle");ht("Warren · Newest First",137,1066,11,HV.grey,"middle")
- ht("[ESC] Back",77,1124,20,HV.white,"start");ht("[O] Demote Assignment   [E] Matchmaking Server Location   [H] Help",1221,1124,20,HV.white,"end")
- -- the label on the HAVOC title's line, the badge half again larger, your Weekly Best under it in bronze, the pips over Party Finder
- ht("ASSIGNMENT RANK",1636,122,39,HV.white,"middle",true);hr(1516,150,240,15,rgba(120,100,70))
- badge(90,rgba(150,110,60),262);badge(70,rgba(40,24,18),262);ht("20",1636,291,66,HV.gold,"middle",true)
- ht("WEEKLY BEST",1636,417,16,rgba(216,229,207),"middle");ht("19",1636,471,47,HV.bronze,"middle",true)
- for _,x in ipairs({1571.5,1636,1700.5})do hr(x-13.5,782,27,36,HV.gdim)end
- hr(1462,855,341,58,rgba(70,100,70),rgba(169,181,154));ht("PARTY FINDER",1632,895,24,rgba(228,228,218),"middle")
- hr(1462,946,341,58,rgba(30,40,30),rgba(169,181,154));ht("PLAY",1632,986,24,rgba(150,160,150),"middle")
- -- the notice in the Havoc screen's own yellow
- hr(1459,1018,346,78,rgba(58,46,14,.95),HV.gold);ht("Havoc needs at least 2 players.",1632,1063,15,HV.gold,"middle")
+ hr(594,724,676,321,HV.io,HV.rule)
+ for i,s in ipairs({"Briefing","Threats","Team"})do local x=604+(i-1)*221;hr(x,732,214,28,i==1 and rgba(30,30,24)or rgba(0,0,0,.9),i==1 and HV.gold or HV.rule);ht(s,x+107,751,13,HV.white,"middle")end
+ hr(594,768,676,1,HV.rule);hr(594,805,676,1,HV.rule);ht("Briefing: Archivum Sycorax",612,791,12,HV.grey,"start");ht("From Saved Matches",1253,791,12,HV.grey,"end")
+ for i,b in ipairs(HBRIEF)do local y=876+(i-1)*34.3
+  ht("»",613,y+3,26,HV.green,"start");ht(b[1],653,y,13,HV.white,"start");ht(b[2],661+#b[1]*6.5,y,13,HV.grey,"start")end
+ -- the latest runs, newest first, a bar over each in green when won
+ hr(79,1060,1194,81,HV.io,HV.rule);hr(225,1060,1,81,HV.rule)
+ ht("Latest Runs",152,1090,14,HV.white,"middle");ht("Archivum Sycorax",152,1107,11,HV.grey,"middle");ht("Newest First",152,1122,11,HV.grey,"middle")
+ for i,c in ipairs(HRUNS)do local x,w=237+(i-1)*75,HWON[i]
+  hr(x,1069,68,4,w and rgba(120,170,110)or rgba(60,78,57,.8));ht("Havoc 40",x,1094,11,HV.grey,"start");ht(c,x,1110,11,HV.white,"start");ht(w and "Won"or "Lost",x,1125,11,w and HV.green or HV.grey,"start")
+ end
+ ht("[ESC] Back",79,1170,22,HV.white,"start");ht("[O] Demote Assignment   [E] Matchmaking Server Location   [H] Help",1270,1170,22,HV.white,"end")
+ -- the side: the label on the HAVOC title's line, the badge, your Weekly Best in bronze, the pips, the two buttons and the notice
+ ht("ASSIGNMENT RANK",1703,124,46,HV.white,"middle",true);hr(1515,178,376,16,rgba(120,100,70))
+ badge(97,rgba(150,110,60),272);badge(74,rgba(40,24,18),272);ht("20",1703,305,72,HV.gold,"middle",true)
+ ht("WEEKLY BEST",1703,423,22,rgba(216,229,207),"middle");ht("0",1703,500,64,HV.bronze,"middle",true)
+ for _,x in ipairs({1640,1703,1766})do hr(x-13,805,26,43,rgba(190,205,180))end
+ hr(1522,890,354,66,rgba(20,24,20,.9),rgba(169,181,154));ht("PARTY FINDER",1699,932,24,HV.pale,"middle")
+ hr(1522,982,354,66,rgba(20,24,20,.9),rgba(169,181,154));ht("PLAY",1699,1025,24,HV.pale,"middle")
+ hr(1503,1061,395,80,rgba(0,0,0,.85),rgba(150,128,62,.8));ht("Ashgrave's Assignment has the most votes.",1700,1107,16,HV.gold,"middle")
 end
 -- a picture that fails is told once and left blank, and the rest of the page still draws
 local broken={}

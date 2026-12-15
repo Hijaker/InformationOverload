@@ -68,18 +68,24 @@ function B.copy(snap)
  local spec=profile.archetype.specialization_talent_layout_file_path and game(profile.archetype.specialization_talent_layout_file_path)
  local want_main,want_spec,total={},{},0
  -- a pick whose node the layout no longer has is found by its talent id, as the Build page lights it
- local in_main,in_spec,id_main,id_spec={},{},{},{}
- local function index(tree,by,ids)for _,n in ipairs(tree.nodes or {})do by[n.widget_name]=true;if n.type~="start"and n.type~="stat"and n.talent then ids[n.talent]=ids[n.talent]or n.widget_name end end end
+ local in_main,in_spec,id_main,id_spec,faith={},{},{},{},{}
+ local function index(tree,by,ids)for _,n in ipairs(tree.nodes or {})do by[n.widget_name]=true;if n.type=="ability_choice"then faith[n.widget_name]=true end;if n.type~="start"and n.type~="stat"and n.talent then ids[n.talent]=ids[n.talent]or n.widget_name end end end
  index(main,in_main,id_main);if spec then index(spec,in_spec,id_spec)end
  -- an Act of Faith goes back in the slot the build listed it under: one named among its blitzes the blitz, any other the ability
- local blitz,slot={},{}
+ local blitz,ability,slot,picks={},{},{},{}
  for label in (tostring(snap.blitz or "")..","):gmatch("(.-),")do label=label:match("^%s*(.-)%s*$");if label~=""then blitz[label]=true end end
+ for label in (tostring(snap.ability or "")..","):gmatch("(.-),")do label=label:match("^%s*(.-)%s*$");if label~=""then ability[label]=true end end
  for _,t in ipairs(type(snap.talents)=="table"and snap.talents or {})do
   local pts=type(t.rank)=="number"and t.rank>0 and t.rank or 1
   local node=t.node;if not (node and (in_main[node]or in_spec[node]))then node=t.id and (id_main[t.id]or id_spec[t.id])end
   if node and in_main[node]then want_main[node]=pts;total=total+1 elseif node and in_spec[node]then want_spec[node]=pts;total=total+1 end
   if node and t.name and blitz[t.name]then slot[node]="slot_grenade_ability"end
+  if node and faith[node]then picks[#picks+1]={node=node,name=t.name}end
  end
+ -- a build saved before the Dauntless's Acts of Faith were listed by slot names neither as a blitz; its tree takes one in each slot,
+ -- so of its two the one not listed as the ability, else the second, goes in the blitz slot, as the Build tab shows it
+ if #picks==2 and not slot[picks[1].node]and not slot[picks[2].node]then
+  slot[(ability[picks[2].name or ""]and not ability[picks[1].name or ""]and picks[1]or picks[2]).node]="slot_grenade_ability"end
  if total==0 then return nil,"No talents from this build fit your character's tree."end
  -- each tree within its own points: the talents within the character's talent points, the Stimm Lab within its own; what links up at
  -- any level against what the points allow tells the picks left for points apart from those the tree no longer has a way to

@@ -104,6 +104,23 @@ function T.card(tree,n,on,extra)
  end
  return {kind=kind,name=name or kind,text=text,more=extra and {{"In This Match",extra}}or nil,status=n.type=="start"and "Start"or on and "Picked"or "Not Picked",lit=on}
 end
+-- a build saved before the Dauntless's Acts of Faith were listed by slot names neither as a blitz; its tree takes one in each slot, so of its two
+-- the one not listed as the ability, else the second picked, is the blitz, as Copy Build puts it; the node's name, or false, kept per build
+local function faith_blitz(tree,snapshot)
+ tree.faith=tree.faith or setmetatable({},{__mode="k"})
+ local v=tree.faith[snapshot];if v~=nil then return v end
+ local named,picks,seen={blitz={},ability={}},{},{}
+ for f,set in pairs(named)do for label in (tostring(snapshot[f]or "")..","):gmatch("(.-),")do label=label:match("^%s*(.-)%s*$");if label~=""then set[label]=true end end end
+ for _,t in ipairs(type(snapshot.talents)=="table"and snapshot.talents or {})do
+  local x=t.node and tree.by_name[t.node]
+  if not x and t.id then for _,c in ipairs(tree.nodes)do if c.talent==t.id and c.type~="start"and c.type~="stat"then x=c;break end end end
+  if x and x.type=="ability_choice"and not seen[x.name]then seen[x.name]=true;picks[#picks+1]={node=x.name,name=t.name or T.name(tree,x)}end
+ end
+ v=false
+ if #picks==2 and not named.blitz[picks[1].name]and not named.blitz[picks[2].name]then
+  v=(named.ability[picks[2].name]and not named.ability[picks[1].name]and picks[1]or picks[2]).node end
+ tree.faith[snapshot]=v;return v
+end
 -- the slot an Act of Faith filled, "ability" or "blitz", for an ability_choice node or a modifier under one, else nil; the build keeps it in its saved names,
 -- a choice named among its blitzes the blitz and any other the ability, the node's own target_slot; a modifier goes with the choice above it, as the talent screen ties them
 function T.slot(tree,n,snapshot)
@@ -116,7 +133,7 @@ function T.slot(tree,n,snapshot)
  if not n or n.type~="ability_choice"then return "ability"end
  local name=T.name(tree,n)
  for label in (tostring(snapshot.blitz or "")..","):gmatch("(.-),")do if label:match("^%s*(.-)%s*$")==name then return "blitz"end end
- return "ability"
+ return faith_blitz(tree,snapshot)==n.name and "blitz"or "ability"
 end
 -- a node's name alone, kept once read
 function T.name(tree,n)

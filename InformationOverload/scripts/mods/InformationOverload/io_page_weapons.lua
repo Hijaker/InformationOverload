@@ -213,7 +213,7 @@ local function build(view)
  end
  for _,w in ipairs(list)do w.tot=sums(w.d);for _,s in ipairs(w.slist)do s.tot=sums(s.d)end
   table.sort(w.slist,function(a,b)if a.ms~=b.ms then return a.ms>b.ms end;return a.tot.h>b.tot.h end);table.sort(w.clv,function(a,b)return a.v>b.v end)end
- table.sort(list,function(a,b)local da,db=DOT_NAMES[a.slot],DOT_NAMES[b.slot];if da or db then if da and db then return da<db end;return db~=nil end;local x,y=a.tot.h>0,b.tot.h>0;if x~=y then return x end;if a.tot.h~=b.tot.h then return a.tot.h>b.tot.h end;if #a.ms~=#b.ms then return #a.ms>#b.ms end;return a.name<b.name end)
+ table.sort(list,function(a,b)local da,db=DOT_NAMES[a.slot],DOT_NAMES[b.slot];if da or db then if da and db then return da<db end;return db~=nil end;local ba,bb=a.slot=="blitz",b.slot=="blitz";if ba~=bb then return bb end;local x,y=a.tot.h>0,b.tot.h>0;if x~=y then return x end;if a.tot.h~=b.tot.h then return a.tot.h>b.tot.h end;if #a.ms~=#b.ms then return #a.ms>#b.ms end;return a.name<b.name end)
  return list,used
 end
 local function sub_line(w)return table.concat(w.clist,", ").." · "..SLOTN[w.slot].." · "..K.plural(#w.ms,"Mission")end
@@ -267,9 +267,10 @@ local function highlights(view,cv,list,y)
 end
 local function cards(view,cv,list,y)
  local yl,yr=y,y
- local dots=false
- for _,w in ipairs(list)do
-  if not dots and DOT_NAMES[w.slot]then yl=math.max(yl,yr);yr=yl;dots=true end
+ -- weapons first; then an unlabelled line across the page, and blitzes and damage over time after it, filling both columns
+ local split=false
+ for i,w in ipairs(list)do
+  if not split and w.slot~="melee"and w.slot~="ranged"then split=true;if i>1 then yl=math.max(yl,yr);cv:rect(X,yl,W,1,C.frame);yl=yl+11;yr=yl end end
   if yl<=yr then yl=yl+wcard(view,cv,w,L,yl)+10 else yr=yr+wcard(view,cv,w,R,yr)+10 end end
  return math.max(yl,yr)
 end

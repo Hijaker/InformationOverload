@@ -474,6 +474,11 @@ local function endscreen(view,cv,run,tracker,st)
  elseif not ok or err=="none"then view:_card(cv,D.left,D.sheet,D.width,92,"No End Screen For This Match")end
  if not ok and D.once(view,"endscreen|"..tostring(err))then mod:error("I/O mission End Screen: %s",tostring(err))end
 end
+-- whether the End Screen has a card to draw: a match you left, or one with no plate, has only the card saying why
+local function drawable(tracker,run)
+ local ok,yes=pcall(function()Saved=Saved or mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/endscreen_saved");local M=Saved.model(tracker,run);return not M.left_alone and M.squad[1]~=nil end)
+ return ok and yes
+end
 -- Delete Match, as Match History deletes, with a backup first; drawn before the match is read, so a match whose file is gone can still go
 local function delete_button(view,cv,key,solo)
  if not mod.io_delete_matches then return end
@@ -514,11 +519,13 @@ return function(view,cv,popup)
  local okm,m,avail=pcall(function()return shape(tracker,run),available(run)end)
  if not okm then view:_card(cv,D.left,D.row2,D.width,92,"This Match File Could Not Be Read");if D.once(view,view.page.."|"..tostring(m))then mod:error("I/O %s: %s",view.page,tostring(m))end;return end
  local st=view.io_run_sel;if not st or st.id~=key then st={id=key};view.io_run_sel=st end
- view.io_tab=view.io_tab or "overview";if not avail[view.io_tab]then view.io_tab="overview"end
+ -- a match opens on its first tab, Debrief where it has an End Screen to draw, else Overview; the Debrief tab stays to say why it has none
+ if not (view.io_tab and avail[view.io_tab])then view.io_tab=nil;for _,t in ipairs(TABS)do if avail[t[1]]then view.io_tab=t[1];break end end;view.io_tab=view.io_tab or "overview"
+  if view.io_tab=="endscreen"and not drawable(tracker,run)then view.io_tab="overview"end end
  local label="Overview";for _,t in ipairs(TABS)do if t[1]==view.io_tab then label=t[2]end end
  local function reset()if view.scroll then view.scroll[view.page]=0 end end
- local first=last and {"Last Mission",function()view.io_tab="overview";reset()end}or {"Match History",function()view:_go("history")end}
- view.io_crumbs={first,{m.map,function()view.io_tab="overview";reset()end},{label}}
+ local first=last and {"Last Mission",function()view.io_tab=nil;reset()end}or {"Match History",function()view:_go("history")end}
+ view.io_crumbs={first,{m.map,function()view.io_tab=nil;reset()end},{label}}
  local x=100;for _,s in ipairs(m.scope)do local lw=view:_w(s[1],16);cv:text(s[1],x,D.top,lw+4,34,16,C.label);local vw=view:_w(s[2],16);cv:text(s[2],x+lw+8,D.top,vw+6,34,16,C.value);x=x+lw+vw+40 end
  -- a Havoc 40 win merged from a rejoin has no clock of its own; its time can be typed in here
  if mod.io_manual_time_allowed and mod.io_manual_time_allowed(run)then
