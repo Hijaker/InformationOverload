@@ -122,7 +122,7 @@ function K.streaks(tracker,patch,mode,class)
  local function add(list,label,c,b)if (tonumber(c)or 0)>0 or (tonumber(b)or 0)>0 then list[#list+1]={label,count(c),count(b)}end end
  for _,p in ipairs(MODE)do add(mine,p[2],cur[p[1]],best[p[1]])end
  if mode=="non-havoc"then local m=maelstrom(d,patch,class);add(mine,"Maelstrom Wins In A Row",m.current.win,m.best.win);add(mine,"Maelstrom Losses In A Row",m.current.loss,m.best.loss)end
- if class=="psyker"then add(mine,"Games Without A Peril Detonation",cur.personal_peril_safe,best.personal_peril_safe)end
+ if class=="psyker"then add(mine,"Missions Without A Peril Detonation",cur.personal_peril_safe,best.personal_peril_safe)end
  for _,p in ipairs(TEAM)do add(team,p[2],cur[p[1]],best[p[1]])end
  local top=Nav.summary(tracker,{patch=patch,mode=mode,class=class}).best
  local active=tracker.mission and tracker.mission.context and Private.mode(tracker.mission.context)==mode and (not class or tracker.mission.context.class==class)and (tracker.mission.context.patch or "Unknown patch")==patch
@@ -185,7 +185,11 @@ function K.class_overview(tracker,scope,class)
  m.other={};local total,dh,hex=0,0,0;local bosses={}
  if all then bosses=K.sum_patches(tracker,"tallies",class,function(p)local g=tracker.data.class_boss_tallies;g=g and g[p];g=g and g[mode];g=g and g[class]
    if not g then return end;local out={};for id,e in pairs(g)do out[id]=e.count end;return out end)
- else for id,e in pairs(Nav.read(tracker.data,"class_boss_tallies",key,mode,class)or {})do if type(e)=="table"then bosses[id]=e.count or 0 end end end
+ else
+  -- a stats group made from another starts as a copy of its tallies: the kills are the group's own, as its Games beside them are
+  local old=Nav.copied_from(tracker,key,"tallies",class);local before=old and Nav.read(tracker.data,"class_boss_tallies",old,mode,class)or {}
+  for id,e in pairs(Nav.read(tracker.data,"class_boss_tallies",key,mode,class)or {})do if type(e)=="table"then local was=type(before[id])=="table"and before[id].count or 0;bosses[id]=math.max(0,(e.count or 0)-was)end end
+ end
  for id,n in pairs(bosses)do if id~="hexbound_ritual"then total=total+n;if id=="hexbound_daemonhost"then hex=hex+n elseif id:find("daemonhost",1,true)then dh=dh+n end end end
  if total>0 then m.other[#m.other+1]={"Total Bosses Killed",tostring(total)}end
  if dh>0 then m.other[#m.other+1]={"Daemonhosts Killed",tostring(dh)}end
@@ -205,8 +209,13 @@ function K.class_overview(tracker,scope,class)
  end
  local runs={};for _,run in ipairs(Overview.runs(tracker))do local c=run.context
   if Private.mode(c)==mode and c.class==class and (not patch or c.patch==patch)then runs[#runs+1]=run end end
- m.bars={};for i=math.min(40,#runs),1,-1 do local run=runs[i]
-  local mo,d=tostring(run.started_at or ""):match("^%d+%-(%d+)%-(%d+)");m.bars[#m.bars+1]={id=run.id,win=run.victory==true,damage=(Records.run_mission_damage(run)),date=d and d.."/"..mo or ""}end
+ -- your revives and saves over the class's matches played with someone else
+ local revives,saves=0,0
+ for _,run in ipairs(runs)do local sup=Nav.shared_support(run);local r=sup and sup[tostring(run.context.character)]
+  if type(r)=="table"then revives=revives+(tonumber(r.revives)or 0);saves=saves+(tonumber(r.saves)or 0)end end
+ m.support=revives+saves>0 and {{"Total Revives",commas(revives)},{"Total Saves",commas(saves)}}or {}
+ m.bars={};for i=math.min(40,#runs),1,-1 do local run=runs[i];local dmg,dealt=Records.run_mission_damage(run)
+  local mo,d=tostring(run.started_at or ""):match("^%d+%-(%d+)%-(%d+)");m.bars[#m.bars+1]={id=run.id,win=run.victory==true,damage=dmg,over=dealt and dmg>0 or nil,date=d and d.."/"..mo or ""}end
  return m
 end
 -- deaths: his grouping of what downed or killed the player
@@ -214,10 +223,10 @@ local SUB={ranged="Ranged",bruiser="Bruiser",horde="Horde",melee="Melee",monstro
 local function title(s)return (tostring(s):gsub("(%f[%w])(%l)",function(_,c)return c:upper()end))end
 local function group_label(id)for _,g in ipairs(Grouping.groups)do if g.id==id then return g.label end end;return title(Grouping.label(id))end
 function K.deaths(tracker,scope)
- local data=Grouping.build(tracker,not scope.all_patches and scope.patch or nil,scope.mode,Enemies);local all=data.all;local m={all=all,games=data.games,groups={},enemies={},opts={}}
+ local data=Grouping.build(tracker,not scope.all_patches and scope.patch or nil,scope.mode,Enemies);local all=data.all;local m={all=all,downs_games=data.downs_games or 0,deaths_games=data.deaths_games or 0,games=data.games,games_total=data.games_total or 0,groups={},enemies={},opts={}}
  local function pairs3(b)return {downs={n=b.downs,p=K.share(b.downs,all.downs)},deaths={n=b.deaths,p=K.share(b.deaths,all.deaths)},total={n=b.total,p=K.share(b.total,all.total)}}end
  local best=Grouping.best(data)
- if best then m.lethal={parts=K.parts(title(best.label)),downs=best.downs,deaths=best.deaths,total=best.total}end
+ if best then m.lethal={parts=K.parts(best.label),downs=best.downs,deaths=best.deaths,total=best.total}end
  local order={normal=1,elite=2,special=3,boss=4,environment=5,unknown=6}
  for id,g in pairs(data.groups)do local subs=Grouping.subgroups[id]
   if subs and id~="boss"then for _,s in ipairs(subs)do local b=g.subgroups[s.id];if b and b.total>0 then m.groups[#m.groups+1]={parts={group_label(id),s.label},v=pairs3(b),total=b.total}end end
@@ -260,9 +269,9 @@ function K.speed(tracker,scope)
 end
 function K.speed_rows(run)
  local c=run.context;local rows={{"Fastest Clear",Times.estimate(run)and Times.estimate_text(run.completion_time.seconds)or Times.format(run.completion_time.seconds),big=true},{"Date",run.started_at and H.timestamp(run.started_at)or DASH}}
- local mods={};for _,name in pairs(c.modifiers or {})do if type(name)=="string"and name~=""and not name:find("Fading",1,true)then mods[#mods+1]=name end end;table.sort(mods)
+ local mods={};for id,name in pairs(c.modifiers or {})do if id~="mutator_increased_difficulty"and id~="mutator_highest_difficulty"and type(name)=="string"and name~=""then mods[#mods+1]=name end end;table.sort(mods)
  if #mods>0 then rows[#rows+1]={"Modifiers",table.concat(mods,", ")}end
- if run.average_time then rows[#rows+1]={"Average Time",Times.format(run.average_time)}end
+ if run.average_time then rows[#rows+1]={"Average Time",(run.average_estimate and Times.estimate_text or Times.format)(run.average_time)}end
  return rows
 end
 return K

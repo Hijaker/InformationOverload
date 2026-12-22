@@ -19,10 +19,12 @@ M.profiles={
     smoke_grenade="smoke",
     shock_grenade="stun",
     fire_grenade_impact="fire",
+    flame_grenade_liquid_area_fire_burning="fire",
     zealot_throwing_knives="knives",
     psyker_smite_kill="brain_burst",
     psyker_smite_stagger="brain_burst",
     psyker_protectorate_channel_chain_lightning_activated="smite",
+    psyker_protectorate_spread_chain_lightning_interval="smite",
     psyker_throwing_knives="assail",
     psyker_throwing_knives_pierce="assail",
     psyker_throwing_knives_aimed="assail",
@@ -65,6 +67,8 @@ M.profiles={
     holy_grenade_condemning_damage="holy_grenade",
     holy_grenade_condemning_impact="holy_grenade",
 }
+-- held lightning ticks several times a second: its damage and kills count, its ticks are no hits
+M.ticks={psyker_protectorate_spread_chain_lightning_interval=true,default_chain_lighting_interval=true}
 M.templates={
     frag_grenade=true,
     krak_grenade=true,
@@ -92,6 +96,15 @@ function M.context(c,templates)
     if not c then return false end
     local t=templates and templates[c.weapon]
     return c.grenade==true or M.templates[c.weapon]==true or t and t.is_grenade_ability_weapon==true or false
+end
+-- A grenade's fire pool ticks under its own profile, with no attack type, for whoever made the pool. A fire trap's pool shares the
+-- profile, so it is the blitz only of an operative holding the grenade's talent.
+M.pools={flame_grenade_liquid_area_fire_burning={blitz="fire",talent="zealot_flame_grenade"}}
+function M.pool(profile,player)
+    local p=M.pools[profile];if not p then return end
+    local held=player and type(player.profile)=="function"and player:profile()
+    held=held and held.talents
+    return type(held)=="table"and held[p.talent]~=nil and p.blitz or nil
 end
 -- Existing dedicated Psyker buckets are selected by the caller before exclusion.
 function M.excluded(profile,context)

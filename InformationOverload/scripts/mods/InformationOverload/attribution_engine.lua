@@ -150,6 +150,7 @@ return function(options,reader,settings,roster,effects)
    special[b]=any_flag(b,special_flags);skip_observe[b]=any_flag(b,observe_flags)
    for _,flag in ipairs(want_flags)do if b[flag]then has[flag]=true end end
    for event in pairs(b.next_attack or {})do proc_wants[event]=true end;for event in pairs(b.next_attack_trigger or {})do proc_wants[event]=true end
+   if b.stats.damage_vs_nonthreat or b.relevance and b.relevance.out and b.relevance.out.damage_vs_nonthreat then has.nonthreat=true end
    if b.cleave_bonus then cleave_bindings[#cleave_bindings+1]=b;for _,flag in ipairs(cleave_flags)do if b[flag]then cleave_has[flag]=true end end end
    if b.heat_bonus then heat_bindings[#heat_bindings+1]=b end
    if b.kinds.reload and not b.observation then reload_bindings[#reload_bindings+1]=b end
@@ -180,6 +181,16 @@ return function(options,reader,settings,roster,effects)
   local observed={};for _,b in ipairs(bindings)do if not b.penetration_infinite and not b.cleave_refund and not b.cleave_unstoppable and not b.cleave_bypass and not b.wind_slash and not b.ammo_saved and not b.special_reach and not b.block_coverage and not b.relevance_only and not b.enemy_coverage and not b.constant_guarantee and not (b.impact_bonus and b.impact_bonus.kind=='coverage')then observed[#observed+1]=b end end
   reader.configure(observed,own)
  end
+ local stimm_buffs={syringe_broker_buff=true,syringe_broker_buff_stimm_field=true}
+ -- A binding whose buff is down shares one of two states nobody writes to; a table of its own is made when a live buff matches.
+ -- whether the wearer's own copy of a shared buff is up: one of its marks is live beside it
+ local function marked(list,marks)
+  for _,buff in pairs(list)do if marks[buff._template_name or buff._template and buff._template.name]and not buff._finished and not buff.__deleted then return true end end
+  return false
+ end
+ local EMPTY={}
+ local ABSENT_KNOWN={known=true,values=EMPTY,stacks=0,levels=EMPTY,extra_window=false,guaranteed=false}
+ local ABSENT_UNKNOWN={known=false,values=EMPTY,stacks=0,levels=EMPTY,extra_window=false,guaranteed=false}
  function G.snapshot(unit,enemy,scope,direction,attack_type,coverage_only)
   local relevant=enemy and snapshot_bindings[2]or mode_lists[coverage_only]or mode_lists.generic;if #relevant==0 then return {}end
   if enemy and direction then
@@ -189,8 +200,8 @@ return function(options,reader,settings,roster,effects)
    relevant=selected;if #relevant==0 then return {}end
   end
   local ext=unit and ScriptUnit.has_extension(unit,'buff_system');local list=ext and (ext._buffs_by_index or ext._buffs)
-  local out={};for _,b in ipairs(relevant)do
-   out[b.key]=b.enemy_coverage and {known=type(list)=='table',present=false,stack_known=b.enemy_coverage.capture_stacks and type(list)=='table'or nil,stacks=0}or {known=type(list)=='table',values={},stacks=0,levels={},extra_window=false,guaranteed=false}
+  local out={};local absent=type(list)=='table'and ABSENT_KNOWN or ABSENT_UNKNOWN;for _,b in ipairs(relevant)do
+   out[b.key]=b.enemy_coverage and {known=type(list)=='table',present=false,stack_known=b.enemy_coverage.capture_stacks and type(list)=='table'or nil,stacks=0}or b.next_attack and {known=type(list)=='table',values={},stacks=0,levels={},extra_window=false,guaranteed=false}or absent
   end
   local seen={}
   for _,buff in pairs(type(list)=='table'and list or {})do if not seen[buff]then seen[buff]=true
@@ -199,12 +210,13 @@ return function(options,reader,settings,roster,effects)
    if selected then
     local observed,read,stack_value,stack_read
     for _,b in ipairs(selected)do local state=out[b.key]
-     local stimm_ok=not b.stimm or name=='syringe_broker_buff'and (buff._template_data or {}).stimm_provider==own or (buff._template_context or {}).from_talent==b.id
+     local stimm_ok=not b.stimm or stimm_buffs[name]and (buff._template_data or {}).stimm_provider==own or (buff._template_context or {}).from_talent==b.id
      local spent=b.next_attack and (consumed[buff]or unsure[buff])
      if b.next_attack and not enemy and unit==own and not buff._finished and not buff.__deleted then appear(b,buff);spent=consumed[buff]or unsure[buff]
       if state and unsure[buff]then state.known=false elseif state and not spent then state.next_live=true end
      end
-     if state and not spent and (not special[b]or not buff._finished and not buff.__deleted)and stimm_ok and (enemy and b.enemy[name]or not enemy and not b.enemy[name])then
+     if state and not spent and (not special[b]or not buff._finished and not buff.__deleted)and stimm_ok and (enemy and b.enemy[name]or not enemy and not b.enemy[name])and (not b.own_marks or marked(list,b.own_marks[name]))then
+     if state==ABSENT_KNOWN or state==ABSENT_UNKNOWN then state={known=state.known,values={},stacks=0,levels={},extra_window=false,guaranteed=false};out[b.key]=state end
      -- Empowered Psionics (174): the buff's own stack count; its stat stacks are capped at 1 (max_stat_stacks), so the stat reader cannot count charges.
      if b.stack_changes and not buff._finished and not buff.__deleted then
       local ok,count=false,nil;if type(buff.stack_count)=='function'then ok,count=pcall(buff.stack_count,buff)end
@@ -249,9 +261,15 @@ return function(options,reader,settings,roster,effects)
       if not read then observed=reader.read(buff);read=true end
       if not observed or observed.unknown then state.known=false else
       local contributing=false
+      -- The game counts the higher tier of the two stimm buffs once, so the second one read adds only its tiers past the first.
+      local tier
+      if b.stimm and stimm_buffs[name]then
+       local own_tier=((buff._template_data or {}).talent_tiers or {})[b.id]or 0;local counted=state.stimm_tier or 0
+       tier=math.max(0,own_tier-counted);state.stimm_tier=counted+tier
+      end
       for stat in pairs(b.stats)do local value=observed.values[stat]
-       if b.stimm and name=='syringe_broker_buff'then
-        local amount=(b.stimm.stat_buffs or {})[stat];local tier=((buff._template_data or {}).talent_tiers or {})[b.id]or 0
+       if tier then
+        local amount=(b.stimm.stat_buffs or {})[stat]
         value=amount and (settings.stat_buff_types[stat]=='multiplicative_multiplier'and amount^tier-1 or amount*tier)or 0
        end
        -- An aura every coherency member stacks onto one anonymous instance: the wearer's own share is one native stack.
@@ -307,6 +325,7 @@ return function(options,reader,settings,roster,effects)
   local name=buff._template_name or buff._template and buff._template.name
   for _,b in ipairs(bindings)do if b.next_attack and b.templates[name]then appear(b,buff)end end
  end
+ function G.nonthreat_wants()return has.nonthreat==true end
  function G.crit_bonus_wants()return has.crit_bonus==true or has.constant_guarantee==true end
  local function exclude(reason)local list=run.exclusions;if not list then list={};run.exclusions=list end;list[reason]=(list[reason]or 0)+1 end
  local function row(b,event,scope,direction)
@@ -724,6 +743,8 @@ return function(options,reader,settings,roster,effects)
  function G.block_source_wants()return has.block_coverage==true end
  -- Chordclaw attacks by damage profile (cryptic_transonic_claw.lua): the heavy's latch and its rip (dodging out rips with its own profile), Axial Slash's swipe and Probing Strikes' stabs.
  local claw_kinds={chordclaw_main='latch',chordclaw_sticky='rip',chordclaw_sticky_dodge='rip',chordclaw_horizontal='swipe',chordclaw_stab_bleed='stab'}
+ -- a stat's kind never changes, so it is worked out once
+ local kind_memo={}
  function G.observe(event,scope,e,snapshot)
   if not run then return end
   -- Kill Zone (139): the wearer's last incoming melee attack, hit or blocked.
@@ -870,7 +891,7 @@ return function(options,reader,settings,roster,effects)
    if (not e.crit_bonus_only or b.crit_bonus)and (not b.crit_bonus or e.crit_bonus_only)and not skip_observe[b]and (not b.observation or b.observation=='presence_only')and (target and next(b.enemy)or not target and (b.kinds[kind]or kind=='out'and b.kinds.crit or event=='uptime'and (b.uptime or b.kinds['in']or b.kinds.out or b.kinds.crit)))and (target or not b.slot or b.crit_any_melee and e.attack_type=='melee'or event=='incoming'or event=='block'or event=='uptime'or b.slot==(e.slot or (e.attack_type=='ranged'and 'ranged'or 'melee')))then
     local state=snapshot and snapshot[b.key];local qualifies=false;local unknown=false;local active=false;local values={};local crit=0
     for stat in pairs(target and b.enemy_stats or b.own_stats or b.stats)do
-     local sk=effects.kind(stat)
+     local sk=kind_memo[stat];if sk==nil then sk=effects.kind(stat);kind_memo[stat]=sk end
      -- Cyber-Mastiff damage stats (146) count only on the mastiff's own reports, and nothing else does.
      if (event=='companion_hit')==(stat:find('^companion_')~=nil)then
      local target_stat=event=='enemy_target'and (sk=='in'or stat=='rending_multiplier')or event=='enemy_attacker'and sk=='out'and stat~='rending_multiplier'
@@ -884,7 +905,7 @@ return function(options,reader,settings,roster,effects)
      elseif eligible then
       if not (b.crit_bonus and e.crit_bypassed)and (not state or not state.known)then unknown=true
       else local value=e.crit_bypassed and b.crit_bonus and 0 or state.values[stat]or 0
-       if stat=='damage_near'or stat=='damage_far'or stat=='ranged_damage_far'then
+       if event~='uptime'and (stat=='damage_near'or stat=='damage_far'or stat=='ranged_damage_far')then
         local range=math.max(0,math.min(1,((e.distance or 0)-(e.close or 12.5))/((e.far or 30)-(e.close or 12.5))))
         value=value*(stat=='damage_near'and (1-math.sqrt(range))or math.sqrt(range))
        end
@@ -910,6 +931,8 @@ return function(options,reader,settings,roster,effects)
      if unknown then r.unreadable=r.unreadable+weight;if b.movement and move_runs[b.key]then move_runs[b.key]={zero=0,top=0}end
      else
       r.known=r.known+weight;if active then r.present=r.present+weight end
+      -- the seconds a long-range bonus's uptime was read right; those saved without it read 0 whatever was up
+      if event=='uptime'and (values.damage_far or values.ranged_damage_far)then r.far_known=(r.far_known or 0)+weight end
       if (event=='crit_check'or event=='crit_check_ranged')and not b.observation then r.value_sum=r.value_sum+crit*100*weight end
       if not b.crit_bonus then local bucket=tostring(state and state.stacks or 0);r.buckets[bucket]=(r.buckets[bucket]or 0)+weight end
       -- Movement speed (182): the longest unbroken time with no stacks and at the buff's ceiling. A tick that could not be read ends both runs.
@@ -964,6 +987,17 @@ return function(options,reader,settings,roster,effects)
    end
   end
  end
+ -- Only the server applies a heal (a client's own health extension ignores add_heal), so off the host a healing binding gets a marked row, never a count.
+ -- A binding whose one figure is written in a proc the server alone runs (server_only) is marked the same way; server_only names the figure where resource does not.
+ function G.host_only()
+  if not run then return end
+  for _,b in ipairs(bindings)do for kind in pairs(b.heals or {})do
+   if b.resource==kind or not b.observation and not b.resource and not b.component and not b.window and b.has_resources then row(b,kind..'_restored','local','out').host_only=true end
+  end
+   local kind=b.resource or b.server_only~=true and b.server_only
+   if b.server_only and kind then row(b,kind..'_restored','local','out').host_only=true end
+  end
+ end
  function G.buff_event(buff,event,count)
   if not run then return end
   local context=buff._template_context or {};if context.unit~=own and context.owner_unit~=own then return end
@@ -993,7 +1027,7 @@ return function(options,reader,settings,roster,effects)
    local r=row(b,event,'local','out');r.total=r.total+1;r.known=r.known+1;if present then r.present=r.present+1 end
   end end
  end;function G.throw_spawn(name,t) if not run or type(t)~='number'then return end;local last=last_throw[name];local extra=last and t-last.t>=0 and t-last.t<=.1 and not last.extra;last_throw[name]={t=t,extra=extra} for _,b in ipairs(bindings)do if b.metric=='extra_grenade'then local r=row(b,'extra_throws','local','out');if extra then r.present=r.present+1 else r.total=r.total+1;r.known=r.known+1 end end end end -- Grenadier (139): a second own spawn of the same grenade within 0.1 s is the extra throw.
- function G.blitz(family,result,target,amount,profile_name)
+ function G.blitz(family,result,target,amount,profile_name,tick)
   local reported=report_target~=nil and report_target==target;local kill=reported and report_kill;report_target,report_kill=nil,nil
   if not run or not family then return end
   if family=='companion'and own then
@@ -1007,7 +1041,7 @@ return function(options,reader,settings,roster,effects)
   local counted={}
   for _,b in ipairs(bindings)do local owner=b.group..'/'..b.id..'/'..tostring(b.slot or '')
    if b.blitz==family and not counted[owner]then counted[owner]=true
-   local r=row(b,'blitz_hits','local','out');r.total=r.total+1;r.present=r.present+1;r.known=r.known+1
+   if not tick then local r=row(b,'blitz_hits','local','out');r.total=r.total+1;r.present=r.present+1;r.known=r.known+1 end
    if type(amount)=='number'and amount>0 then local d=row(b,'blitz_damage','local','out');d.total=d.total+1;d.known=d.known+1;d.present=d.present+1;d.value_sum=d.value_sum+amount end
    if kill then local k=row(b,'blitz_kills','local','out');k.total=k.total+1;k.present=k.present+1;k.known=k.known+1 end
    -- Each Chordclaw attack type: hits, the damage reported for them and kills.
@@ -1084,11 +1118,21 @@ return function(options,reader,settings,roster,effects)
   for _,b in ipairs(coverage_bindings[direction]or {})do if enemy_route(b,direction,attack_type)then return true end end
   return false
  end
- function G.wants(event,attack_type,exclude_coverage)
+ -- the answer changes only when the bindings do, and every configure and detach makes a new list of them
+ local wants_memo,wants_for={},nil
+ local function raw_wants(event,attack_type,exclude_coverage)
   for _,b in ipairs(bindings)do
    if not (exclude_coverage and b.enemy_coverage)and (event=='enemy_target'and enemy_route(b,'out',attack_type)or event=='enemy_attacker'and enemy_route(b,'in',attack_type))then return true end
   end
   return false
+ end
+ function G.wants(event,attack_type,exclude_coverage)
+  if wants_for~=bindings then wants_for=bindings;wants_memo={}end
+  local by_event=wants_memo[event];if not by_event then by_event={};wants_memo[event]=by_event end
+  local key=attack_type==nil and 1 or attack_type;local by_type=by_event[key];if not by_type then by_type={};by_event[key]=by_type end
+  local flag=exclude_coverage and true or false;local v=by_type[flag]
+  if v==nil then v=raw_wants(event,attack_type,exclude_coverage);by_type[flag]=v end
+  return v
  end
  return G
 end

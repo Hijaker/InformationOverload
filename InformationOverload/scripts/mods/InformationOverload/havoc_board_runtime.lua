@@ -242,6 +242,8 @@ return function(mod, ports)
         if not board or not session or not useful then return transport.publish({}) end
         -- A new session waits for its first fetch to settle, so its first send is whole.
         if not shared then return end
+        -- what this send hits is all that is reported: a fault that has gone is not kept
+        wire_error = nil
         local raw = own_wire()
         last_beat = math.max(last_beat, math.floor(now()) - origin, 0)
         local values = {[K.assignment] = raw, [K.beat] = Protocol.encode("B", {beat = last_beat})}
@@ -257,8 +259,18 @@ return function(mod, ports)
             or not put(K.votes, "V", {votes = votes, refresh = refresh_sequence % 36}) then return end
         for id, peer in pairs(peers) do
             local wanted = board.outgoing[id]
-            local value = wanted and board.maps[id] and wanted.assignment_id == board.maps[id].assignment.assignment_id and wanted.value or 0
-            if not put(K["peer" .. index[id]], "P", {ack = peer.session, vote = value, target = peer.digest}) then return end
+            local map = board.maps[id]
+            local value = wanted and map and wanted.assignment_id == map.assignment.assignment_id and wanted.value or 0
+            -- A vote names the assignment it was cast on. Until the teammate's own is read that is the one carried over a join or leave,
+            -- which they may have changed since; one that cannot be named is no vote.
+            local target = peer.digest
+            if value ~= 0 and not peer.synced then
+                local carried = Codec.encode(map.assignment, catalog())
+                target = carried and Protocol.digest(carried) or nil
+            end
+            if not target then value = 0 end
+            -- a frame that cannot be made costs that teammate's frame only, never the rest of the send
+            put(K["peer" .. index[id]], "P", {ack = peer.session, vote = value, target = target})
         end
         if wire_request and not put(K.request, "Q", request_frame(wire_request)) then return end
         if attempt and not put(K.attempt, "A", attempt_frame(attempt)) then return end
@@ -527,7 +539,7 @@ return function(mod, ports)
         -- The owner becomes the vote initiator and the game counts their Yes without a prompt, so a remote start needs
         -- the owner's own vote on this map. A start of one's own is an explicit choice and needs none.
         if sender ~= board.myself and (not remote_allowed() or own.votes[board.myself] ~= 1)
-            or not eligibility(nil, nil, request.session .. "_" .. request.id).allowed then reply_to(sender, request, "denied"); return end
+            or not eligibility(nil, nil, sender == board.myself and request.session .. "_" .. request.id).allowed then reply_to(sender, request, "denied"); return end
         local state, epoch = board, generation
         local operation = {sender = sender, request = request, age = 0, status = "accepted"}
         deadline = deadline or request.expires
@@ -551,7 +563,7 @@ return function(mod, ports)
             if owner_launch ~= operation then return end
             owner_launch, attempt = nil, nil
             local status = reason == "assignment_changed" and "changed" or "failed"
-            if launch and launch.id == request.session .. "_" .. request.id then launch.reason = tostring(reason) end
+            if sender == board.myself and launch and launch.id == request.session .. "_" .. request.id then launch.reason = tostring(reason) end
             reply_to(sender, request, status)
             peer_refresh = status == "changed" or peer_refresh
         end
@@ -656,13 +668,25 @@ return function(mod, ports)
         if type(mission_id) ~= "string" or candidate.mission ~= Protocol.digest(mission_id) then return end
         return {assignment_id = map.assignment.assignment_id, id = candidate.ack .. "_" .. candidate.id}
     end
+    -- The game's prompt names its own map and rank. One for another mission than the tile voted on showed is never accepted for the player.
+    local function prompt_matches(view, owner)
+        local map = board.maps[owner]
+        local data = type(view) == "table" and view._mission_data
+        if not map or type(data) ~= "table" then return true end
+        if type(data.map) == "string" and data.map ~= map.assignment.map then return false end
+        for flag, on in pairs(type(data.flags) == "table" and data.flags or {}) do
+            local rank = on and type(flag) == "string" and tonumber(flag:match("^havoc%-rank%-(%d+)$"))
+            if rank and rank ~= map.assignment.rank then return false end
+        end
+        return true
+    end
     check_prompt = function()
         if not prompt or not board or prompt.view._has_voted or prompt.attempted then return end
         -- with the owner's attempt not yet read the prompt stays manual, and each tick tries again
         local found = correlated_attempt(prompt.owner, prompt.mission_id)
         local decision = board:prompt_decision("havoc", found and prompt.owner, found and found.assignment_id, found and found.id, now())
         -- Prompts are only ever accepted for the player; everything else stays the game's normal prompt.
-        if decision ~= "yes" then return end
+        if decision ~= "yes" or not prompt_matches(prompt.view, prompt.owner) then return end
         prompt.attempted = true
         local ok, err
         if ports.cast_prompt then ok, err = pcall(ports.cast_prompt, prompt.view, decision)
@@ -675,16 +699,24 @@ return function(mod, ports)
         check_prompt()
     end
     function service.close_prompt(view) if prompt and prompt.view == view then prompt = nil end end
-    function service.finished(approved)
+    function service.finished(approved, starter)
         if not active or not board then return end
         if approved then
             clear()
             after_vote = {at = now()}
         else
-            board.consent = nil
-            if owner_launch then reply_to(owner_launch.sender, owner_launch.request, "rejected") end
-            owner_launch, attempt, wire_request, prompt = nil, nil, nil, nil
-            if launch then launch.status = "rejected" end
+            -- a vote ends only the start it was for: the owner starts the vote, so one of theirs, or any vote whose starter is not known
+            prompt = nil
+            if starter == "" then starter = nil end
+            if owner_launch and (not starter or starter == board.myself) then
+                reply_to(owner_launch.sender, owner_launch.request, "rejected")
+                owner_launch, attempt = nil, nil
+            end
+            -- still requesting, its owner has not been heard from: this may be an earlier vote of theirs, so their reply or the expiry ends it
+            if not launch or not starter or starter == launch.owner and launch.status ~= "requesting" then
+                board.consent, wire_request = nil, nil
+                if launch and IN_FLIGHT[launch.status] then launch.status = "rejected" end
+            end
             publish()
         end
     end

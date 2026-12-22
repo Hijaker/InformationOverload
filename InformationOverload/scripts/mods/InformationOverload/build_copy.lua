@@ -66,27 +66,28 @@ function B.copy(snap)
  local main=game(profile.archetype.talent_layout_file_path or "")
  if not TLP or not main then return nil,"This class's talent tree could not be read."end
  local spec=profile.archetype.specialization_talent_layout_file_path and game(profile.archetype.specialization_talent_layout_file_path)
- local want_main,want_spec,total={},{},0
+ local want_main,want_spec,total,found={},{},0,0
  -- a pick whose node the layout no longer has is found by its talent id, as the Build page lights it
  local in_main,in_spec,id_main,id_spec,faith={},{},{},{},{}
  local function index(tree,by,ids)for _,n in ipairs(tree.nodes or {})do by[n.widget_name]=true;if n.type=="ability_choice"then faith[n.widget_name]=true end;if n.type~="start"and n.type~="stat"and n.talent then ids[n.talent]=ids[n.talent]or n.widget_name end end end
  index(main,in_main,id_main);if spec then index(spec,in_spec,id_spec)end
  -- an Act of Faith goes back in the slot the build listed it under: one named among its blitzes the blitz, any other the ability
- local blitz,ability,slot,picks={},{},{},{}
- for label in (tostring(snap.blitz or "")..","):gmatch("(.-),")do label=label:match("^%s*(.-)%s*$");if label~=""then blitz[label]=true end end
- for label in (tostring(snap.ability or "")..","):gmatch("(.-),")do label=label:match("^%s*(.-)%s*$");if label~=""then ability[label]=true end end
+ local slot,picks={},{}
+ -- a name can hold a comma of its own, so it is looked for whole
+ local function listed(text,name)return name and (", "..tostring(text or "")..", "):find(", "..name..", ",1,true)~=nil end
  for _,t in ipairs(type(snap.talents)=="table"and snap.talents or {})do
   local pts=type(t.rank)=="number"and t.rank>0 and t.rank or 1
   local node=t.node;if not (node and (in_main[node]or in_spec[node]))then node=t.id and (id_main[t.id]or id_spec[t.id])end
-  if node and in_main[node]then want_main[node]=pts;total=total+1 elseif node and in_spec[node]then want_spec[node]=pts;total=total+1 end
-  if node and t.name and blitz[t.name]then slot[node]="slot_grenade_ability"end
+  -- one with no node was never picked on a tree (the talents every character of the class has), so only a node now gone counts as missing
+  if node then total=total+1;found=found+1;if in_main[node]then want_main[node]=pts else want_spec[node]=pts end elseif t.node then total=total+1 end
+  if node and listed(snap.blitz,t.name)then slot[node]="slot_grenade_ability"end
   if node and faith[node]then picks[#picks+1]={node=node,name=t.name}end
  end
  -- a build saved before the Dauntless's Acts of Faith were listed by slot names neither as a blitz; its tree takes one in each slot,
  -- so of its two the one not listed as the ability, else the second, goes in the blitz slot, as the Build tab shows it
  if #picks==2 and not slot[picks[1].node]and not slot[picks[2].node]then
-  slot[(ability[picks[2].name or ""]and not ability[picks[1].name or ""]and picks[1]or picks[2]).node]="slot_grenade_ability"end
- if total==0 then return nil,"No talents from this build fit your character's tree."end
+  slot[(listed(snap.ability,picks[2].name)and not listed(snap.ability,picks[1].name)and picks[1]or picks[2]).node]="slot_grenade_ability"end
+ if found==0 then return nil,"No talents from this build fit your character's tree."end
  -- each tree within its own points: the talents within the character's talent points, the Stimm Lab within its own; what links up at
  -- any level against what the points allow tells the picks left for points apart from those the tree no longer has a way to
  local kept,n=B.trim(main,want_main,tonumber(profile.talent_points))
@@ -112,6 +113,6 @@ function B.copy(snap)
  end
  local oks=pcall(P.save_talent_nodes_for_profile_preset,id,kept,version)
  if not oks then pcall(P.remove_profile_preset,id);return nil,"The preset could not be saved, so none was made."end
- return true,n,total,c.count+1,{points=linked-n,unlinked=total-linked}
+ return true,n,total,c.count+1,{points=linked-n,unlinked=found-linked,gone=total-found}
 end
 return B

@@ -248,16 +248,24 @@ return function(mod,api,collectors)
  end
  -- what the game's picture and badge were last set from, so a teammate's changed Assignment or a new teammate in that tile sets them again
  local function shown_key(p)local a=p.a;return tostring(p.account).."|"..tostring(a.assignment_id).."|"..tostring(a.rank).."|"..tostring(a.texture)end
- -- your own Assignment on the game's picture and badge, or a teammate's once it is shared
+ -- the Grudge Marks tag for a rank as the game fills it from your own: its words and count, neither where that rank has none
+ local function grudge(rank)
+  local ok,text,count=pcall(function()local folder="scripts/settings/boss/grudge_marks/grudge_marks_"
+   local n=require(folder.."utils").num_grudge_marks_text(require(folder.."settings").rules.mission_type.havoc,rank)
+   return n and Localize("loc_grudge_marks_mission")or nil,n end)
+  if ok then return text,count end
+ end
+ -- your own Assignment on the game's picture, Grudge Marks tag and badge, or a teammate's once it is shared
  local function show(view,hv,i,force)
   local st=hv.st;local p=hv.model.players[i]
   if not force and (i==st.shown or not p or i~=1 and not p.a)then return false end
   st.shown_key=i~=1 and p and p.a and shown_key(p)or nil
   st.shown_account=i~=1 and p and p.a and p.account or nil
   local d=view._widgets_by_name.detail;local mv=d.style.location_image.material_values
-  if i==1 or not (p and p.a)then i=1;back(hv,mv,"texture_map");back(hv,d.content,"locked")
+  if i==1 or not (p and p.a)then i=1;back(hv,mv,"texture_map");back(hv,d.content,"locked");back(hv,d.content,"grudge_marks_text");back(hv,d.content,"grudge_marks_count")
    if hv.kept.badge then swap(view,hv,badge(view,own_rank(view),hv.b))end;weekly(view,hv,own_rank(view))
   else put(hv,mv,"texture_map",p.a.texture or mv.texture_map);put(hv,d.content,"locked",false)
+   local text,count=grudge(p.a.rank);put(hv,d.content,"grudge_marks_text",text);put(hv,d.content,"grudge_marks_count",count)
    if hv.kept.badge then swap(view,hv,badge(view,p.a.rank,hv.b))end;weekly(view,hv,nil,true)
   end
   st.shown=i;return true
@@ -818,15 +826,12 @@ return function(mod,api,collectors)
  end end
  function M.off()if gal then pcall(gal.clear,gal)end;local ui=Managers and Managers.ui;if not ui then return end;local ok,v=pcall(ui.view_instance,ui,"havoc_play_view");if ok and v then pcall(restore,v)end end
  -- the pre-mission loadout screen: its Havoc modifiers fitted above Ready, after the game lays them out; a fault is logged once and leaves
- -- the game's own layout
+ -- the game's own layout. Hooked by the class's name: DMF keeps one hook_require a file for each mod, and lobby_key.lua has the lobby's
  local Fit,fit_warned
- mod:hook_require("scripts/ui/views/lobby_view/lobby_view",function(View)
-  if View.io_havoc_fit==M then return end;View.io_havoc_fit=M
-  mod:hook_safe(View,"_setup_havoc_info",function(view)
-   if not on()then return end
-   Fit=Fit or mod:io_dofile(base.."havoc_lobby_fit")
-   local ok,err=pcall(Fit.fit,view);if not ok and not fit_warned then fit_warned=true;mod:error("I/O havoc lobby fit: %s",tostring(err))end
-  end)
+ mod:hook_safe("LobbyView","_setup_havoc_info",function(view)
+  if not on()then return end
+  Fit=Fit or mod:io_dofile(base.."havoc_lobby_fit")
+  local ok,err=pcall(Fit.fit,view);if not ok and not fit_warned then fit_warned=true;mod:error("I/O havoc lobby fit: %s",tostring(err))end
  end)
  mod:hook_require("scripts/ui/views/havoc_play_view/havoc_play_view",function(View)
   -- the game requires the view again on each visit and the class outlives a mods reload, so it is hooked once per load of the mod

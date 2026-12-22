@@ -9,6 +9,7 @@ local Icons=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/
 local Intro=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/io_intro")
 local Screens=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/io_page_screens")
 local Move=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/io_move")
+local Imported=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/imported_records")
 local PAGES={}
 for _,key in ipairs({"run","history","trends","records","weapons","classes","streaks","deaths","speed","dossier","team","friends","psyk","settings"})do PAGES[key]=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/io_page_"..key)end
 PAGES.last=PAGES.run
@@ -27,8 +28,9 @@ local CREDITS={{"HijaKer","Data, Records & Tracking"},{"LilyMods","Interface & L
 local GROUPS={{"base",10},{"rail",12},{"drawer",40},{"popup",70}}
 -- a card that opens from anywhere on it glows gold on hover: a faint warm fill, a gold edge and rings fading outward
 local GLOW,CARD_HV={.45,.22,.1},{bg=D.rgba(221,183,99,.06),edge=C.gold,glow=C.gold}
-local function pressed(input,name)local ok,v=pcall(input.get,input,name);return ok and v==true end
-local function down(input,name)local ok,v=pcall(input.get,input,name);return ok and (v==true or type(v)=="number"and v>0)end
+local pressed,down=D.pressed,D.down
+-- the tutorial's Skip: held, its fill runs gold across it; let go early, it drains over SKIP_DRAIN and reads Hold for SKIP_HINT
+local SKIP,SKIP_HOLD,SKIP_DRAIN,SKIP_HINT,SKIP_FILL,SKIP_TIP=Intro.SKIP,Intro.SKIP_HOLD,.15,1.2,D.rgba(221,183,99,.4),{"Hold To Skip The Tutorial"}
 local function get(k)return mod:get(k)end
 function View:init(settings,context)
  View.super.init(self,{scenegraph_definition=D.scenegraph(),widget_definitions={io_hover_a=D.hover_definition(),io_hover_b=D.hover_definition()}},settings,context)
@@ -42,7 +44,7 @@ end
 function View:on_enter()
  View.super.on_enter(self)
  -- the tidy of older saves waits while the panel is open, as each of its steps lets go of the match the page reads
- mod.io_view_open=true
+ mod.io_view_open=true;self._gone=nil
  -- a scoreboard tapped on goes off once the panel opens
  local sb=mod.io_scoreboard;if sb and sb.state then sb.state.on=nil end
  self.io_key_armed=nil;self.pinned=mod:get("rail_pinned")==true;self.rail_mode=nil;self.rows=nil;self.leaving=nil;self.swap_t0=nil;self.io_bar_drag=nil;self.io_slide=nil;self.io_paint=nil
@@ -53,6 +55,7 @@ function View:on_enter()
  self.intro=mod:get("intro_seen")~=true and not self.io_tap and not mod.io_intro_broken and Intro.new()or nil
  -- saved data that would not open stops all saving: once a session the cog says so and shows Make Report and Send Report,
  -- which glow until each is used
+ if mod.io_recording_off and not mod.io_collectors and not mod.io_recording_off_told then mod.io_recording_off_told=true;mod.io_notify("Recording is off, so no matches are saved. Settings › Data says why.")end
  local st=mod.io_storage
  if not self.intro and not self.io_tap and st and st.unavailable and not mod.io_saving_off_told then mod.io_saving_off_told=true
   self.intro=Intro.saving_off();mod.io_report_glow={["Make Report"]=true,["Send Report"]=true}
@@ -66,9 +69,9 @@ function View:on_enter()
 end
 function View:on_exit()
  -- a popup I/O drew goes with the panel, as Cancel, and so does a Power DI import still waiting to ask
- local modal=self.io_modal;if modal then pcall(modal.back,modal,self);self.io_modal=nil end
+ self._gone=true;local modal=self.io_modal;if modal then pcall(modal.back,modal,self);self.io_modal=nil end
  if mod.io_powerdi_leave then pcall(mod.io_powerdi_leave)end
- self.layers={};self.hits={};self.model=nil;self.rows=nil;self.leaving=nil;self.intro=nil;self.io_flash=nil;self.io_slide_box=nil;self.io_tip=nil;self.io_bar_drag=nil;self.io_slide=nil;self.io_paint=nil;mod.io_view_open=nil
+ self.layers={};self.hits={};self.model=nil;self.rows=nil;self.leaving=nil;self.intro=nil;self.io_flash=nil;self.io_slide_box=nil;self.io_tip=nil;self._lit=nil;self.io_bar_drag=nil;self.io_slide=nil;self.io_paint=nil;self._skip_t=nil;self._skip_off=nil;self._skip_w=nil;self._skip_fill=nil;mod.io_view_open=nil
  if mod.io_storage and mod.io_storage.release_details then mod.io_storage:release_details()end
  if mod.io_release_talent_art then mod.io_release_talent_art()end
  if View.super.on_exit then View.super.on_exit(self)end
@@ -84,19 +87,32 @@ function View:_revision()
  return tostring(data.run_sequence)..":"..tostring(data.history_policy_revision)..":"..tostring(data.friend_tracking_revision)..":"..tostring(tracker and tracker.data)..":"..tostring(mod.io_times_revision)
   ..(sd and ":"..tostring(sd)..":"..tostring(sd.run_sequence)..":"..#(sd.run_history or {})or "")
 end
--- what the Overview model is built from besides the history: the mode and patch, two display options and the history's revision
+-- what the Overview model is built from besides the history: the mode and patch, two display options, the two switches that move matches
+-- between modes and in and out of the bests, and the history's revision
 function View:_inputs()
  local s=self.scope or {};local o=mod.io_display_options and mod.io_display_options()or {}
- return table.concat({tostring(s.mode),tostring(s.patch),tostring(s.all_patches),tostring(o.favorite_class),tostring(o.boss_map_timing),self:_revision()},"|")
+ return table.concat({tostring(s.mode),tostring(s.patch),tostring(s.all_patches),tostring(o.favorite_class),tostring(o.boss_map_timing),tostring(Private.on()),tostring(Imported.on()),self:_revision()},"|")
+end
+-- the Overview model, the last one built kept on mod with its history and used again while nothing it is built from has changed; a mission
+-- under way or a change not yet saved can alter the figures under the same numbers, so then it is always built
+function View:_overview_model(tracker)
+ local data=tracker.data;if not data or tracker.mission or tracker.dirty then return Overview.build(tracker,self.scope)end
+ local kept=mod.io_overview_kept or setmetatable({},{__mode="k"});mod.io_overview_kept=kept
+ local key=self:_inputs().."|"..tostring(tracker.saves);local k=kept[data]
+ if not k or k.key~=key then k={key=key,model=Overview.build(tracker,self.scope)};kept[data]=k end
+ return k.model
 end
 function View:_refresh()
  local tracker=self:_tracker();self.model=nil;self.rev=self:_revision()
  if tracker then
   if not self.scope then self.scope=Overview.defaults(tracker)end
   if self.scope.mode=="private"and Private.on()then local d=Overview.defaults(tracker);self.scope.mode=d.mode;self.scope.diff=d.diff end
-  local ok,result=pcall(Overview.build,tracker,self.scope)
+  local ok,result=pcall(self._overview_model,self,tracker)
   -- said once, as a page's error is, since a refresh comes with every pick and every mission saved
   if ok then self.model=result elseif D.once(self,"overview|"..tostring(result))then mod:error("%s",tostring(result))end
+  -- a Difficulty whose last match is gone goes back to All, so no filter stays on out of sight
+  local function left(v,list)if v==nil or v=="all"or not list then return v end;for _,d in ipairs(list)do if d.value==v then return v end end;return "all"end
+  local m,s=self.model,self.scope;if m then s.diff=left(s.diff,m.diffs);if s.ldiff and left(s.ldiff,m.listed and m.listed.diffs)=="all"then s.ldiff=nil end;if m.private then s.pdiff=left(s.pdiff,m.private.diffs)end end
  end
  self:_render()
 end
@@ -190,17 +206,21 @@ end
 -- Last Mission shares its tab with a match, so from the bar it opens on its own first tab, never the one left on another match
 function View:_page_click(key)
  local same=self.page==key;if key=="last"and not same then self.io_tab=nil end;self:_go(key)
- if same or mod:get("keep_page_place")~=true then self:_page_top()end
+ -- a page drawn to its start here is not drawn again by the click that asked for it
+ if same or mod:get("keep_page_place")~=true then self._top_drawn=self:_page_top()end
 end
 function View:_page_top()
  local page=self.page;self.scroll=self.scroll or {};self.scroll[page]=0;self:_render()
+ -- true when the last thing done was a draw, so what shows is the page as it stands
+ local drawn=true
  for _=1,8 do local up=self.io_crumbs and self:_up();if not up then break end
-  local before=trail(self);up();if self.page~=page then break end;self:_render();if trail(self)==before then break end
+  local before=trail(self);up();drawn=false;if self.page~=page then break end;self:_render();drawn=true;if trail(self)==before then break end
  end
+ return drawn
 end
 function View:_open_settings()if self.page~="settings"then self.settings_from=self.page;self.page="settings";self.io_dropped=nil end end
 function View:_leave_settings()self.page=self.settings_from or "overview";self.settings_from=nil end
--- every way out of Settings during the first open ends the intro as the cog does; Skip and leaving Settings end the saving-off message too
+-- every way out of Settings during the first open ends the intro as the cog does; leaving Settings ends the saving-off message too
 function View:_close_settings()
  local intro=self.intro;if intro and intro.first then local ok,err=pcall(intro.done,intro);if ok then return end;self:_intro_broken(err)
  elseif intro and intro.saveoff and intro.phase=="screens"then local ok,err=pcall(intro.stop,intro);if not ok then self:_intro_broken(err)end;if self.page~="settings"then return end end
@@ -211,13 +231,36 @@ function View:_history_listed()return D.history_listed(self)end
 function View:_intro_broken(err)
  mod.io_intro_broken=true;self.intro=nil;self.io_dirty=true;mod:error("I/O intro: %s",tostring(err))
 end
+function View:_skip_shown()local intro=self.intro;if not intro then return false end;local ok,r=pcall(intro.skippable,intro);return ok and r==true end
+-- a full hold on Skip ends the tutorial and lets the cog go, as finishing and closing Settings would
+function View:_skip_intro()
+ local intro=self.intro;self._skip_t=nil;self._skip_off=nil
+ local ok,err=pcall(intro.skip_all,intro);self.intro=nil
+ if not ok then return self:_intro_broken(err)end;self.io_dirty=true
+end
+function View:_draw_skip(t,renderer)
+ local UIWidget=require("scripts/managers/ui/ui_widget")
+ local x,y,w,h=SKIP[1],SKIP[2],SKIP[3],SKIP[4];local off=self._skip_off
+ local label=off and t-off[1]<SKIP_HINT and "Hold"or "Skip";local key=label..tostring(self._skip_on==true)
+ local b=self._skip_w
+ if not b or b.key~=key then if b then self:_drop({b})end
+  local cv=D.canvas();self:_ctl(cv,nil,x,y,w,h,nil,{open=self._skip_on});cv:text(label,x,y,w,h,16,C.value,"center")
+  local under,over=cv:widgets("io_skip",90);b={key=key,under=under,over=over};self._skip_w=b
+ end
+ UIWidget.draw(b.under,renderer);UIWidget.draw(b.over,renderer)
+ local f=self._skip_t and math.min(1,(t-self._skip_t)/SKIP_HOLD)or off and off[2]*(1-(t-off[1])/SKIP_DRAIN)or 0
+ if f>0 then local fw=self._skip_fill
+  if not fw then local cv=D.canvas();cv.z=6;cv:rect(x+1,y+1,w-2,h-2,SKIP_FILL);fw=cv:widgets("io_skip_fill",90);self._skip_fill=fw end
+  for _,st in pairs(fw.style)do if type(st)=="table"and st.size then st.size[1]=(w-2)*f end end;UIWidget.draw(fw,renderer)
+ end
+end
 function View:_rail()
  local entries={};local intro=self.intro
  if self.page=="settings"then
   -- Settings stacks up from the cog, which stays in its place lit as the selected slot and closes Settings; Screens heads the bar, and the pin sits above the bar on its own.
   -- the intro leaves Close Settings unlit until its cog goes home, and while its highlight slides no row is selected
   local slide=intro and intro.slide
-  -- while the tutorial tours Settings, Close Settings is greyed and does nothing; Skip in Back's place is the way out
+  -- while the tutorial tours Settings, Close Settings is greyed and does nothing; Skip, held, at the foot is the way out
   local touring=intro and intro.phase=="screens"and not intro.tour_done
   entries[1]={key="settings",label="Close Settings",top=788,sel=not (intro and intro.phase~="over"and not intro.tour_done),away=intro and intro.away,dim=touring or nil,fn=function()if not touring then self:_close_settings()end end}
   for i,p in ipairs(PARTS)do local id=p[1];entries[#entries+1]={key=id,icon=p[3],label=p[2],top=788-i*44,sel=not slide and self.part==id,fn=function()self.part=id end}end
@@ -250,9 +293,11 @@ function View:_ctl(cv,g,x,y,w,h,fn,opt)
  local hit;if fn and not opt.dis then hit=self:_hit(g,x,y,w,h,fn,opt.hv or (not opt.sel and {bg=C.fill_h,edge=C.hover})or nil,opt.rail,opt.tip)end
  return k,hit
 end
--- a closed dropdown under the pointer steps through its choices with the wheel, up to the one above, down to the one below, coming round at either end
+-- a closed dropdown under the pointer steps through its choices with the wheel, up to the one above, down to the one below, coming round at either end;
+-- one drawn on a sheet that scrolls leaves the wheel to the sheet
 function View:_wheel(hit,options,pick,current)
  if not (hit and pick)then return end
+ hit.on_sheet=self.sheet~=nil
  hit.wheel=function(d)local list,at={},nil
   for _,o in ipairs(options or {})do if o.value~=nil and not o.h and not o.dis then list[#list+1]=o;if o.value==(o.current~=nil and o.current or current)then at=#list end end end
   -- past the last choice it comes round to the first, and before the first round to the last
@@ -310,7 +355,7 @@ function View:_tip_at(hit,x,y)
  if type(lines)~="table"or #lines==0 then if tip then tip.on=false end;return end
  if not tip or tip.lines~=lines then local key=tip_key(lines)
   if not tip or tip.key~=key then local ok,made=pcall(lines.build or self._tip_build,self,lines)
-   if not ok then mod:error("I/O tip: %s",tostring(made));made={broken=true}end;made.key=key;tip=made;self.io_tip=tip
+   if not ok then mod:error("I/O tip: %s",tostring(made));made={broken=true}end;made.key=key;if tip then self:_drop({tip})end;tip=made;self.io_tip=tip
   end
   tip.lines=lines
  end
@@ -349,10 +394,11 @@ function View:_sheet_end(cv)
  end
 end
 -- the safe lookup: before the game has connected, the plain one asks the network for an id it has not got and the game crashes
-local function class_art()local pm=Managers.player;local pl=pm and pm.local_player_safe and pm:local_player_safe(1);local pr=pl and pl:profile();local path=pr and pr.archetype and pr.archetype.archetype_icon_large
- if path and Application.can_get_resource("material",path)then return path end end
+-- the class's symbol from the game's font: its picture is a material that goes with the package of whichever game screen loaded it
+local function class_glyph()local pm=Managers.player;local pl=pm and pm.local_player_safe and pm:local_player_safe(1);local pr=pl and pl:profile();local ok,U=pcall(require,"scripts/settings/ui/ui_settings")
+ local g=ok and type(U)=="table"and U.archetype_font_icon and pr and pr.archetype and U.archetype_font_icon[pr.archetype.name];return type(g)=="string"and g~=""and g or nil end
 function View:_icon(cv,key,x,y,c)
- if key=="classes"then local path=class_art();if path then return cv:texture(path,x-2,y-2,24,24,c,true)end end
+ if key=="classes"then local g=class_glyph();if g then return cv:text(g,x-10,y-6,40,32,22,c,"center")end end
  -- I/O's logo, on Settings, fills its square 15% more than the other icons, about the same middle
  if key=="settings"then return cv:icon(Icons.settings,x-1.5,y-1.5,c,nil,23)end
  if Icons[key]then return cv:icon(Icons[key],x,y,c)end
@@ -361,20 +407,34 @@ function View:_icon(cv,key,x,y,c)
 end
 -- Rows are cut to the inside of the bar's frame, so a swap scrolls them under its edges; text and textures can't be cut, so they fade out just before.
 local TOP,BOTTOM=64,832
-local function place_row(wd,dy)
- if wd.io_dy==dy then return end;wd.io_dy=dy
- for _,p in ipairs(wd.io_passes)do local st,y,h,a=p[1],p[2]+dy,p[3],p[4]
+-- The names open leftward out of the bar's edge, cx, which runs left as they slide: a rect is cut at it, and text or a texture shows once it is
+-- wholly past it. The widgets are moved to it as they are drawn, so the slide draws no page again.
+local function place_row(wd,dy,cx)
+ if wd.io_dy==dy and wd.io_cx==cx then return end;wd.io_dy,wd.io_cx=dy,cx
+ for _,p in ipairs(wd.io_passes)do local st,y,h,a,x,w=p[1],p[2]+dy,p[3],p[4],p[5],p[6]
   if a then local b0,b1=y,y+h;if st.text_color then b0,b1=y+h/2-8,y+h/2+8 end
-   st.offset[2]=y;(st.text_color or st.color)[1]=math.floor(a*math.max(0,math.min(1,math.min(b0-TOP,BOTTOM-b1)/10))+.5)
-  else local y0,y1=math.max(y,TOP),math.min(y+h,BOTTOM);st.offset[2]=y0;st.size[2]=math.max(0,y1-y0)end
+   st.offset[2]=y;(st.text_color or st.color)[1]=cx and x<cx and 0 or math.floor(a*math.max(0,math.min(1,math.min(b0-TOP,BOTTOM-b1)/10))+.5)
+  else local y0,y1=math.max(y,TOP),math.min(y+h,BOTTOM);st.offset[2]=y0;st.size[2]=math.max(0,y1-y0)
+   local x0=cx and x<cx and cx or x;st.offset[1]=x0;st.size[1]=math.max(0,w-(x0-x))end
+ end
+end
+-- the names' own panel, which no swap scrolls, is cut at the same edge
+local function wipe(wd,cx)
+ if not wd or wd.io_cx==cx then return end;wd.io_cx=cx
+ local list=wd.io_wipe
+ if not list then list={};wd.io_wipe=list
+  for _,st in pairs(wd.style)do if type(st)=="table"and st.offset and st.size then local c=st.text_color or st.scale_to_material and st.color;list[#list+1]={st,st.offset[1],st.size[1],c,c and c[1]}end end
+ end
+ for _,p in ipairs(list)do local st,x,w,c=p[1],p[2],p[3],p[4]
+  if c then c[1]=cx and x<cx and 0 or p[5]else local x0=cx and x<cx and cx or x;st.offset[1]=x0;st.size[1]=math.max(0,w-(x0-x))end
  end
 end
 local function clip(wd)
  if not wd then return end;local list={}
  for _,st in pairs(wd.style)do
-  if type(st)=="table"and st.offset and st.size then local c=st.text_color or st.scale_to_material and st.color;list[#list+1]={st,st.offset[2],st.size[2],c and c[1]}end
+  if type(st)=="table"and st.offset and st.size then local c=st.text_color or st.scale_to_material and st.color;list[#list+1]={st,st.offset[2],st.size[2],c and c[1],st.offset[1],st.size[1]}end
  end
- wd.io_passes=list;wd.io_dy=nil;place_row(wd,0);return wd
+ wd.io_passes=list;wd.io_dy=nil;wd.io_cx=nil;place_row(wd,0);return wd
 end
 local function clipped(a,b)return clip(a),clip(b)end
 local function kept(wd)if wd then place_row(wd,0)end;return wd end
@@ -386,7 +446,7 @@ function View:_drop(layers,keep)
 end
 function View:_render()
  if self.io_move then return self:_render_move()end
- self.hits={};self.sheet=nil;self.scroll_max=0;self.sheet_span=nil;self.io_bar=nil;local base,rail,drawer,popup=D.canvas(),D.canvas(),D.canvas(),D.canvas();if self.drawer_k and self.drawer_k<1 then drawer.cx=16-292*self.drawer_k end
+ self.hits={};self.sheet=nil;self.scroll_max=0;self.sheet_span=nil;self.io_bar=nil;local base,rail,drawer,popup=D.canvas(),D.canvas(),D.canvas(),D.canvas()
  local settings=self.page=="settings"
  -- until the cog reaches Screens the intro has the panel to itself
  local intro=self.intro;local shell=intro and intro:shell()
@@ -407,8 +467,8 @@ function View:_render()
  for i,e in ipairs(entries)do span[1]=math.min(span[1],e.top);span[2]=math.max(span[2],e.top+40)
   local ik=e.icon or e.key;local hv=(e.locked or e.dim)and {}or nil
   local rk=e.sep and "sep|"..e.top or table.concat({e.key,ik,tostring(e.sel),tostring(e.lit),tostring(e.locked),tostring(e.dim),tostring(e.away),tostring(e.icon_only),tostring(e.label),tostring(e.sub),tostring(e.count),e.top,
-   tostring(ik=="classes"and class_art()),tostring(not Icons[ik]and mod.io_icons_ready and mod.io_icons_ready())},"|")
-  local dk=rk.."|"..tostring(drawer.cx);local p=reuse and reuse[i];local row={y=e.top,h=40,key=e.key,rk=rk,dk=dk}
+   tostring(ik=="classes"and class_glyph()),tostring(not Icons[ik]and mod.io_icons_ready and mod.io_icons_ready())},"|")
+  local dk=rk;local p=reuse and reuse[i];local row={y=e.top,h=40,key=e.key,rk=rk,dk=dk}
   local rc,dc
   if p and p.rk==rk then row.ru,row.ro=kept(p.ru),kept(p.ro)
    if not e.sep and e.fn then self:_hit("rail",22,e.top,44,40,e.fn,hv or (not e.sel and {bg=C.fill_h,edge=C.hover})or nil,i)end
@@ -422,7 +482,7 @@ function View:_render()
   end
   if p and p.dk==dk then row.du,row.dov=kept(p.du),kept(p.dov)
    if not e.sep and not e.icon_only and e.fn then self:_hit("drawer",-208,e.top,216,40,e.fn,hv or (not e.sel and {bg=C.fill_h,edge=C.hover})or nil,i)end
-  else dc=D.canvas();dc.cx=drawer.cx
+  else dc=D.canvas()
    if not e.sep and not e.icon_only then
     self:_ctl(dc,"drawer",-208,e.top,216,40,e.fn,{sel=e.sel,rail=i,hv=hv})
     if e.sub then dc:text(e.label,-194,e.top+3,188,20,16,C.value);dc:text(e.sub,-194,e.top+21,188,16,13,C.muted,"left",F.medium)
@@ -434,7 +494,7 @@ function View:_render()
   row.rc,row.dc=rc,dc;rows[#rows+1]=row
  end
  if settings then
-  local function piece(y,h,draw)local dc=D.canvas();dc.cx=drawer.cx;draw(dc);rows[#rows+1]={y=y,h=h,dc=dc}end
+  local function piece(y,h,draw)local dc=D.canvas();draw(dc);rows[#rows+1]={y=y,h=h,dc=dc}end
   -- the credits: each name in pale gold inside a short grey line, LilyMods under the screen tabs and HijaKer just above Data, its part in small
   -- capitals beside it, Interface under LilyMods and Data over HijaKer
   local cx,cw=-208,216;local foot=788-#PARTS*44-12;local top=62
@@ -456,9 +516,8 @@ function View:_render()
  -- under the page at the right, the version alone, ending at the panel's right edge
  do local v="v"..tostring(mod.version or "");local w=self:_w(v,14);base:text(v,1304-w,838,w+2,17,14,C.muted,"left")end
  self.io_crumbs_shown,self.io_crumbs_page,self.io_crumbs=self.io_crumbs,self.io_crumbs_drawn,nil;self.io_crumbs_drawn=self.page
- if shell then
-  if intro.phase=="talk"then self:_ctl(base,"base",1168,20,80,34,function()intro:skip()end);base:text("Skip",1168,20,80,34,16,C.value,"center")end
- else
+ if intro then self:_tip("base",SKIP[1],SKIP[2],SKIP[3],SKIP[4],function()return self:_skip_shown()and SKIP_TIP or nil end)end
+ if not shell then
   local title=settings and "Settings"or self.page=="overview"and "Information Overload"or NAMES[self.page]or ""
   -- the page title sits level with Back and the close cross, its box centred on theirs
   base:text(title:upper(),442,15,800,44,32,C.gold,"right",F.title)
@@ -471,12 +530,10 @@ function View:_render()
   local can_back=settings or #self.stack>0 or self:_up()~=nil
   -- a click anywhere clears what forward would redo, except on Back itself, so several Backs can all be redone
   self.io_back_fn=self.io_back_fn or function()self:_back()end
-  -- while the tutorial runs in Settings, Back is Skip, which ends it as closing Settings at its end would
-  if intro and intro.phase=="screens"then local k=self:_ctl(base,"base",100,20,110,34,function()self:_close_settings()end);base:text("Skip",100,20,110,34,16,C.value,"center",nil,k)
-  else
-  local k=self:_ctl(base,"base",100,20,110,34,self.io_back_fn,{dis=not can_back})
+  -- while the tutorial runs in Settings, Back is greyed and a click on it does nothing, not even move the tutorial on
+  local held=intro and intro.phase=="screens";local k=self:_ctl(base,"base",100,20,110,34,self.io_back_fn,{dis=held or not can_back})
+  if held then self:_hit("base",100,20,110,34,function()return true end,{})end
   base:chevron(112,34,"left",8,C.value,k);base:text("Back",130,20,70,34,16,C.value,"left",nil,k)
-  end
   self:_crumbs(base)
  end
  D.picks=nil
@@ -499,8 +556,14 @@ function View:_screen()
  local node=self._ui_scenegraph and self._ui_scenegraph.panel;local o=node and node.world_position
  return sw,sh,o and o[1]or (sw-D.panel_size[1])/2,o and o[2]or (sh-D.panel_size[2])/2
 end
-function View:_render_move()return Move.render(self)end
-function View:_move_input(input,x,y)return Move.input(self,input,x,y)end
+-- a fault on the Move screen is said once and leaves Move for the page under it, as a page's fault is said once
+function View:_move_broke(err)
+ pcall(Move.leave,self);self.io_move=nil
+ if D.once(self,"move|"..tostring(err))then mod:error("I/O Move: %s",tostring(err))end
+ return self:_refresh()
+end
+function View:_render_move()local ok,err=pcall(Move.render,self);if not ok then return self:_move_broke(err)end end
+function View:_move_input(input,x,y)local ok,err=pcall(Move.input,self,input,x,y);if not ok then return self:_move_broke(err)end end
 function View:_crumbs(cv)
  local list
  if self.page=="settings"then
@@ -558,29 +621,32 @@ function View:_options(popup,x,y,w,options,pick,lit_v)
  end
 end
 -- allow_all gives the page an All Patches entry, kept apart from the patch the other pages use; a page whose figures count every difficulty shows Difficulty dimmed at N/A;
--- private gives Match History its Private entry, every private game and SoloPlay match, with a Difficulty of its own
+-- private gives Match History its Private entry, every private game and SoloPlay match, with a Difficulty of its own, and its counts of every match it lists;
+-- s.ldiff is a Difficulty picked there that only partly recorded matches have, so the other pages keep theirs
 function View:_scope(base,popup,m,allow_all,no_diff,private)
  local s=self.scope;local runs=function(n)n=n or 0;return n..(n==1 and " Run"or " Runs")end
  -- what is picked is kept, so the pages open on it next time
  local function keep()if mod.set then mod:set("io_last_scope",{mode=s.mode,diff=s.diff,patch=s.patch,all_patches=s.all_patches,latest=m.patches[#m.patches]})end end
  -- the runs counted are the Patch picked's, every patch's only on All Patches
- local every=allow_all and s.all_patches;local counts,total=m.mode_counts,m.mode_total;if not every then counts,total=m.patch_counts or {},m.patch_total end
+ local every=allow_all and s.all_patches;local l=private and m.listed or m;local counts,total=l.mode_counts,l.mode_total;if not every then counts,total=l.patch_counts or {},l.patch_total end
  local modes={};local pm=private and m.private;local on=pm and D.history_private(self);local mode_now=on and "private"or s.mode
  -- with Keep Private Games Separate off, Private is Match History's alone
  for _,mode in ipairs({"havoc","non-havoc","expedition","mortis","private"})do if mode~="private"or pm or not Private.on()then modes[#modes+1]={value=mode,current=mode_now,label=Overview.mode_names[mode],n=runs(mode=="private"and pm and (every and pm.count or pm.patch_count)or counts[mode])}end end
  self:_dropdown(base,popup,"mode",100,200,"Mode:",Overview.mode_names[mode_now]or DASH,modes,function(v)
-  s.pdiff="all";if v=="private"and pm and Private.on()then s.private=true else s.private=nil;s.mode=v;s.diff="all";keep()end end)
+  s.pdiff="all";s.ldiff=nil;if v=="private"and pm and Private.on()then s.private=true else s.private=nil;s.mode=v;s.diff="all";keep()end end)
  if no_diff then self:_dropdown(base,popup,"diff",310,290,"Difficulty:","N/A")else
-  local cur,list,n,all=s.diff,m.diffs,total,s.mode=="havoc"and "All Havoc"or "All"
+  local cur,list,n,all=private and s.ldiff or s.diff,l.diffs,total,s.mode=="havoc"and "All Havoc"or "All"
   if on then cur,list,n,all=s.pdiff or "all",pm.diffs,every and pm.count or pm.patch_count,"All"end
   local diffs={{value="all",current=cur,label=all,n=runs(n)}};local shown=all
   for _,d in ipairs(list)do diffs[#diffs+1]={value=d.value,current=cur,label=d.label,n=runs(every and d.count or d.patch_count),ind=true};if d.value==cur then shown=d.label end end
-  self:_dropdown(base,popup,"diff",310,290,"Difficulty:",shown,diffs,function(v)if on then s.pdiff=v else s.diff=v;keep()end end)
+  self:_dropdown(base,popup,"diff",310,290,"Difficulty:",shown,diffs,function(v)if on then s.pdiff=v;return end
+   local other=v~="all"and l~=m;if other then for _,d in ipairs(m.diffs)do if d.value==v then other=false end end end
+   if other then s.ldiff=v else s.ldiff=nil;s.diff=v;keep()end end)
  end
  local cur=every and "all"or s.patch;local patches={}
  if allow_all then patches[1]={value="all",current=cur,label="All Patches"}end
- for i=#m.patches,1,-1 do local p=m.patches[i];patches[#patches+1]={value=p,current=cur,label=Patch.display(p)..(p==m.current_patch and " (Current)"or "")}end
- self:_dropdown(base,popup,"patch",610,170,"Patch:",every and "All"or s.patch and Patch.display(s.patch)or DASH,patches,function(v)if v=="all"then s.all_patches=true else s.patch=v;if allow_all then s.all_patches=false end end;keep()end)
+ for i=#m.patches,1,-1 do local p=m.patches[i];patches[#patches+1]={value=p,current=cur,label=Patch.name(p)..(p==m.current_patch and " (Current)"or "")}end
+ self:_dropdown(base,popup,"patch",610,170,"Patch:",every and "All"or s.patch and Patch.name(s.patch)or DASH,patches,function(v)if v=="all"then s.all_patches=true else s.patch=v;if allow_all then s.all_patches=false end end;keep()end)
 end
 function View:_overview(cv,popup)
  local m=self.model
@@ -637,7 +703,7 @@ function View:_overview(cv,popup)
  card(L,y2,"Classes")
  local tx=L+25;local hy=y2+46;local rh=28;local fit=math.floor((CH-76)/rh)
  cv:text("Class",tx+10,hy,150,30,14,C.muted);cv:text("Games",tx+56,hy,192,30,14,C.muted,"right")
- cv:text("Win %",tx+147,hy,200,30,14,C.muted,"right");cv:text("Best Win Streak",tx+239,hy,300,30,14,C.muted,"right")
+ cv:text("Win Rate",tx+147,hy,200,30,14,C.muted,"right");cv:text("Best Win Streak",tx+239,hy,300,30,14,C.muted,"right")
  cv:rect(tx,hy+29,W-38,1,C.frame,true)
  for i,c in ipairs(m.classes)do if i>fit then break end;local ry=hy+30+(i-1)*rh
   self:_hit("base",tx,ry,W-38,rh,function()self.io_params=self.io_params or {};self.io_params.class=c.id;self.io_cls_tab=nil;self:_go("classes")end,{bg=C.row_h})
@@ -695,6 +761,15 @@ local function place(widget,hit)
   paint(s["glow"..k.."t"],x-k,y-k,w+2*k,1,c);paint(s["glow"..k.."b"],x-k,y+h+k-1,w+2*k,1,c);paint(s["glow"..k.."l"],x-k,y-k+1,1,h+2*k-2,c);paint(s["glow"..k.."r"],x+w+k-1,y-k+1,1,h+2*k-2,c)
  end end
 end
+-- What the hit under the pointer lights, drawn over the page on the page's own layer: built once when the pointer comes to it and let go when it leaves.
+function View:_light(hit)
+ local l=self._lit;if l and l.hit==hit or not l and not (hit and hit.lit)then return end
+ if l then self:_drop({l});self._lit=nil end
+ if hit and hit.lit then local cv=D.canvas();local ok,err=pcall(hit.lit,cv,hit)
+  if not ok then if D.once(self,"lit|"..tostring(err))then mod:error("I/O %s: %s",tostring(self.page),tostring(err))end;return end
+  local under,over=cv:widgets("io_lit",GROUPS[1][2]);self._lit={hit=hit,under=under,over=over}
+ end
+end
 function View:_pointer(x,y,t)
  local span=self.rail_span;local was=self.drawer
  -- no names while the cog talks, pinned or not; they stay open while it explains the pin
@@ -710,7 +785,13 @@ function View:_pointer(x,y,t)
  if was~=self.drawer then if self.drawer then self.drawer_t0=t;self.drawer_k=0 end;self:_render()end
  -- while the scroll bar or a slider is held nothing under the pointer lights up
  local held=self.io_bar_drag or self.io_slide;local hit=not held and self:_top(x,y)or nil;local pair
- local key=hit and hit.key;if key~=self.io_hkey then self.io_hkey=key;self:_render();hit=not held and self:_top(x,y)or nil end
+ -- a hit that lights itself (lit) is drawn over the page by _light, so moving on to one, along them or off one draws no page again
+ local key=hit and hit.key
+ if key~=self.io_hkey then local was_lit=self.io_hkey==nil or self._hlit;local now_lit=key==nil or hit.lit~=nil
+  self.io_hkey=key;self._hlit=key~=nil and hit.lit~=nil
+  if not (was_lit and now_lit)then self:_render();hit=not held and self:_top(x,y)or nil end
+ end
+ self:_light(hit)
  if hit and hit.rail and self.drawer then for _,h in ipairs(self.hits)do if h.rail==hit.rail and h.g~=hit.g then pair=h end end end
  local w=self._widgets_by_name;place(w.io_hover_a,hit);place(w.io_hover_b,pair)
  self:_tip_at(hit,x,y)
@@ -721,6 +802,7 @@ function View:_cursor(input)
  local scale=self._render_scale and 1/self._render_scale or RESOLUTION_LOOKUP and RESOLUTION_LOOKUP.inverse_scale or 1
  return cursor[1]*scale-origin[1],cursor[2]*scale-origin[2]
 end
+local function no_side()return false end
 local function side(name)if not Mouse then return false end;local ok,down=pcall(function()return Mouse.pressed(Mouse.button_index(name))end);return ok and down==true end
 -- the bound key, read straight off the keyboard or mouse: DMF reads a held key through the game's input, which the open panel takes, so the key could open the panel but not close it
 local MODS={ctrl={"left ctrl","right ctrl"},shift={"left shift","right shift"},alt={"left alt","right alt"}}
@@ -747,16 +829,19 @@ function View:_press(hit,y)
  local before=hit and hit.fn and self:_snap()
  -- a press on a tick box starts a drag that sets every box the pointer passes over the way this press set its own
  if hit and hit.paint then self.io_paint={v=not hit.state,y=y,page=self.page}end
- local k0=self:_inputs();local light=hit and hit.fn and hit.fn()
+ self._top_drawn=nil;local k0=self:_inputs();local light=hit and hit.fn and hit.fn()
+ local drawn=self._top_drawn;self._top_drawn=nil
  if before then self:_came_from(before)end
- if self.view_name and Managers.ui:view_active(self.view_name)then if light or self:_inputs()==k0 then self:_render()else self:_refresh()end end
+ if self.view_name and Managers.ui:view_active(self.view_name)then if light or self:_inputs()==k0 then if not drawn then self:_render()end else self:_refresh()end end
 end
 function View:update(dt,t,input)
- local pass_input,pass_draw=View.super.update(self,dt,t,input);self.now=t
+ local pass_input,pass_draw=View.super.update(self,dt,t,input);self.now=t;self._typing=self.io_modal~=nil and self.io_modal.typing==true or self.io_type~=nil
+ -- chat, or a popup or view over the panel, has the input: the keys and side buttons read straight off the devices are theirs too
+ local shut=D.chatting()or input~=nil and input.is_null_service~=nil and input:is_null_service()==true;self._shut=shut or nil;local side=shut and no_side or side
  -- the press that opened the panel is still down as it opens, so the key only closes it once it has been let go
  if not self.io_key_armed then self.io_key_armed=not bound_pressed(true)
- elseif self.view_name and not (self.io_modal and self.io_modal.typing)and not self.io_type and bound_pressed()then mod.io_key_closed=os.clock();Managers.ui:close_view(self.view_name,true);return pass_input,pass_draw end
- if self.io_move then local x,y=self:_cursor(input);if side("extra_1")then Move.commit(self);Move.leave(self);self:_refresh()else self:_move_input(input,x,y)end;self:_pointer(x,y,t);return pass_input,pass_draw end
+ elseif self.view_name and not shut and not (self.io_modal and self.io_modal.typing)and not self.io_type and bound_pressed()then mod.io_key_closed=os.clock();Managers.ui:close_view(self.view_name,true);return pass_input,pass_draw end
+ if self.io_move then local x,y=self:_cursor(input);if side("extra_1")then local ok,err=pcall(Move.commit,self);Move.leave(self);if ok then self:_refresh()else self:_move_broke(err)end else self:_move_input(input,x,y)end;self:_pointer(x,y,t);return pass_input,pass_draw end
  local intro=self.intro
  if intro then local ok,dirty=pcall(intro.tick,intro,self,t);if not ok then self:_intro_broken(dirty)elseif dirty then self:_render()end end
  if self.io_dirty then self.io_dirty=nil;self:_render()end
@@ -779,7 +864,14 @@ function View:update(dt,t,input)
   return pass_input,pass_draw
  end
  local taken=false
- if self.intro and pressed(input,"left_pressed")then local ok,r=pcall(self.intro.click,self.intro,self,x,y);if ok then taken=r==true else self:_intro_broken(r)end end
+ -- Skip is held, not clicked, and a press on it is never the intro's own click; let go early or moved off, it drains and reads Hold
+ local sk,shown=self._skip_t,self:_skip_shown()
+ local on=shown and x~=nil and x>=SKIP[1]and x<SKIP[1]+SKIP[3]and y>=SKIP[2]and y<SKIP[2]+SKIP[4];self._skip_on=on
+ if sk and not shown then self._skip_t=nil
+ elseif sk and (not on or not down(input,"left_hold"))then self._skip_t=nil;self._skip_off={t,math.min(1,(t-sk)/SKIP_HOLD)}
+ elseif sk and t-sk>=SKIP_HOLD then self:_skip_intro();taken=true
+ elseif on and pressed(input,"left_pressed")then self._skip_t=t;self._skip_off=nil;taken=true end
+ if not taken and self.intro and pressed(input,"left_pressed")then local ok,r=pcall(self.intro.click,self.intro,self,x,y);if ok then taken=r==true else self:_intro_broken(r)end end
  if taken then
  elseif pressed(input,"left_pressed")then
   -- Back and the scroll bar leave the way forward as it was
@@ -834,8 +926,9 @@ function View:update(dt,t,input)
  end
  local span=self.sheet_span
  local ok,wheel=pcall(input.get,input,"scroll_axis");local amount=ok and (type(wheel)=="number"and wheel or wheel and wheel[2])or 0
- -- over a closed dropdown the wheel changes its choice instead of scrolling the page
+ -- over a closed dropdown the wheel changes its choice instead of scrolling the page, unless the dropdown is on a sheet with more to scroll to
  local wh=amount~=0 and x and not self.dd and not self.io_bar_drag and not self.io_slide and self:_top(x,y)
+ if wh and wh.on_sheet and (self.scroll_max or 0)>0 then wh=nil end
  -- a pick by wheel is a step as a click is, and builds the model again only when it changed what that is built from
  if wh and wh.wheel then local before,k0=self:_snap(),self:_inputs()
   if wh.wheel(amount>0 and -1 or 1)then self.io_fwd=nil;self:_came_from(before);if self:_inputs()==k0 then self:_render()else self:_refresh()end end;amount=0 end
@@ -844,8 +937,8 @@ function View:update(dt,t,input)
    if new~=at then self.scroll[self.page]=new;self:_render()end end
  end
  self:_pointer(x,y,t)
- -- the names panel opens leftward out of the rail, as the mockup clips it
- if self.drawer and self.drawer_t0 and self.drawer_k~=1 then local k=math.min(1,(t-self.drawer_t0)/.16);self.drawer_k=1-(1-k)^3;self:_render()end
+ -- the names panel opens leftward out of the rail, as the mockup clips it; _draw_widgets cuts what is drawn to how far it has come
+ if self.drawer and self.drawer_t0 and self.drawer_k~=1 then local k=math.min(1,(t-self.drawer_t0)/.16);self.drawer_k=1-(1-k)^3 end
  return pass_input,pass_draw
 end
 function View:_draw_widgets(dt,t,input_service,ui_renderer,render_settings)
@@ -857,14 +950,15 @@ function View:_draw_widgets(dt,t,input_service,ui_renderer,render_settings)
  if s then k=math.min(1,s/.3);if k>=1 then self.swap_t0=nil end end
  if not self.swap_t0 and self.leaving then self:_drop(self.leaving);self.leaving=nil end
  local e=k<.5 and 4*k^3 or 1-(2-2*k)^3/2;local dir=self.swap_dir or 1
- local function put(wd,dy,a,dx)if wd then place_row(wd,dy);wd.alpha_multiplier=a;wd.offset[1]=dx or 0;UIWidget.draw(wd,ui_renderer)end end
+ local cx=self.drawer_k and self.drawer_k<1 and 16-292*self.drawer_k or nil
+ local function put(wd,dy,a,dx,edge)if wd then place_row(wd,dy,edge);wd.alpha_multiplier=a;wd.offset[1]=dx or 0;UIWidget.draw(wd,ui_renderer)end end
  -- a locked tab shakes its head when clicked
  local nope=self.io_nope;local n=nope and (t-nope[2])/.3
  if n and (n>=1 or n<0)then self.io_nope=nil;nope=nil end
  local shake=nope and (n<.25 and -16*n or n<.75 and -4+16*(n-.25)or 16*(1-n))or 0
  local function rows(list,dy)
   for _,r in ipairs(list or {})do local y=r.y+dy;local dx=nope and r.key==nope[1]and shake or 0
-   if y+r.h>TOP and y<BOTTOM then put(r.ru,dy,1,dx);put(r.ro,dy,1,dx);if self.drawer then put(r.du,dy,1);put(r.dov,dy,fade)end end
+   if y+r.h>TOP and y<BOTTOM then put(r.ru,dy,1,dx);put(r.ro,dy,1,dx);if self.drawer then put(r.du,dy,1,nil,cx);put(r.dov,dy,fade,nil,cx)end end
   end
  end
  rows(self.leaving,-dir*772*e);rows(self.rows,dir*772*(1-e))
@@ -890,11 +984,14 @@ function View:_draw_widgets(dt,t,input_service,ui_renderer,render_settings)
    f.offset[2]=r.y;f.alpha_multiplier=1-uk;UIWidget.draw(f,ui_renderer)end end
  end
  for _,layer in ipairs(self.layers)do
-  if layer.g=="drawer"and layer.over then layer.over.alpha_multiplier=fade end
+  if layer.g=="drawer"then wipe(layer.under,cx);wipe(layer.over,cx);if layer.over then layer.over.alpha_multiplier=fade end end
   if layer.g=="base"or layer.g=="rail"or layer.g=="drawer"and self.drawer or layer.g=="popup"and self.dd then
    if layer.under then UIWidget.draw(layer.under,ui_renderer)end
+   local lt=layer.g=="base"and self._lit
+   if lt and lt.under then UIWidget.draw(lt.under,ui_renderer)end
    for _,hover in ipairs({w.io_hover_a,w.io_hover_b})do if hover.visible and hover.io_group==layer.g and not (s and (layer.g=="rail"or layer.g=="drawer"))then hover.offset[3]=layer.z+10;UIWidget.draw(hover,ui_renderer)end end
    if layer.over then UIWidget.draw(layer.over,ui_renderer)end
+   if lt and lt.over then UIWidget.draw(lt.over,ui_renderer)end
   end
  end
  -- the hover tip sits over every layer, and a tip that fails to draw is dropped, never the page
@@ -903,6 +1000,7 @@ function View:_draw_widgets(dt,t,input_service,ui_renderer,render_settings)
   if not ok then tip.on=false;tip.broken=true;mod:error("I/O tip: %s",tostring(err))end
  end
  if self.intro then local ok,err=pcall(self.intro.draw,self.intro,self,ui_renderer);if not ok then self:_intro_broken(err)end end
+ if not self.io_modal and self:_skip_shown()then local ok,err=pcall(self._draw_skip,self,t,ui_renderer);if not ok then self:_intro_broken(err)end end
  local modal=self.io_modal;if modal then local ok,err=pcall(modal.draw,modal,self,ui_renderer);if not ok then if mod.info then mod:info("I/O popup: %s",tostring(err))end;self.io_modal=nil;pcall(modal.back,modal,self)end end
 end
 return View

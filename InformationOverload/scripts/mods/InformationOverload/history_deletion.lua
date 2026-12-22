@@ -2,7 +2,7 @@
 -- saved contributions. The source tracker is not changed until storage commits.
 local D={}
 -- id is one match's number or a list of them; each takes any other part of its own mission with it
-function D.prepare(R,H,data,id,policy,logs,legacy)
+function D.prepare(R,H,data,id,policy,logs,legacy,pause)
  local want={};for _,v in ipairs(type(id)=="table"and id or {id})do want[v]=true end
  local selected={}
  for _,run in ipairs(data.run_history or {})do if want[run.id]then selected[#selected+1]=run end end
@@ -20,7 +20,7 @@ function D.prepare(R,H,data,id,policy,logs,legacy)
  -- Patches with no saved matches exist only in the baseline, so their part of it is kept.
  local baseline=H.legacy(R,legacy)
  if logs then return source,baseline,removed end
- local rebuilt=H.rebuild(R,baseline,source,policy,true)
+ local rebuilt=H.rebuild(R,baseline,source,policy,true,pause)
  return rebuilt,baseline,removed
 end
 -- A match the player deletes is remembered by its Power DI session, an import's or its own mission's, so Delete Backups never lets the next
@@ -41,7 +41,8 @@ end
 -- so a later match given the same number is not caught; every part of a merged match by number alone, its time marked "*", as the parts'
 -- own start times are gone.
 -- Delete Backups keeps the list, as other mods' saves can still bring them back.
--- Its missions set keeps each one's map and result under "<set>/<number>", as "map|1" for a win, so an import tells a copy of it from another match.
+-- Its missions set keeps each one's map and result under "<set>/<number>", as "map|1" for a win, so an import tells a copy of it from another match, and its
+-- began set the true time each began, where it kept one, as its clock text reads otherwise once the PC's time zone changes.
 D.HISTORY_DELETED="history_deleted_v1"
 function D.forget(storage,set,before,after)
  local left,out,changed={},{},false;for _,run in ipairs(after and after.run_history or {})do left[run.id or 0]=true end
@@ -50,9 +51,11 @@ function D.forget(storage,set,before,after)
  out[set]=out[set]or {}
  for _,run in ipairs(before and before.run_history or {})do if run.id and not left[run.id]then
   local at=tostring(run.started_at)
-  for _,id in ipairs(run.merged_segment_ids or {})do if id~=run.id then out[set][tostring(id)]=out[set][tostring(id)]or "*"..at end end
+  local unix=type(run.started_unix)=="number"and run.started_unix or nil;if unix then out.began=out.began or {}end
+  for _,id in ipairs(run.merged_segment_ids or {})do if id~=run.id then if unix and not out[set][tostring(id)]then out.began[set.."/"..tostring(id)]=unix end;out[set][tostring(id)]=out[set][tostring(id)]or "*"..at end end
   out[set][tostring(run.id)]=(run.merged_segment_ids and #run.merged_segment_ids>1 and "*"or "")..at;changed=true
   local c=type(run.context)=="table"and run.context or {};out.missions=out.missions or {};out.missions[set.."/"..tostring(run.id)]=tostring(c.mission_name or "").."|"..(run.victory==true and 1 or 0)
+  if out.began then out.began[set.."/"..tostring(run.id)]=unix end
  end end
  if not changed then return function()end end
  storage:set(D.HISTORY_DELETED,out)

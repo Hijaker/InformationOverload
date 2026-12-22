@@ -94,7 +94,7 @@ local function scan(tracker,patch,mode,class)
    if top then best(r,"kills",run.kills,run);best(r,"damage",(useful(run)),run)
     for kind,n in pairs(run.kill_categories or {})do best(r.categories,kind,n,run)end
     if k then best(r,"clutch_episodes",k.episodes,run)end
-    if not run.victory then best(r,"failed_clutches_game",run.clutches and run.clutches.attempts,run)end
+    if not run.victory then best(r,"failed_clutches_game",run.clutches and (run.clutches.failed_stands or math.max(0,(run.clutches.attempts or 0)-(run.clutches.episodes or 0))),run)end
    end
   end
  end
@@ -134,9 +134,19 @@ function N.class_missions(tracker,patch,mode,class)
  end
  return copy
 end
+-- every class the scope's matches and saved overviews name: the game's own, then any other, as the unknown class of an import whose save names none
+local function classes_in(tracker,patch,mode)
+ local list,seen={},{};for _,class in ipairs(N.classes)do list[#list+1]=class;seen[class]=true end
+ local more={}
+ local function add(class)if type(class)=="string"and not seen[class]then seen[class]=true;more[#more+1]=class end end
+ for _,run in ipairs(tracker.data.run_history or {})do local c=run.context;if type(c)=="table"and (patch==nil or c.patch==patch)then add(c.class)end end
+ for p,modes in pairs(tracker.data.class_overview or {})do if (patch==nil or p==patch)and type(modes)=="table"and type(modes[mode])=="table"then for class in pairs(modes[mode])do add(class)end end end
+ table.sort(more);for _,class in ipairs(more)do list[#list+1]=class end
+ return list
+end
 function N.overall_missions(tracker,patch,mode)
  local result={games=0,wins=0,kills=0,damage=0,clutch_wins=0,clutch_episodes=0,failed_clutches_game=0,categories={}}
- for _,class in ipairs(N.classes)do local row=N.class_missions(tracker,patch,mode,class)
+ for _,class in ipairs(classes_in(tracker,patch,mode))do local row=N.class_missions(tracker,patch,mode,class)
   result.games=result.games+row.games;result.wins=result.wins+row.wins
   for _,key in ipairs({"kills","damage","clutch_episodes","failed_clutches_game","full_clutch_episodes","semi_clutch_episodes"})do result[key]=math.max(result[key]or 0,row[key]or 0)end
   for _,key in ipairs({"clutch_wins","full_clutch_wins","semi_clutch_wins"})do result[key]=(result[key]or 0)+(row[key]or 0)end
@@ -166,15 +176,25 @@ function N.mission_sources(tracker,patch,mode,stats,class)
  end end
  sources.win_value=best;return sources
 end
-function N.incident_outcome_summary(tracker,patch,mode,outcome)
+-- a match's Support rows, one a player as collector_support.lua keeps them, when someone else played it with you
+function N.shared_support(run)
+ local c,s=type(run)=="table"and run.context,type(run)=="table"and run.support
+ if type(s)~="table"or type(c)~="table"then return nil end
+ local n=0;for _,r in pairs(s)do if type(r)=="table"then n=n+1 end end
+ return n>1 and s or nil
+end
+-- carried takes in the bests a patch copied from its old one when it was made, set in that patch's matches
+function N.incident_outcome_summary(tracker,patch,mode,outcome,asked,carried)
+ local from=patch and {[patch]=true};if from and carried then for _,link in ipairs(N.carry_chain(tracker,patch,"non_damage"))do from[link[1]]=true end end
  local result={best={},sources={},record_runs={}}
- local credits;local function credit(id,name)credits=credits or tracker.record_credits(tracker.data.rows);local c=credits[id];return c and c[name]end
+ local credits;local function credit(id,name)credits=credits or tracker.record_credits(tracker.data.rows);local c=credits[id];c=c and c[name]
+  if asked then asked[#asked+1]={id,name,type(c)=="table"and c.class,type(c)=="table"and c.friend_name,c~=nil}end;return c end
  local order=tracker.reach_order
  local function record(id,value,run,source)
   if type(value)=="number"and value>(result.best[id]or 0)then result.best[id]=value;result.sources[id]=source or {class=run.context.class};result.record_runs[id]=run.id end
  end
  for _,run in ipairs(tracker.data.run_history or {})do local c=run.context
-  if N.counted(run)and (not patch or c.patch==patch)and (not mode or Private.mode(c)==mode)and ranked(run)and (not outcome or run.victory==(outcome=="win"))then
+  if N.counted(run)and (not from or from[c.patch])and (not mode or Private.mode(c)==mode)and ranked(run)and (not outcome or run.victory==(outcome=="win"))then
    local stats=tracker.incident_counts and tracker.incident_counts(run)or run.incidents or {}
    for _,field in ipairs({"downs","pounces","nets","mutant_charges","deaths","pickups","friendly_fire","lethal_kicks","murders","suicides"})do
     local own=field=="mutant_charges"and "mutant_charges_mission"or "personal_"..field.."_mission"
@@ -182,6 +202,16 @@ function N.incident_outcome_summary(tracker,patch,mode,outcome)
     record("team_"..field.."_mission",stats.team and stats.team[field],run)
     local name,who="teammate_"..field.."_mission",c.operative_identities
     for _,id in ipairs(order(stats.members,field,credit,who,run.id,name))do local p,identity=stats.members[id],who and who[id];record(name,p.counts and p.counts[field],run,{class=p.class,friend_name=identity and identity.friend_name})end
+   end
+   -- revives and saves, from the match's Support rows: yours, the best teammate's and the team's
+   local sup=N.shared_support(run)
+   if sup then local me,who,roster=tostring(c.character),c.operative_identities,c.operative_roster
+    for _,field in ipairs({"revives","saves"})do local name,team,mates="teammate_"..field.."_mission",0,{}
+     for id,r in pairs(sup)do local n=type(r)=="table"and tonumber(r[field])or 0;team=team+n;if tostring(id)~=me then mates[id]={[field]=n}end end
+     record("personal_"..field.."_mission",sup[me]and tonumber(sup[me][field]),run)
+     record("team_"..field.."_mission",team,run)
+     for _,id in ipairs(order(mates,field,credit,who,run.id,name))do local i=who and who[id]or roster and roster[id]or {};record(name,mates[id][field],run,{class=i.class,friend_name=i.friend_name})end
+    end
    end
    record("players_left_mission",run.players_left,run)
    for _,kind in ipairs({"total","real","weakened"})do local name="teammate_boss_"..kind.."_mission"
@@ -193,5 +223,21 @@ function N.incident_outcome_summary(tracker,patch,mode,outcome)
   end
  end
  return result
+end
+-- The same summary for a page that draws it again on every redraw: kept by the saved data until a match is saved, the counting rules, a friend's
+-- name or either switch that moves a match between modes changes. One built on a saved teammate record's name (asked) is kept only while the
+-- rows still name the same operatives, as a mission under way can retake a record. What it returns is shared: read it, never write to it.
+local KEPT=setmetatable({},{__mode="k"})
+function N.kept_incident_summary(tracker,patch,mode,outcome,carried)
+ local d=tracker.data;local h=d.run_history or {};local last=h[#h]
+ local stamp=table.concat({tostring(d.run_sequence),tostring(d.history_policy_revision),tostring(d.friend_tracking_revision),#(d.history_patch_carries or {}),#h,tostring(last and last.id),tostring(Private.on()),tostring(Imported.on())},":")
+ local per=KEPT[d];if not per or per.stamp~=stamp or per.rows~=d.rows or per.history~=d.run_history then per={stamp=stamp,rows=d.rows,history=d.run_history,by={}};KEPT[d]=per end
+ local key=tostring(patch)..":"..tostring(mode)..":"..tostring(outcome)..":"..tostring(carried==true);local e=per.by[key]
+ if e and #e.asked>0 then local credits=tracker.record_credits(d.rows)
+  for _,a in ipairs(e.asked)do local c=credits[a[1]];c=c and c[a[2]]
+   if (c~=nil)~=a[5]or (type(c)=="table"and c.class)~=a[3]or (type(c)=="table"and c.friend_name)~=a[4]then e=nil;break end end
+ end
+ if not e then e={asked={}};e.result=N.incident_outcome_summary(tracker,patch,mode,outcome,e.asked,carried);per.by[key]=e end
+ return e.result
 end
 return N

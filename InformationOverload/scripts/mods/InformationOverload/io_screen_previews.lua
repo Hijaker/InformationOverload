@@ -205,7 +205,7 @@ function DRAW.scoreboard()
   qt(p[1],cx+16,12,26,20,you and GOLD_HI or VALUE);qt(p[2],cx+16,38,20,15,MUTED,nil,F.medium)
   qt("Damage",cx+16,62,20,15,MUTED,nil,F.medium);qt(p[3],cx+16,82,46,40,n(p[3])==topd and GOLD or VALUE,nil,true)
   q(cx+16,134,198,5,TRACK);q(cx+16,134,198*p[4],5,you and GOLD or LABEL)
-  qt(math.floor(p[4]*100+.5).."% of the squad's damage",cx+16,144,20,15,MUTED,nil,F.medium)
+  qt(math.floor(p[4]*100+.5).."% of the team's damage",cx+16,144,20,15,MUTED,nil,F.medium)
   for _,y in ipairs({172,258,438})do q(cx+16,y,198,1,QRULE)end;q(cx+30,380,184,1,TRACK)
   for j,e in ipairs(QROWS)do local inset=e[3]=="in";local half=e[3]=="half"and 0 or e[3]=="half2"and 108 or nil
    local lx=cx+16+(inset and 14 or 0)+(half or 0);local lh=inset and 22 or 26;local v=p[5][j]
@@ -218,7 +218,7 @@ end
 local TK,TX,TY=346/700,16,14+(249-312*346/700)/2
 local Board
 P.TRACKER_EXAMPLE={title="Magistrati Oubliette · Damnation",full=true,best_clear=1450,kills=286,kills_best=417,
- cats={{"Melee Horde",142},{"Ranged Horde",96},{"Elite",28},{"Special",17},{"Boss",3}},streak=37,streak_best=61,health_streak=52,health_streak_best=88,downs=1,deaths=0}
+ cats={{"Melee Horde",142},{"Ranged Horde",96},{"Elites",28},{"Specials",17},{"Bosses",3}},streak=37,streak_best=61,health_streak=52,health_streak_best=88,downs=1,deaths=0}
 function DRAW.tracker()
  Board=Board or mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/scoreboard_draw")(mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/scoreboard"),D)
  local pen={}

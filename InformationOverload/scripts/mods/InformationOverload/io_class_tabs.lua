@@ -17,7 +17,7 @@ local function run(s,key)local r=s.record_runs and s.record_runs[key];return r o
 -- a best on All Patches names the patch it was set in
 function X.tag(v,p)return p and commas(v).." · "..K.patch_name(p)or commas(v)end
 local function run_patch(tracker,id,s,key)
- for _,r in ipairs(tracker.data.run_history or {})do if r.id==id then return r.context and r.context.patch end end
+ local r=Overview.run_by_id(tracker,id);if r then return r.context and r.context.patch end
  return s and s.sources[key]and s.sources[key].patch
 end
 -- every patch's events in one: a best the highest any patch holds, with that patch, a total added up
@@ -63,7 +63,13 @@ function X.pbb(tracker,patch,mode)
 end
 local prefix=Model.blo_prefix
 X.prefix=prefix
-local function blo_bucket(store,patch)local p=store and store.blo_global and store.blo_global[tostring(patch)];return p and p.base end
+-- shots fired with the melee talent's bonus up are kept apart as boosted, so the two are added; a streak runs on across both, as the melee
+-- bucket keeps it where the talent is picked
+local function blo_bucket(store,patch)
+ local p=store and store.blo_global and store.blo_global[tostring(patch)];local a,b=p and p.base,p and p.boosted;if not b then return a end
+ a=a or {};local counts={};for _,x in ipairs({a,b})do for n,v in pairs(x.prefix_counts or {})do counts[n]=(counts[n]or 0)+v end end
+ return {best=math.max(a.best or 0,b.best or 0,p.melee and p.melee.best or 0),shots=(a.shots or 0)+(b.shots or 0),procs=(a.procs or 0)+(b.procs or 0),prefix_counts=counts}
+end
 -- every patch's bucket in one: the best streak with the patch it was set in, the counts added up
 local function blo_merged(tracker,get)
  local m={best=0,shots=0,procs=0,prefix_counts={}};local any=false

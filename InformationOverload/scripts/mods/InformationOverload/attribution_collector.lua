@@ -25,10 +25,18 @@ return function(mod,api)
   local time=Managers.time
   if time and time.has_timer and time:has_timer("main")then return time:time("main")end
  end
+ -- a fault here is told once and reads as off, so the game's own function still runs
+ local told
+ local function off(err)
+  if not told then told=true;mod:error("Attribution on/off check: %s",tostring(err))end
+  return false
+ end
  function bridge.stage1_enabled()
-  local t=frame()
+  local timed,t=pcall(frame)
+  if not timed then return off(t)end
   if t~=nil and t==cached_at then return cached end
-  cached,cached_at=enabled(),t
+  local ok,on=pcall(enabled)
+  cached,cached_at=ok and on or not ok and off(on),t
   return cached
  end
  function bridge:error(...)return mod:error(...)end
@@ -42,6 +50,7 @@ return function(mod,api)
  -- Shared captures owned by the collectors (BLO chance, PBB reserve delta) forward here; attribution adds no second hook.
  mod.io_attribution_lucky=function(action)runtime.lucky_check(action)end
  mod.io_attribution_ammo_returned=function(unit,amount)runtime.ammo_returned(unit,amount)end
+ mod.io_attribution_ability=function(name)runtime.ability_used(name)end
  local adapter=load("hooks")(bridge,probe)
  local update=adapter.update
  adapter.update=function(...)runtime.enable(probe.enabled());return update(...)end

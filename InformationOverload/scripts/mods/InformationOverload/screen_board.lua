@@ -6,8 +6,7 @@ return function(mod,api,collectors)
   {key="board_briefing_downs",label="What Downs You Here",help="What has downed you on that map, in the briefing.",kind="toggle",default=true},
   {key="board_briefing_mates",label="Won Here With",help="The teammates you have won that map with, in the briefing.",kind="toggle",default=true},
  }}
- local defaults={};for _,r in ipairs(M.rows)do defaults[r.key]=r.default end
- local function row(key)local v=mod:get(key);if v==nil then return defaults[key]end;return v==true end
+ local row=mod:io_dofile(base.."screen_parts").rows(mod,M.rows)
  local opts,opts_at={},-1
  -- the switches are read twice a second at most
  local function options()
@@ -19,12 +18,12 @@ return function(mod,api,collectors)
   return opts
  end
  -- the briefing: the history read once per change, each map laid out once per hovered tile, drawn over the details column
- local Brief,Renderer,ALIGN
+ local Brief,Renderer,ALIGN;local Private=mod:io_dofile(base.."private_games")
  local idx,idx_key
  local function laid(key,bd,o,renderer)
   local tracker=api.dashboard_tracker();local data=tracker and tracker.data;if not data then return nil end
   local d=mod.io_display_options and mod.io_display_options()or {};local basis=d.boss_map_timing and "boss"or "victory"
-  local k=tostring(data.run_sequence)..":"..tostring(data.history_policy_revision)..":"..#(data.run_history or {})..":"..basis..":"..tostring(mod.io_times_revision)
+  local k=tostring(data.run_sequence)..":"..tostring(data.history_policy_revision)..":"..#(data.run_history or {})..":"..basis..":"..tostring(mod.io_times_revision)..":"..tostring(Private.on())
   Brief=Brief or mod:io_dofile(base.."board_briefing")
   if not idx or idx_key~=k or idx.data~=data then idx={data=data,index=Brief.index(tracker),maps={},ops={}};idx_key=k end
   local m=idx.maps[key];if m==nil then m=Brief.map(idx.index,key,basis)or false;idx.maps[key]=m end

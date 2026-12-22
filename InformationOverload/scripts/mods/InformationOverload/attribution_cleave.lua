@@ -102,11 +102,12 @@ return function(observer,engine,maths,own,active,mod,native_budgets)
  observer:wrap('ActionSweep','_current_max_hit_mass',function(func,action,component,...)
   if not contact or contact.action~=action then return func(action,component,...)end
   local result=pack(func(action,component,...));local c=contact;local s=states[action]
-  if c and c.action==action and s then
+  -- what is read after the game's call is contained, so a patch that reshapes it costs the reading and never the swing
+  if c and c.action==action and s then safe('max hit mass',function()
    c.live=result[1];local profile=component.special_active_at_start and s.special or s.normal
    local budget=s.budgets[profile]
    if budget and budget.live==c.live then c.limits=budget.limits;c.mass_keys=budget.mass_keys end
-  end
+  end)end
   return unpack(result,1,result.n)
  end)
  observer:wrap(HitMass,'target_hit_mass',function(func,attacker,target,weak,critical,kind,...)

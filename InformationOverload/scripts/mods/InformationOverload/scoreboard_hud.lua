@@ -64,19 +64,21 @@ return function(mod,collectors,api)
   if not deps then deps=S.deps(mod,function(m)return api.dashboard_tracker().incident_counts(m)end)end
   return deps
  end
+ -- a loading screen loads them ahead of the mission's first HUD frame; true when this call did
+ function SB.preload(always)if deps or not (always or on())then return false end;load();return true end
  -- the squad's sums are rebuilt twice a second at most, the bests once a mission, a finished mission's once and again when the server's time arrives
  local cache,model,model_m,model_at,warm_m,final,final_m,final_backend,final_opts,final_team,final_party={},nil,nil,-1,nil,nil,nil,nil,nil,nil,nil
  local function source(m,team,party,finished,exclude,backend)
-  local o=mod.io_display_options and mod.io_display_options()or {}
-  return {m=m,tracker=api.dashboard_tracker(),team=team,party=party,basis=basis(),overkill=o.includes_overkill==true,cache=cache,final=finished,exclude=exclude,backend=backend}
+  return {m=m,tracker=api.dashboard_tracker(),team=team,party=party,basis=basis(),cache=cache,final=finished,exclude=exclude,backend=backend,origin=collectors.clock_origin and collectors:clock_origin(m)}
  end
  local function release()last,final,final_m,final_opts,final_team,final_party,model,model_m,warm_m,cache.mission=nil,nil,nil,nil,nil,nil,nil,nil,nil,nil end
  function SB.end_closed()release()end
  -- the squad's damage and kill tables the end screen's scoreboard was built from, for the End Screen card
  -- kept when the model failed after they were read, so a merged rejoin's card still holds its whole run
  function SB.final_tables(f)if final_m==f.m and final_team then return final_team,final_party end end
- local broken
- local function fail(err)if not broken then mod:error("I/O scoreboard: %s",tostring(err))end;broken=true end
+ -- a fault is told once and stops the overlays for the mission it came in, its end screen too; the next mission tries again
+ local broken,broken_m
+ local function fail(err)if not broken then mod:error("I/O scoreboard: %s",tostring(err));broken_m=api.tracker().mission or last and last.m end;broken=true end
  -- a model that fails is told once and stops the overlays, and its callers, Move among them, get no scoreboard rather than the error
  local function made(ok,v)if ok then return v end;fail(v)end
  function SB.live()
@@ -93,14 +95,14 @@ return function(mod,collectors,api)
   -- its saved run first, which the server's time may be read from; a SoloPlay tracker reads the same saved history
   local ok,run=pcall(SB.saved_run,f);if not ok then fail(run);return nil end
   -- built again when the run is saved after the end screen first drew, as well as when the server's time or the options change
-  local backend=server_timed(f);local o=mod.io_display_options and mod.io_display_options()or {};local opts=basis()..":"..tostring(o.includes_overkill==true)..":"..tostring(run and run.id)
+  local backend=server_timed(f);local opts=basis()..":"..tostring(run and run.id)
   if final_m~=f.m or final_backend~=backend or final_opts~=opts then
    -- a rejoin merged through the Mourningstar is read from its saved run, the only place that holds the part before the rejoin
    final_team,final_party=nil,nil
    final=made(pcall(function()local team,party=collectors:live_squad(f.m)
     local whole=run and run.merged_segment_ids and run or f.m;if whole~=f.m then team,party=load().Team.from_run(run),run.party_records end
     final_team,final_party=team,party
-    local src=source(whole,team,party,true,run and run.id or nil,backend);src.saved=whole~=f.m
+    local src=source(whole,team,party,true,run and run.id or nil,backend);src.saved=whole~=f.m;src.origin=src.origin or collectors.clock_origin and collectors:clock_origin(f.m)
     return S.model(src,load())end));final_m,final_backend,final_opts=f.m,backend,opts
   end
   if not final then return nil end
@@ -114,7 +116,7 @@ return function(mod,collectors,api)
   local ok2,set=pcall(require,"scripts/ui/hud/elements/cutscene_overlay/hud_element_cutscene_overlay_settings")
   local a=ok2 and type(set)=="table"and set.aspect_ratio or 2.35;return math.max(0,(sh-sw/a)/2)
  end
- -- Live Stats shows the scoreboard's own rows, so its members and Includes Overkill match; both overlays keep off the cutscene bars
+ -- Live Stats shows the scoreboard's own rows, so its members match; both overlays keep off the cutscene bars
  Small.squad=function()local sb=SB.live();return sb and sb.squad end
  Small.bars=bars
  function pen:rect(x,y,w,h,c,layer)Renderer.draw_rect(self.r,Vector3(x,y+self.oy,self.z+(layer or 0)),Vector2(w,h),c)end
@@ -168,12 +170,12 @@ return function(mod,collectors,api)
   pen.r,pen.z,pen.k,pen.oy=renderer,z,k,0
   -- while a cutscene plays the squad keeps between its black bars and the Tracker Panel is not drawn
   if not fin and not esc then pen.oy=bars(sw,sh);sh=sh-2*pen.oy;if pen.oy>0 then tm_too=false end end
-  local extra=S.extra(o,layout);local w,h=S.size("squad",layout,math.max(1,#sb.squad),extra);local x,y,f,wx,hy
+  local extra=S.extra(o,layout);local w,h=S.size("squad",layout,math.max(1,#sb.squad),extra,S.page(SB.state));local x,y,f,wx,hy
   if fin then x,y,f,wx,hy=S.end_place(at,sw,sh,w,h,layout,extra)end
   if tm_too and not esc and not fin then local tx,ty,tf,_,_,tfx,tfy=S.tab_slot(sw,sh,get);W.tab(pen,tx,ty,sb.tm,seconds,tf,icons(tab or el),tfx,tfy)
   elseif tm_too and fin then
    -- on the end screen as wide as the squad under it
-   local tw,th=math.max(S.TM[1],w*f*wx),S.TM[2];local tx,ty=S.end_tm_place(sw,x,y,w*f*wx,tw,th);W.tm(pen,tx,ty,sb.tm,seconds,tw)
+   local tw,th=math.max(S.TM[1],w*f*wx),S.TM[2];local tx,ty=S.end_tm_place(sw,x,y,w*f*wx,tw,th,sh,squad_too and #sb.squad>0 and h*f*hy or nil);W.tm(pen,tx,ty,sb.tm,seconds,tw)
   elseif tm_too then local ew,eh=S.esc_size(get,sw,sh);local tx,ty=S.place("tm_esc",get,sw,sh,ew,eh);W.esc_tm(pen,tx,ty,sb.tm,seconds,get,sw,sh)end
   if squad_too and #sb.squad>0 then
    if not fin then local b=tab and below(tab,sw,sh);if tab then seen={m=api.tracker().mission,sw=sw,sh=sh,b=b or nil}end;x,y,f,wx,hy=S.squad_place(get,sw,sh,w,h,b,extra)end
@@ -217,6 +219,7 @@ return function(mod,collectors,api)
   local ui=Managers.ui;if not ui then return end
   local spectator=ui._spectator_hud;if hud~=(ui._hud or spectator)then return end
   local m=api.tracker().mission
+  if broken and m and m~=broken_m then broken=nil end
   -- the clock is kept each frame, since it stops counting once the mission is over
   if live_mission()then if not last or last.m~=m then last={m=m,tracker=api.tracker()}end;last.seconds=collectors:timer_seconds()or last.seconds;last.tracked=collectors:tracked_seconds()or last.tracked
   elseif last and api.in_hub()then release()end

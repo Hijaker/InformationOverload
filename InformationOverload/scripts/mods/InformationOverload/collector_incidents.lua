@@ -6,7 +6,8 @@ return function(mod, api, C, initial)
     local Timeline,timeline=initial.Timeline,initial.timeline
     local BossIdentity=initial.BossIdentity
     local PsykerEligibility,SocialNames=initial.PsykerEligibility,initial.SocialNames
-    local Barrels,barrel_tracking,DepartureTracking,EnemyCatalog,Grouping
+    -- Hazards names damage the game sends with no one behind it for what it comes from
+    local Barrels,barrel_tracking,DepartureTracking,EnemyCatalog,Grouping,Hazards
     local FieldImprovisation,Roster,ClutchTracking,hyper_register
     local last_dodge
     local control_states,pickup_done,pickup_helpers={},{},{}
@@ -17,7 +18,17 @@ return function(mod, api, C, initial)
     local RECOVERED={walking=true,jumping=true,falling=true,dodging=true,sliding=true,sprinting=true,idle=true}
     local AIRBORNE={falling=true,ledge_hanging_falling=true,catapulted=true}
     -- a specialist holding someone when they go down or die is an assist, unless it is the cause itself
+    -- the holder is the breed the game names as disabling them, an armoured or mutator hound among the hounds; the list names it when that
+    -- cannot be read
     local HOLDERS={pounced="chaos_hound",netted="renegade_netgunner",mutant_charged="cultist_mutant"}
+    local holders={}
+    local function holder_of(unit)
+        local ok,name=pcall(function()
+            local data=extension(unit,"unit_data_system");local disabled=data and data:read_component("disabled_character_state")
+            local by=disabled and field(disabled,"disabling_unit");local b=by and breed(by);return b and b.name
+        end)
+        return ok and type(name)=="string"and name or nil
+    end
     -- a Daemonhost takes a down or death alone when it downed or killed outright, or when its Warp Grab (the warp_grabbed state,
     -- then the daemonhost_grab instakill) executed someone already down
     local warp_grabs={}
@@ -30,13 +41,8 @@ return function(mod, api, C, initial)
     local blast_profiles={barrel_explosion=true,barrel_explosion_close=true,fire_barrel_explosion=true,fire_barrel_explosion_close=true,
         poxwalker_explosion=true,poxwalker_explosion_close=true,poxwalker_explosion_mild=true,poxwalker_explosion_close_mild=true}
     local barrel_profiles={barrel_explosion=true,barrel_explosion_close=true,fire_barrel_explosion=true,fire_barrel_explosion_close=true,liquid_area_fire_burning_barrel=true}
-    local environment_sources,fatal_hits={},{}
-    -- damage the game sends with no one behind it: fire and gas an enemy left, gone or not, and the Spillway Prophet's warp lightning and Upheaval and a
-    -- Trapper's net, named for the enemy they come from
-    local unowned={grenadier_liquid_fire_burning="fire",renegade_flamer_liquid_fire_burning="fire",cultist_flamer_liquid_fire_burning="fire",liquid_area_fire_burning="fire",
-        burning="fire",horde_flame_impact="fire",flamer_implosion="fire",cultist_grenadier_gas="gas",toxic_gas="gas",toxic_gas_mutator="gas",
-        toxin_variant_3="renegade_wizard",renegade_wizard_z_catapult="renegade_wizard",netted_tick="renegade_netgunner"}
-    local HAZARD={fire={enemy="fire",label="Fire"},gas={enemy="toxic_gas",label="Toxic Gas"}}
+    local environment_sources,fatal_hits,assumed_falls,fallen={},{},{},{}
+    local HAZARD={fire={enemy="fire",label="Fire"},gas={enemy="toxic_gas",label="Toxic Gas"},lightning={enemy="lightning",label="Lightning"},timer={enemy="expedition_timer",label="Expedition Timer"}}
     local sample_cache={players=setmetatable({},{__mode="k"}),tick=0,next_refresh=0}
     local barrel_report
 
@@ -90,8 +96,8 @@ return function(mod, api, C, initial)
     end
     local function explosion_outcome(unit,state)
         local victim=member(unit);local source=victim and recent_explosions[victim]
-        if not source or source.counted or source.deadline<C.clock then return end
-        -- a blast counts only when it downed or killed, seen within a second of it
+        if not source or source.counted or not source.caused and source.deadline<C.clock then return end
+        -- a blast counts only when it downed or killed, seen within a second of it; one that downed still counts however long the bleed-out takes
         if source.fatal and INCAPACITATED[state] and C.clock-source.at<=1 then source.caused=true end
         if not source.caused then return end
         if source.self and INCAPACITATED[state] then
@@ -122,7 +128,7 @@ return function(mod, api, C, initial)
         local grab=state=="dead"and warp_grabs[id]
         if grab then api.tracker():lethality_sole(id,{enemy=grab,label=EnemyCatalog.name(grab),group="boss"});return end
         local first=sources[1];if first and daemonhost(first.enemy)then api.tracker():lethality_sole(id,{enemy=first.enemy,label=first.label,group="boss"});return end
-        local held=control_transitions[id];local holder=held and C.clock-held.at<=2 and HOLDERS[held.previous]
+        local held=control_transitions[id];local holder=held and C.clock-held.at<=2 and HOLDERS[held.previous]and (held.holder or HOLDERS[held.previous])
         if holder then api.tracker():lethality_assist(id,{enemy=holder,label=EnemyCatalog.name(holder),group="special"})end
     end
     -- the game reports the hit that downs or kills a few frames after the down itself, so a cause that comes that soon names a down or death still
@@ -147,6 +153,14 @@ return function(mod, api, C, initial)
             if not id then return "unowned"end
         end
     end
+    -- a death in mid-air with no report yet was taken for a fall; the killing hit's report, a few frames later, takes that back
+    local function not_a_fall(m,victim)
+        local a=assumed_falls[victim];if not a then return end;assumed_falls[victim]=nil
+        if C.clock-a.at>.25 then return end
+        if a.hit then a.hit.failed=nil end
+        if a.source and environment_sources[victim]==a.source then environment_sources[victim]=nil;api.tracker():lethality_not(victim,"falls")end
+    end
+    local function expedition()local gm=Managers.state and Managers.state.game_mode;local ok,mode=pcall(function()return gm:game_mode_name()end);return ok and mode=="expedition"end
     local function combat_report(data)
         if not api.enabled() or type(data)~="table" then return end
         local target,attacker=data.attacked_unit,data.attacking_unit
@@ -162,6 +176,7 @@ return function(mod, api, C, initial)
         local fatal=data.attack_result=="knock_down" or data.attack_result=="died"
         local fall=fall_kind(name,tostring(data.damage_type or ""),victim,id,fatal)
         local landed=data.attack_result=="toughness_absorbed" or data.attack_result=="toughness_absorbed_melee" or data.attack_result=="toughness_broken"
+        if fatal and not fall then fatal_hits[victim]=C.clock;not_a_fall(m,victim)elseif fall then assumed_falls[victim]=nil end
         if b and b.breed_type=="minion" and (type(amount)=="number" and amount>0 or fatal or landed) then
             if fatal then fatal_hits[victim]=C.clock end
             if daemonhost(b.name)and name=="daemonhost_grab"then warp_grabs[victim]=b.name end
@@ -174,7 +189,7 @@ return function(mod, api, C, initial)
                 if saved then
                  local attack=data.attack_type
                  if saved.group~="boss"and saved.group~="elite"then saved.attack_type=(attack=="melee"or attack=="ranged")and attack or nil end
-                 saved.subgroup=Grouping.classify(enemy,saved.group,b.ranged,saved.attack_type)
+                 saved.subgroup=Grouping.classify(enemy,saved.group,b.ranged,saved.attack_type,b.tags and b.tags.horde and true or false)
                  saved.attack_inferred=saved.group=="normal"and (enemy=="cultist_assault"or enemy=="renegade_assault"or enemy=="renegade_rifleman")and not saved.attack_type or nil
                 end
             end
@@ -184,9 +199,11 @@ return function(mod, api, C, initial)
             incap_sources[victim]=id and id~=victim and not blast_profiles[name] and not barrel_profiles[name] and {enemy="teammate",label="Teammate",group="environment",deadline=C.clock+10} or nil
         end
         if barrel_profiles[name] then environment_sources[victim]={enemy="barrels",label="Barrels",deadline=C.clock+10} end
-        local from=not b and not id and unowned[name]
+        local from=not b and not id and Hazards.source(name)
         -- the Prophet's lightning shares its damage with the flies of an Expedition
-        if from and name=="toxin_variant_3"then local gm=Managers.state and Managers.state.game_mode;local ok,mode=pcall(function()return gm:game_mode_name()end);if ok and mode=="expedition"then from=nil end end
+        if from and name=="toxin_variant_3"and expedition()then from=nil end
+        -- an Expedition past its timer corrupts everyone with a Grimoire's damage
+        if name=="grimoire_tick"and not b and not id and data.attack_type=="buff"and expedition()then from="timer"end
         -- fire or gas that downs, or lands as the down is seen, is the cause; a knock_down a buff survives leaves it only a moment
         if from and HAZARD[from] and (fatal or (landed or type(amount)=="number"and amount>0)and just_down(victim))then local h=HAZARD[from];environment_sources[victim]={enemy=h.enemy,label=h.label,deadline=C.clock+2}
         elseif from and not HAZARD[from] and (fatal or landed or type(amount)=="number"and amount>0) then local previous=incap_sources[victim]
@@ -244,6 +261,14 @@ return function(mod, api, C, initial)
         if existing and existing.deadline>C.clock and existing.actor~=actor then pickup_helpers[key]={ambiguous=true,deadline=C.clock+4};return end
         pickup_helpers[key]={actor=actor,deadline=C.clock+4}
     end
+    -- every bot has the same body, so a bot is told by its player, numbered past any the match kept from before a reload
+    local bot_keys,bot_count=setmetatable({},{__mode="k"}),0
+    local function bot_key(m,player)
+        local key=bot_keys[player];if key then return key end
+        local used;repeat bot_count=bot_count+1;key="bot"..bot_count;used=m and m.bot_pickup_events and m.bot_pickup_events[key]
+            for _,c in ipairs(m and m.bot_candidates or {})do if c.bot==key then used=true end end until not used
+        bot_keys[player]=key;return key
+    end
     local function pickup(target,actor,from)
         local m=api.tracker().mission;if not m then return end
         local key=member(target);if not key then return end
@@ -253,7 +278,7 @@ return function(mod, api, C, initial)
           m.clutch_bot_recovered=m.clutch_bot_recovered or {};m.clutch_bot_recovered[key]=true
           local done=pickup_done[key];if not done then api.tracker():incident("pickup",false,nil);done={from_state=pickup_state};pickup_done[key]=done end
           if not done.credited then api.tracker():credit_bot_pickup();done.credited=true;api.tracker():lethality_recovered(key)end
-          if not done.bot_observed then done.bot_observed=true;DepartureTracking.observe_bot_pickup(m,tostring(actor));api.tracker().dirty=true end
+          if not done.bot_observed then done.bot_observed=true;DepartureTracking.observe_bot_pickup(m,bot_key(m,owner));api.tracker().dirty=true end
           api.save()
           return
          end
@@ -272,28 +297,36 @@ return function(mod, api, C, initial)
         if not m then return end
         local id,class,personal=member(unit);if not id then return end;local previous=control_states[id]
         if previous==state then return end
+        -- down or dead since last on their feet, whatever they pass through between: a Warp Grab, or a new body after a rejoin
+        local was=fallen[id]
+        -- leaving clears what was seen, so on the way back the match's own open entry says it
+        if not was and previous==nil and not RECOVERED[state]then local e=m.lethality_active and m.lethality_active[id];e=e and m.lethality_events and m.lethality_events[e]
+         if e then was=e.outcome=="down"and "knocked_down"or state~="knocked_down"and "dead"or nil end end
+        fallen[id]=INCAPACITATED[state]and (state=="knocked_down"and was~="dead"and "knocked_down"or "dead")or not RECOVERED[state]and was or nil
         if state=="catapulted"then
          local source=incap_sources[id];local cause=previous=="mutant_charged"and "Mutant"or previous=="grabbed"and "Chaos Spawn"or source and source.enemy=="chaos_spawn"and "Chaos Spawn"
          if cause then DepartureTracking.hit(m,id,C.clock,cause)end
         end
-        control_states[id]=state;control_transitions[id]={previous=previous,at=C.clock}
+        control_transitions[id]={previous=previous,at=C.clock,holder=HOLDERS[previous]and holders[id]or nil}
+        control_states[id]=state;holders[id]=HOLDERS[state]and holder_of(unit)or nil
         if previous=="warp_grabbed"and state~="dead"then warp_grabs[id]=nil end
         if state=="warp_grabbed"then warp_grabs[id]=warp_grabs[id]or "chaos_daemonhost"end
-        if (INCAPACITATED[previous] or previous==nil and m.lethality_active and m.lethality_active[id]) and RECOVERED[state] then recent_explosions[id]=nil;incap_sources[id]=nil;environment_sources[id]=nil;warp_grabs[id]=nil;api.tracker():lethality_recovered(id) end
+        if (was or previous==nil and m.lethality_active and m.lethality_active[id]) and RECOVERED[state] then recent_explosions[id]=nil;incap_sources[id]=nil;environment_sources[id]=nil;warp_grabs[id]=nil;api.tracker():lethality_recovered(id) end
         if DOWNED[state]then pickup_done[id]=nil;pickup_helpers[id]=nil;if m.clutch_bot_recovered then m.clutch_bot_recovered[id]=nil end end
         local event=state_events[state]
-        -- A player first found already down or dead, on a late join or rejoin, was not seen going down.
-        local seen=previous~=nil or m.full or from_hook
+        -- A player first found already down or dead, on a late join or rejoin, was not seen going down,
+        -- nor was a captive with no down or death seen first: theirs came before this part of the match.
+        local seen=(previous~=nil or m.full or from_hook)and (was~=nil or state~="hogtied")
         explosion_outcome(unit,state)
         -- Dying straight out of a fall is a kill volume, which sends no attack report, unless an enemy's hit just killed.
         if state=="dead" and AIRBORNE[previous] and not (fatal_hits[id] and C.clock-fatal_hits[id]<=1) then
-            if not (environment_sources[id] and environment_sources[id].deadline>=C.clock) then environment_sources[id]={enemy="falls",label="Falls",deadline=C.clock+10} end
-            DepartureTracking.fall_death(m,id,C.clock)
+            local source;if not (environment_sources[id] and environment_sources[id].deadline>=C.clock) then source={enemy="falls",label="Falls",deadline=C.clock+10};environment_sources[id]=source end
+            assumed_falls[id]={at=C.clock,source=source,hit=DepartureTracking.fall_death(m,id,C.clock)}
         end
-        -- the game enters hogtied only on a respawn, after the death's cause was saved
-        if (state=="knocked_down" or state=="dead") and seen then enemy_incapacitation(unit,state) end
+        -- the game enters hogtied only on a respawn: after a death whose cause was saved, or, left while down and rejoined, as the death itself
+        if (state=="knocked_down" or state=="dead" or state=="hogtied" and was~="dead") and seen then enemy_incapacitation(unit,state=="hogtied"and "dead"or state) end
         if INCAPACITATED[state] and not INCAPACITATED[previous] then lethal_kick(unit) end
-        if event and event~=state_events[previous] and seen then
+        if event and event~=state_events[previous] and seen and not (was and (event=="knocked_down" or event=="died" and was=="dead")) then
             if personal and event~="died" then api.tracker():survival_event(event) end
             if personal and (event=="knocked_down" or event=="died") then local data,t=timeline();if data then Timeline.reset(data,t,event)end;api.tracker():reset_kill_run(m.context) end
             api.tracker():incident(event,personal,not personal and id or nil,class)
@@ -307,6 +340,9 @@ return function(mod, api, C, initial)
     end
     -- a player whose body is gone after dying stays dead until they come back
     local function unseen(person)local last=control_states[person];return (last=="dead"or last=="hogtied")and last or "unknown"end
+    local bot_states=setmetatable({},{__mode="k"})
+    -- with the player's own connection gone the game drops everyone else at once, before the mission is over: nobody has left but the player
+    local function disconnected()local c=Managers.connection;return c and c.is_client and c.is_host and not c:is_client()and not c:is_host()end
     local function refresh_controls()
         local clutch_states,clutch_owner={},nil
         local departure_people,departure_bots={},{}
@@ -337,17 +373,26 @@ return function(mod, api, C, initial)
               local steam_id,steam_name=SocialNames.steam_identity(player)
               departure_people[key]={account_id=account,steam_id=steam_id,steam_name=steam_name,key=key,id=person,name=profile and profile.name or "Operative",class=class,personal=player==me or unit~=nil and unit==local_unit(),state=state_name}
              end
-            elseif unit then departure_bots[tostring(unit)]=true end
+            else
+             -- a bot fights and revives, so it counts for who is left, never as the one clutching; its body gone after dying, it stays dead
+             local name=state and field(state,"state_name")
+             if name then bot_states[player]=name else name=bot_states[player];if name~="dead"and name~="hogtied"then name=nil end end
+             if name then clutch_states["bot:"..tostring(player)]=name end
+             departure_bots[bot_key(mission,player)]=true
+            end
             if unit and state then observe_control(unit,field(state,"state_name"),false) end
         end
-        Roster.sample(api.tracker(),Managers.player and Managers.player:players(),local_unit(),SocialNames)
+        -- a clock that cannot be read keeps no time, and the rest of the sample still runs
+        local timed,at=pcall(mission_time)
+        local gone=disconnected()
+        if not gone then Roster.sample(api.tracker(),Managers.player and Managers.player:players(),local_unit(),SocialNames,timed and at or nil,me)end
         if DepartureTracking.restore_self(api.tracker(),departure_people)then api.save(true)end
-        DepartureTracking.sample(api.tracker().mission,departure_people,departure_bots,C.clock)
+        if not gone then DepartureTracking.sample(api.tracker().mission,departure_people,departure_bots,C.clock,timed and at or nil)end
         ClutchTracking.sample(api.tracker().mission,clutch_states,clutch_owner)
         local active=api.tracker().mission
         if active then active.operative_clutches=active.operative_clutches or {}
          for key,p in pairs(departure_people)do if p.account_id or p.steam_id then
-          local row=active.operative_clutches[key]or {clutches={episodes=0,seen=false}};active.operative_clutches[key]=row
+          local row=active.operative_clutches[key]or {clutches={episodes=0,seen=false,failed_stands=0}};active.operative_clutches[key]=row
           row.character_id=p.id;row.account_id=p.account_id;row.steam_id=p.steam_id;row.steam_name=p.steam_name;row.class=p.class;row.personal=p.personal;row.name=p.name
           if p.personal then row.clutches=active.clutches else local sample={context=active.context,clutches=row.clutches,clutch_bot_recovered=active.clutch_bot_recovered};ClutchTracking.sample(sample,clutch_states,p.id);row.clutches=sample.clutches end
          end end
@@ -374,6 +419,11 @@ return function(mod, api, C, initial)
             sample_cache.mission=m;sample_cache.next_refresh=C.clock+1;refresh_controls()
         elseif m then m.last_observed_clock=C.clock end
     end
+    -- the mission was lost: each stand still open is closed, the player's own once though their row shares it
+    local function lost(m)
+        ClutchTracking.lost(m.clutches,control_states[member(local_unit())or 0])
+        for _,row in pairs(m.operative_clutches or {})do if row.clutches~=m.clutches then ClutchTracking.lost(row.clutches,control_states[row.character_id])end end
+    end
     local function survival(unit,event)
         if event~="peril_detonated" or not api.enabled() then return end
         if not api.tracker().mission and not live_context() then return end
@@ -396,6 +446,7 @@ return function(mod, api, C, initial)
         DepartureTracking=deps.DepartureTracking
         EnemyCatalog=deps.EnemyCatalog
         Grouping=deps.Grouping
+        Hazards=deps.Hazards
     end
     local function bind_controls(deps)
         FieldImprovisation=deps.FieldImprovisation
@@ -410,8 +461,8 @@ return function(mod, api, C, initial)
         last_dodge=nil
     end
     local function reset_transients()
-        environment_sources,fatal_hits,warp_grabs={},{},{}
-        control_states,pickup_done,pickup_helpers={},{},{};recent_kicks,recent_explosions,control_transitions,incap_sources,psyker_detonation_times={},{},{},{},{}
+        environment_sources,fatal_hits,warp_grabs,assumed_falls,fallen={},{},{},{},{}
+        control_states,pickup_done,pickup_helpers,holders={},{},{},{};bot_states=setmetatable({},{__mode="k"});recent_kicks,recent_explosions,control_transitions,incap_sources,psyker_detonation_times={},{},{},{},{}
     end
     local function reset_sampling()
         sample_cache.mission=nil;sample_cache.next_refresh=0;sample_cache.players=setmetatable({},{__mode="k"})
@@ -432,6 +483,7 @@ return function(mod, api, C, initial)
         bind_combat=bind_combat,
         bind_controls=bind_controls,
         control_state=control_state,
+        lost=lost,
         reset_dodge=reset_dodge,
         reset_transients=reset_transients,
         reset_sampling=reset_sampling,

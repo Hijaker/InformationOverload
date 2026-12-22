@@ -334,14 +334,14 @@ local function killsBlock(K,M,G,sel)
  local tx,tw,N=x+108,g.w-230,#rows
  local last=g.mkY-g.gap;local step=N>1 and min(g.step,(last-g.rows0)/(N-1)) or 0
  local top=1
- for _,r in ipairs(rows)do top=max(top,r[2])end
+ for _,r in ipairs(rows)do top=max(top,r[2]or 0)end
  for i,r in ipairs(rows)do
   local cy=g.rows0+(i-1)*step
   T(K,{s=r[1],font=F.pm,size=Z(17),fill=C.body,bx=x,bw=tx-x-8,y=cy+Z(17)*.35,key="kills row"})
   rect(K,tx,cy-4,tw,8,C.frame,.55,true)
   local hasAvg=avg and r[3]~=nil
-  local m,kk=hasAvg and max(r[2],r[3],1e-9) or top,hasAvg and .87 or 1
-  if r[2]>0 then rect(K,tx,cy-5,max(1,tw*kk*r[2]/m),10,C.body,1,true)end
+  local m,kk=hasAvg and max(r[2]or 0,r[3],1e-9) or top,hasAvg and .87 or 1
+  if (r[2]or 0)>0 then rect(K,tx,cy-5,max(1,tw*kk*r[2]/m),10,C.body,1,true)end
   if hasAvg then local ax=tx+tw*kk*r[3]/m;rect(K,ax-2,cy-11,4,22,C.ground,1,true);rect(K,ax-1,cy-10,2,20,C.value,1,true)end
   T(K,{s=commas(r[2]),font=F.mm,size=Z(22),fill=C.value,align="end",bx=tx+tw+9,bw=R-tx-tw-9,y=cy+Z(22)*.36,policy="num",key="kills value"})
  end
@@ -359,7 +359,7 @@ local function armourBlock(K,M,G,sel)
  local op,g=M.squad[sel],G.armour;local x=g.x;local R=x+g.w
  Tn(K,"Damage By Armour",F.mm,Z(22),C.value,x,g.y)
  local rows=op.armour
- if #rows==0 then Tn(K,"No Damage Recorded",F.pm,Z(16),C.dim,x,g.rows0+7);return end
+ if #rows==0 then Tn(K,op.dmg==nil and "Not Recorded"or "No Damage Recorded",F.pm,Z(16),C.dim,x,g.rows0+7);return end
  local barX,barW,pctR,N=x+128,g.w-333,R-126,#rows
  local first=rows[1][2];if first==0 then first=1 end
  -- out of all the useful damage, as the split below is, since only the top armour types are listed
@@ -394,7 +394,7 @@ local function avgRow(l,v,mean,pct,flip)
  return {l=l,text=commas(v),off=off,good=off>=0 or delta=="Same",delta=delta,v=v,mean=mean}
 end
 E.avgRow=avgRow
-local function disabledOf(o)return o.disabled.pounces+o.disabled.nets+o.disabled.mutant end
+local function disabledOf(o)return o.disabled and o.disabled.pounces+o.disabled.nets+o.disabled.mutant end
 local function squadAvg(M,sel)
  local op=M.squad[sel]
  local fields={{"Damage",function(o)return o.dmg end,true},{"Kills",function(o)return o.kills end,true},{"Boss Damage",function(o)return o.boss end,true},
@@ -404,18 +404,25 @@ local function squadAvg(M,sel)
   -- a figure the match never kept is left out, and so is the row when it is the operative's own
   local v,sum,c=f[2](op),0,0
   for _,o in ipairs(M.squad)do local x=f[2](o);if type(x)=="number"then sum,c=sum+x,c+1 end end
-  if type(v)=="number"then out[#out+1]=avgRow(f[1],v,sum/c,f[3],not f[3])end
+  if type(v)=="number"then local a=avgRow(f[1],v,sum/c,f[3],not f[3]);a.get=f[2];out[#out+1]=a end
  end
  return out
 end
--- damage and kills a minute against your earlier matches' rate, worked out a match at a time (a teammate's against the squad's mean over this
--- mission's am minutes)
-local function rateRows(M,rows,am)
- local mins=M.secs/60
+-- the seconds an operative's figures a minute are over: their own time in the mission, 0 when it is not known; the mission's on a card
+-- made before each operative had one
+local function rateSecs(M,o)local s=o and o.rate_secs;if s==nil then s=M.rate_secs or M.secs end;return s or 0 end
+-- damage and kills a minute against your earlier matches' rate, worked out a match at a time; with op, an operative's against the mean
+-- of the squad's, each over their own time in the mission, those whose time is not known left out
+local function rateRows(M,rows,op)
+ local mins=rateSecs(M,op)/60
  if not (mins>0)then return rows end
  local out={}
  for i,r in ipairs(rows)do
-  local mr=r.rate;if mr==nil and am and am>0 and isfin(r.mean)then mr=r.mean/am end
+  local mr=r.rate
+  if mr==nil and op and r.get then local sum,c=0,0
+   for _,o in ipairs(M.squad)do local x,s=r.get(o),rateSecs(M,o);if type(x)=="number"and s>0 then sum,c=sum+x*60/s,c+1 end end
+   if c>0 then mr=sum/c end
+  end
   if (r.l=="Damage" or r.l=="Kills") and isfin(r.v) and isfin(mr)then
    out[i]=merge(avgRow(r.l,r.v/mins,mr,true,false),{text=r.l=="Kills" and string.format("%.1f",r.v/mins) or commas(r.v/mins)})
   else out[i]=r end
@@ -449,10 +456,10 @@ local function avgBlock(K,M,G,sel)
   K.hot[#K.hot+1]={id="avgswitch",x=sx-4,y=g.y-22,w=lw+24,h=30}
   tw=cx+10-g.x
  else tw=Tn(K,"Against Squad Average",F.mm,Z(22),C.value,g.x,g.y).tw end
- local rates=M.secs>0 and (not you or M.avg.n>0)
+ local rs=M.rate_secs or M.secs;local rates=rs>0 and (not you or M.avg.n>0)
  local rows=you and M.avg.rows or squadAvg(M,sel)
  if rates then
-  local rr=rateRows(M,rows,not you and M.secs/60 or nil);local out={}
+  local rr=rateRows(M,rows,not you and M.squad[sel]or nil);local out={}
   for i,r in ipairs(rows)do out[#out+1]=r;if rr[i]~=r then out[#out+1]=merge(rr[i],{l=r.l.." Per Min"})end end
   rows=out
  end
@@ -475,6 +482,8 @@ local function avgBlock(K,M,G,sel)
 end
 
 -- Downs and deaths on two lanes (the clock off)
+-- what the times are drawn over: the match's length unless the model gives another
+local function spanOf(M)return M.span or M.secs end
 local function hasT(e)return isfin(e.t)end
 local function evTimes(e)if e.outcome=="down_to_death" and isfin(e.diedT)then return {e.t,e.diedT}end;return {e.t}end
 local function died(e)return e.outcome~="down"end
@@ -490,11 +499,13 @@ local function ddGeo(M,G,sel)
  local function laneOf(e)return (single or e.who==sel) and 1 or 2 end
  local timed,cnt,seen={},{0,0},{0,0}
  for li=1,2 do
-  local all=M.secs>0
+  local all=true
   for _,e in ipairs(M.events)do if laneOf(e)==li then cnt[li]=cnt[li]+1;if not hasT(e)then all=false end end end
-  timed[li]=all
+  timed[li]=all and cnt[li]>0
  end
- local function X(t)return LX+6+(LW-12)*max(0,min(1,t/M.secs))end
+ -- a match with no length is drawn to its last event
+ local span=spanOf(M);if span<=0 then for _,e in ipairs(M.events)do if hasT(e)then local ts=evTimes(e);span=max(span,ts[#ts])end end end
+ local function X(t)return LX+6+(LW-12)*(span>0 and max(0,min(1,t/span))or 0)end
  local xs={}
  for i,e in ipairs(M.events)do
   local li=laneOf(e)
@@ -511,23 +522,35 @@ local function legend(K,R,y)
  ring(K,R-dw-26-ow-11,y-5.5,5)
  return R-dw-26-ow-18
 end
+-- the operative's own count of downs or deaths, or the others' together; nil when none of them has one
+local function counted(M,sel,li,f)
+ if li==1 then return M.squad[sel][f]end
+ local n;for i,o in ipairs(M.squad)do if i~=sel and o[f]then n=(n or 0)+o[f]end end;return n
+end
 local function ddBlock(K,M,G,sel)
  local g=G.dd;local x=g.x;local R,op,you=x+g.w,M.squad[sel],sel==ME
- Tn(K,"Downs And Deaths",F.mm,Z(22),C.value,x,g.y)
- legend(K,R,g.y)
+ local ddt=Tn(K,"Downs And Deaths",F.mm,Z(22),C.value,x,g.y)
+ local lgx,cl=legend(K,R,g.y),op.clutch_line;local cx=ddt.tx+ddt.tw+24
+ if cl then T(K,{s=cl,font=F.pm,size=Z(15),fill=C.dgold,bx=cx,bw=lgx-24-cx,y=g.y,policy="player",key="clutch line"})end
  local dg=ddGeo(M,G,sel);local LX,LW,lane,cw=dg.LX,dg.LW,dg.lane,dg.cw
  local mine,others={},{}
  for i,e in ipairs(M.events)do if dg.laneOf(e)==1 then mine[#mine+1]=i else others[#others+1]=i end end
  T(K,{s=dg.l1,font=F.pb,size=Z(16),fill=C.body,bx=x,bw=cw,y=lane[1]-3,policy=you and "label" or "player",syn=not you and op.name.syn,key="lane 1"})
  if not dg.single then Tn(K,dg.l2,F.pb,Z(16),C.dim,x,lane[2]-3)end
+ local says={}
  for li,es in ipairs(dg.single and {mine} or {mine,others})do
   local dn,dd=0,0
   for _,i in ipairs(es)do local e=M.events[i];if e.outcome=="down"then dn=dn+1 end;if died(e)then dd=dd+1 end end
+  -- a match with no events kept still has its counts; one its save never held is a dash
+  local d2,x2=counted(M,sel,li,"downs"),counted(M,sel,li,"deaths")
+  dn,dd=(d2 or dn>0)and max(dn,d2 or 0)or DASH,(x2 or dd>0)and max(dd,x2 or 0)or DASH
+  if #es==0 then says[li]=((d2 or 0)>0 or (x2 or 0)>0)and "Unknown Cause"or not (d2 and x2)and "Not Recorded"or nil end
   run(K,{{icon="ring",r=5,dy=6.5},{s=tostring(dn),font=F.mm,size=Z(18),fill=C.value,gap=4,policy="num"},
    {icon="dot",r=5,dy=6.5,gap=11},{s=tostring(dd),font=F.mm,size=Z(18),fill=C.rust,gap=4,policy="num"}},x,lane[li]+21,x+cw)
  end
  for _,ly in ipairs(lane)do rect(K,LX,ly,LW,1,C.frame,.7)end
- if #M.events==0 then Tn(K,"No Downs Or Deaths",F.pm,Z(15),C.dim,LX+8,lane[1]+(dg.single and -14 or 31))end
+ if #M.events==0 and not next(says)then Tn(K,"No Downs Or Deaths",F.pm,Z(15),C.dim,LX+8,lane[1]+(dg.single and -14 or 31))end
+ for li,s in pairs(says)do Tn(K,s,F.pm,Z(15),C.dim,LX+8,lane[li]-14)end
  for i,e in ipairs(M.events)do
   local li=dg.laneOf(e);local cy,r,xs=lane[li]+.5,li==2 and 5 or 6,dg.xs[i]
   if #xs==2 then rect(K,xs[1],cy-1.5,xs[2]-xs[1],3,C.rust,.8,true);circle(K,xs[2],cy,r,C.rust);ring(K,xs[1],cy,r)
@@ -560,7 +583,7 @@ local function ddBlock(K,M,G,sel)
   end
  end
  if #M.events>0 and not dg.timed[1] and not dg.timed[2]then Tn(K,"In Order, No Times Saved",F.pm,Z(14),C.dim,LX,g.times)
- elseif M.secs>0 then Tn(K,"0:00",F.pm,Z(14),C.dim,LX,g.times);Tn(K,clock(M.secs),F.pm,Z(14),C.dim,R,g.times,"end","num")end
+ elseif spanOf(M)>0 then Tn(K,"0:00",F.pm,Z(14),C.dim,LX,g.times);Tn(K,clock(spanOf(M)),F.pm,Z(14),C.dim,R,g.times,"end","num")end
  return dg
 end
 
@@ -758,9 +781,9 @@ E.clockScale,E.niceStep,E.kfmt=clockScale,niceStep,kfmt
 -- 220 high on 16:9's card; a taller panel gives what it gains to the two bands
 local function clockGeo(G,M)
  local c=G.clk;local x0,x1,row,bandTop=c.x+66,c.x+c.w-24,c.y+60,c.y+70
- local s=c.h==220 and 1 or (c.h-106)/114;local dh,kh=84*s,30*s
+ local s,span=c.h==220 and 1 or (c.h-106)/114,spanOf(M);local dh,kh=84*s,30*s
  return {x0=x0,x1=x1,row=row,bandTop=bandTop,dh=dh,kh=kh,ax=bandTop+dh,timeY=s==1 and c.y+206 or bandTop+dh+kh+22,ty=c.y+32,
-  X=function(t)return x0+(x1-x0)*max(0,min(1,t/M.secs))end,nmin=ceil(M.secs/60-1e-9)}
+  X=function(t)return x0+(x1-x0)*max(0,min(1,t/span))end,nmin=ceil(span/60-1e-9)}
 end
 local function clockStrip(K,M,G,sel)
  local c,op,you,cg,sc=G.clk,M.squad[sel],sel==ME,clockGeo(G,M),clockScale(M,sel)
@@ -775,11 +798,13 @@ local function clockStrip(K,M,G,sel)
  local lg=legend(K,cg.x1,ty)
  local dn,dd=0,0
  for _,e in ipairs(M.events)do if e.who==sel then if e.outcome=="down"then dn=dn+1 end;if died(e)then dd=dd+1 end end end
- run(K,{{s=you and "You" or op.name.s,font=F.pm,size=Z(15),fill=C.dim,flex=not you,policy=you and "label" or "player",syn=not you and op.name.syn,key="clock who"},
+ local cl=op.clutch_line
+ local parts={{s=you and "You" or op.name.s,font=F.pm,size=Z(15),fill=C.dim,flex=not you,gap=cl and 24 or 0,policy=you and "label" or "player",syn=not you and op.name.syn,key="clock who"},
   {icon="ring",r=5,gap=8},{s=tostring(dn),font=F.mm,size=Z(18),fill=C.value,gap=4,policy="num"},
-  {icon="dot",r=5,gap=10},{s=tostring(dd),font=F.mm,size=Z(18),fill=C.rust,gap=4,policy="num"}},
-  max(lead.right+32,c.x+round(c.w*.58)),ty,lg-18,"end")
- local x0,x1,ax,dh,kh,X=cg.x0,cg.x1,cg.ax,cg.dh,cg.kh,cg.X;local PW=x1-x0
+  {icon="dot",r=5,gap=10},{s=tostring(dd),font=F.mm,size=Z(18),fill=C.rust,gap=4,policy="num"}}
+ if cl then table.insert(parts,1,{s=cl,font=F.pm,size=Z(15),fill=C.dgold,key="clutch line"})end
+ run(K,parts,max(lead.right+32,c.x+round(c.w*.58)),ty,lg-18,"end")
+ local x0,x1,ax,dh,kh,X=cg.x0,cg.x1,cg.ax,cg.dh,cg.kh,cg.X;local PW=x1-x0;local span=spanOf(M)
  for i=1,3 do
   local y=ax-dh*i/3
   rect(K,x0,y,PW,1,C.frame,.45)
@@ -791,7 +816,7 @@ local function clockStrip(K,M,G,sel)
  -- markers sit inside the minutes, so their hits go in ahead of them to win the hover
  local h0,ne=#K.hot,0
  for k=0,n-1 do
-  local a,b=X(k*60),X(min(M.secs,(k+1)*60));local bw=max(1.5,b-a-gap)
+  local a,b=X(k*60),X(min(span,(k+1)*60));local bw=max(1.5,b-a-gap)
   K.mins[k+1]=#K.ops+1
   local dv,kv=op.minutes.dmg[k+1] or 0,op.minutes.kills[k+1] or 0
   local h=dh*min(1,dv/sc.dmax);if h>0 then rect(K,a+gap/2,ax-h,bw,h,C.sgold,1,true)end
@@ -800,10 +825,10 @@ local function clockStrip(K,M,G,sel)
  end
  rect(K,x0,ax,PW,1,C.edge)
  -- the clock's times, the end's in full; one that would run into the end's is left out
- local endS=clock(M.secs);local endW=W(endS,Z(15),F.mm)
- local stepT=M.secs>900 and 300 or 120
+ local endS=clock(span);local endW=W(endS,Z(15),F.mm)
+ local stepT=span>900 and 300 or 120
  local t=0
- while t<M.secs do
+ while t<span do
   local s=clock(t);local w=W(s,Z(14),F.pm);local a=t==0 and X(t) or X(t)-w/2
   if not (a+w+12>x1-endW)then
    rect(K,X(t),ax+kh,1,6,C.edge,1,true)
@@ -952,8 +977,11 @@ local function plates(K,M,G,sel)
   local cw=W(op.cls,Z(13),F.pm)
   T(K,{s=op.name.s,font=F.pb,size=Z(16),fill=op.own and C.ownname or C.name,bx=x0+14,bw=PW-28-cw-12,y=TY+23+shift,policy="player",syn=op.name.syn,key="plate name"})
   Tn(K,op.cls,F.pm,Z(13),C.dim,x0+PW-14,TY+23+shift,"end","game",{key="plate class"})
-  rect(K,x0+14,dy+11,PW-28,6,C.frame,.6,true)
-  rect(K,x0+14,dy+11,(PW-28)*min(1,op.share or 0),6,op.own and C.sgold or C.body,1,true)
+  -- Health Lost beside the share bar, which gives it room; a match that never kept it keeps the bar whole
+  local hlv=op.hp_lost~=nil and commas(op.hp_lost)or nil;local bw=hlv and PW-28-W("Health Lost",Z(14),F.pm)-8-W(hlv,Z(16),F.mm)-14 or PW-28
+  rect(K,x0+14,dy+11,bw,6,C.frame,.6,true)
+  rect(K,x0+14,dy+11,bw*min(1,op.share or 0),6,op.own and C.sgold or C.body,1,true)
+  if hlv then run(K,{{s="Health Lost",font=F.pm,size=Z(14),fill=C.dim},{s=hlv,font=F.mm,size=Z(16),fill=C.value,gap=8,policy="num",key="plate health lost"}},x0+14+bw+14,dy+19,x0+PW-14,"end")end
   local gy=dy+40;local lx=x0+12
   for c=0,cols-1 do
    local vr=lx+plan.widths[c+1]
@@ -976,7 +1004,7 @@ local function readout(K,M,G,sel,hover,anchor)
  K.lay=10
  local lines={}
  if hover.kind=="minute"then
-  local op,k=M.squad[sel],hover.i-1;local a,b=k*60,min(M.secs,(k+1)*60)
+  local op,k=M.squad[sel],hover.i-1;local a,b=k*60,min(spanOf(M),(k+1)*60)
   lines[#lines+1]={{s=clock(a).." To "..clock(b),font=F.mm,size=Z(16),fill=C.dgold,policy="num"}}
   lines[#lines+1]={{s="Useful Damage",font=F.pm,size=Z(15),fill=C.dim},{s=commas(op.minutes.dmg[k+1] or 0),font=F.mm,size=Z(18),fill=C.value,gap=8,policy="num"}}
   lines[#lines+1]={{s="Kills",font=F.pm,size=Z(15),fill=C.dim},{s=commas(op.minutes.kills[k+1] or 0),font=F.mm,size=Z(18),fill=C.value,gap=8,policy="num"}}
@@ -1025,7 +1053,7 @@ local function readout(K,M,G,sel,hover,anchor)
 end
 -- where a readout points: the minute's bar top, or the marker, with every marker piled within 9 of it on its lane
 local function anchorOf(M,G,sel,hv,dd,cg)
- if hv.kind=="minute" and cg then local a,b=cg.X((hv.i-1)*60),cg.X(min(M.secs,(hv.i-1)*60+60));return {x=(a+b)/2,y=cg.bandTop}end
+ if hv.kind=="minute" and cg then local a,b=cg.X((hv.i-1)*60),cg.X(min(spanOf(M),(hv.i-1)*60+60));return {x=(a+b)/2,y=cg.bandTop}end
  local e=M.events[hv.i];local cluster={}
  if not e then return nil end
  if cg and hasT(e)then
@@ -1077,7 +1105,7 @@ function E.hover(L,M,opts)
  local at=hv.kind=="minute" and cg and g.mins[hv.i] or #b+1
  for j=1,at-1 do ops[j]=b[j]end
  if at<=#b then
-  local a,c=cg.X((hv.i-1)*60),cg.X(min(M.secs,hv.i*60))
+  local a,c=cg.X((hv.i-1)*60),cg.X(min(spanOf(M),hv.i*60))
   rect(K,a,cg.bandTop-4,c-a,cg.dh+cg.kh+8,C.value,.07)
   local n=#ops;for j=at,#b do n=n+1;ops[n]=b[j]end
  end

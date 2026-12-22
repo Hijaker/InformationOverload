@@ -51,13 +51,25 @@ K.install=function(mod,api,C,Timeline,timeline,local_unit)
             return done(func(health,...))
         end)
     end
+    -- Corruption raises the normal counter too where that sat lower: up to the corruption now held, the rise is corruption's.
+    -- A host sets the damage first and the corruption after it, so what the damage rose from waits here for the corruption.
+    local rose=setmetatable({},{__mode="k"})
     local function squad_health_changed(support,health,before)
-        -- The normal counter still holds the hit that caused a down on a replicated update.
-        local loss=health._damage-before
+        -- The normal counter still holds the hit that caused a down on a replicated update, and the wound a down takes is no corruption.
+        local from=health._is_knocked_down and before or math.max(before,health._permanent_damage or 0)
+        local loss=health._damage-from
+        rose[health]=loss>0 and from or nil
         if loss>0 then support.health_lost(health._unit,loss)end
+    end
+    local function corrupted(support,health)
+        local from=rose[health];if not from then return end
+        rose[health]=nil
+        local part=not health._is_knocked_down and math.min(health._damage,health._permanent_damage or 0)-from or 0
+        if part>0 then support.health_lost(health._unit,-part)end
     end
     local health_hook_failed=false
     local function health_contained(ok,value,extra)
+        if not ok and mod.io_collector_fault then mod.io_collector_fault("health")end
         if not ok and not health_hook_failed then health_hook_failed=true;mod:error("I/O collector health: %s",tostring(value))end
         if ok then return value,extra end
     end
@@ -66,14 +78,15 @@ K.install=function(mod,api,C,Timeline,timeline,local_unit)
         local husk=spec[2]=="fixed_update"
         mod:hook(spec[1],spec[2],function(func,health,...)
             local damage,permanent=health_contained(pcall(health_snapshot,health))
-            local support=measures_hp and C.support
+            local support=C.support
             local before
-            if support and setting~=health then
+            if support and measures_hp and setting~=health then
                 before=health_contained(pcall(standing_damage,health,husk))
             end
             local result=func(health,...)
             health_contained(pcall(health_changed,health,damage,permanent))
-            if before then health_contained(pcall(squad_health_changed,support,health,before))end
+            if before then health_contained(pcall(squad_health_changed,support,health,before))
+            elseif support and not measures_hp then health_contained(pcall(corrupted,support,health))end
             return result
         end)
     end

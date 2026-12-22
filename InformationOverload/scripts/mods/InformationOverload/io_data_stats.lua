@@ -9,6 +9,7 @@ local Warm=mod:io_dofile(base.."warm_parts")
 local Times=mod:io_dofile(base.."mission_times")
 local H=mod:io_dofile(base.."history_presentation")
 local Team=mod:io_dofile(base.."team_damage")
+local Stamp=mod:io_dofile(base.."stamp_dates")
 local C,rgba,DASH=D.c,D.rgba,Overview.dash
 local K={dash=DASH,class_names=Overview.class_names,mode_names=Overview.mode_names,mode_of=Private.mode}
 K.c={bar=rgba(112,128,101),bar_h=rgba(142,160,128),win=rgba(221,183,99),loss=rgba(205,120,96),mate1=rgba(84,96,78),mate2=rgba(62,72,58),
@@ -27,11 +28,12 @@ function K.plural(n,a,b)return n.." "..(n==1 and a or b or a.."s")end
 function K.dm(day)if not day then return DASH end;return day:sub(9,10).."/"..day:sub(6,7)end
 function K.dmy(day)if not day then return DASH end;return day:sub(9,10).."/"..day:sub(6,7).."/"..day:sub(1,4)end
 function K.date(run)return run.started_at and H.timestamp(run.started_at)or DASH end
-function K.mmss(s)local m=math.floor(s/60);return string.format("%d:%02d",m,math.floor(s-m*60))end
-function K.nice(max,n)
+K.mmss=Times.clock
+-- whole: a count of things, so no step between whole numbers
+function K.nice(max,n,whole)
  if not (max>0)then max=1 end
  local raw=max/(n or 4);local mag=10^math.floor(math.log10(raw));local q=raw/mag
- local step=(q<=1 and 1 or q<=2 and 2 or q<=2.5 and 2.5 or q<=5 and 5 or 10)*mag
+ local step=(q<=1 and 1 or q<=2 and 2 or q<=2.5 and not (whole and mag<=1)and 2.5 or q<=5 and 5 or 10)*mag
  local top=math.ceil(max/step-1e-9)*step;local ticks={}
  for i=0,math.floor(top/step+1e-9)do ticks[#ticks+1]=i*step end
  return top,ticks
@@ -41,7 +43,20 @@ local function civil(day)local y,m,d=day:match("^(%d+)%-(%d+)%-(%d+)");y,m,d=ton
 local function uncivil(z)local era=math.floor(z/146097);local doe=z-era*146097;local yoe=math.floor((doe-math.floor(doe/1460)+math.floor(doe/36524)-math.floor(doe/146096))/365)
  local y=yoe+era*400;local doy=doe-(365*yoe+math.floor(yoe/4)-math.floor(yoe/100));local mp=math.floor((5*doy+2)/153);local d=doy-math.floor((153*mp+2)/5)+1;local m=mp<10 and mp+3 or mp-9
  if m<=2 then y=y+1 end;return string.format("%04d-%02d-%02d",y,m,d)end
-function K.days(first,last)local out={};if not first or not last then return out end;for z=civil(first),civil(last)do out[#out+1]=uncivil(z)end;return out end
+-- every day from first to last, or every week from its Monday, or every month, whichever first gives no more than most: the unit, each one's
+-- key and label, a year in it where the span crosses one, and the key a day falls under
+function K.spans(first,last,most)
+ if not first or not last then return "Day",{},function()end end
+ local a,b=civil(first),civil(last);local out={};local years=first:sub(1,4)~=last:sub(1,4)
+ local function monday(z)return z-(z-5)%7 end
+ local function dated(z)local d=uncivil(z);out[#out+1]={key=d,label=years and K.dmy(d)or K.dm(d)}end
+ if b-a<most then for z=a,b do dated(z)end;return "Day",out,function(d)return d end end
+ if (monday(b)-monday(a))/7<most then for z=monday(a),b,7 do dated(z)end;return "Week",out,function(d)return uncivil(monday(civil(d)))end end
+ local y,m=tonumber(first:sub(1,4)),tonumber(first:sub(6,7))
+ while true do local key=string.format("%04d-%02d",y,m);if key>last:sub(1,7)then break end
+  local _,name=Stamp.ymd(key.."-01");out[#out+1]={key=key,label=(name or key).." "..y};m=m+1;if m>12 then y,m=y+1,1 end end
+ return "Month",out,function(d)return d:sub(1,7)end
+end
 -- the first and last dated day of some matches, as a match saved with no date sorts anywhere
 function K.day_span(ms)local first,last;for _,r in ipairs(ms)do local d=K.info(r).day;if d then if not first or d<first then first=d end;if not last or d>last then last=d end end end;return first,last end
 function K.scoped(view)
@@ -53,21 +68,28 @@ end
 function K.chron(view)local list=K.scoped(view);local out={};for i=#list,1,-1 do out[#out+1]=list[i]end;return out end
 function K.clear_time(run)return Times.clear_time(run,Times.basis())end
 local INFO=setmetatable({},{__mode="k"})
+local SPLIT={ho=true}
 -- a saved mission's team damage is in its match file, so K.warm reads those a draw at a time into one table every page shares
 mod.io_team_share=mod.io_team_share or setmetatable({},{__mode="k"})
 -- one match's share, worked out as warm_parts.lua does when a match saves
 local share=Warm.share
 function K.info(run)
- local o=INFO[run]
- if not o then
-  local c=run.context;o={win=run.victory==true,kills=type(run.kills)=="number"and run.kills or nil,day=H.date_key(run),cls=c.class}
-  local dmg,hits=Records.run_mission_damage(run);if dmg then o.dmg=dmg;o.fb=hits end
+ -- worked out again when the match's own figures are, as one from before the damage rules changed has them worked out in the Mourningstar
+ local o=INFO[run];local mt=getmetatable(run);local warm=mt and mt.io_warm or nil
+ if not o or o.warm~=warm then
+  local c=run.context;o={warm=warm,win=run.victory==true,kills=type(run.kills)=="number"and run.kills or nil,day=H.date_key(run),cls=c.class}
+  local dmg,hits=Records.run_mission_damage(run);if dmg then o.dmg=dmg;o.fb=hits end;local from=type(run.imported)=="table"and run.imported.from
+  -- another mod's total is all the damage dealt, where one of I/O's own from before squad damage was kept is its weapon hits
+  if hits then o.fb_tip,o.fb_note=from and "Overkill Included"or "Counted From Weapon Hits",from and "Overkill Included"or "Weapon Hits"end
   local kc=run.kill_categories
   -- ho: a DOPAMINE match's horde count, which has no melee and ranged split
   if type(kc)=="table"then local t={ho=kc.horde or 0,mh=kc.horde_melee or 0,rh=kc.horde_ranged or 0,el=kc.elite or 0,sp=kc.special or 0,bo=kc.boss or 0};t.sum=t.ho+t.mh+t.rh+t.el+t.sp+t.bo
-   t.no=o.kills and math.max(0,o.kills-t.sum)or 0;t.all=t.sum+t.no;o.types=t end
+   t.no=o.kills and math.max(0,o.kills-t.sum)or 0;t.all=t.sum+t.no;o.types=t
+   -- the kinds a DOPAMINE save did not hold are unknown; any other match's missing kind is a 0, but for Horde, which only a DOPAMINE match has
+   if from=="dopamine"then o.lacks={ho=kc.horde==nil,mh=kc.horde_melee==nil,rh=kc.horde_ranged==nil,el=kc.elite==nil,sp=kc.special==nil,bo=kc.boss==nil}
+   elseif kc.horde==nil then o.lacks=SPLIT end end
   -- a saved mission whose summary has a share of yours waits for K.warm to read its file; one without has none to read
-  local mt=getmetatable(run);local kept=Warm.saved(run,"share")
+  local kept=Warm.saved(run,"share")
   if kept and rawget(run,"team_damage")==nil then o.team,o.armour=kept.team,kept.armour
   elseif mt and mt.io_damage_total~=nil and rawget(run,"team_damage")==nil then o.waiting=mt.io_team_damage_total~=nil or nil
   else local s=share(run);o.team,o.armour=s.team,s.armour end

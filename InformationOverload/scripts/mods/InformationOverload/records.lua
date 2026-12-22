@@ -19,7 +19,7 @@ function Records.class_name(id) return Records.class_labels[id] or "Unknown Clas
 local copy,deep_copy,checkpoint_copy,key,fresh_row,Private=Core.copy,Core.deep_copy,Core.checkpoint_copy,Core.key,Core.fresh_row,Core.Private
 -- whether a match may hold a record or best: Imported Matches Count For Records decides for one imported from Power DI
 Records.ranked=load("imported_records").ranked
-Records.rows_for,Records.best,Records.mission_row=Core.rows_for,Core.best,Core.mission_row
+Records.rows_for,Records.best,Records.mission_row,Records.enemy_of=Core.rows_for,Core.best,Core.mission_row,Core.enemy_of
 Records.credit,Records.credit_run,Records.source_copy,Records.run_kind,Records.adopt_update_keys=Core.credit,Core.credit_run,Core.source_copy,Core.run_kind,Core.adopt_update_keys
 
 function Records.new(saved)

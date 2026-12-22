@@ -7,8 +7,7 @@ return function(mod,api,collectors)
   {key="social_own_record",label="Your Record On This Operative",help="Hover yourself in the Strike Team for your record on the operative you play.",kind="toggle",default=true},
   {key="social_team_record",label="In Your Strike Team",help="Hover a teammate in the Strike Team for your record together.",kind="toggle",default=true},
  }}
- local defaults={};for _,r in ipairs(M.rows)do defaults[r.key]=r.default end
- local function row(key)local v=mod:get(key);if v==nil then return defaults[key]end;return v==true end
+ local row=mod:io_dofile(base.."screen_parts").rows(mod,M.rows)
  local function on()return mod:is_enabled()and mod:get("screen_social")~=false end
  local I=mod:io_dofile(base.."player_identity")
  local deps
@@ -18,9 +17,9 @@ return function(mod,api,collectors)
  end
  -- a cache's history moved on: another table, or its count, sequence or revision changed
  local function changed(s,data)
-  local seq,n,rev=data.run_sequence,#(data.run_history or {}),data.history_policy_revision
-  if s.data==data and s.seq==seq and s.n==n and s.rev==rev then return false end
-  s.data,s.seq,s.n,s.rev=data,seq,n,rev;return true
+  local seq,n,rev=data.run_sequence,#(data.run_history or {}),data.history_policy_revision;local times=mod.io_times_revision
+  if s.data==data and s.seq==seq and s.n==n and s.rev==rev and s.times==times then return false end
+  s.data,s.seq,s.n,s.rev,s.times=data,seq,n,rev,times;return true
  end
  -- a roster entry's account id and Steam id, each a string or nil
  local function who(info)
@@ -99,8 +98,10 @@ return function(mod,api,collectors)
  end
  function M.own(id)
   local tracker=api.dashboard_tracker();if not id or not fresh(tracker)then return nil end
-  if not own then own={};People=People or mod:io_dofile(base.."io_data_people");for _,ch in ipairs(People.dossier(tracker).chars)do own[ch.id]=record().own(tracker,ch)end end
-  return own[tostring(id)]
+  id=tostring(id);own=own or {}
+  if own[id]==nil then own[id]=false;People=People or mod:io_dofile(base.."io_data_people")
+   for _,ch in ipairs(People.dossier_kept(tracker).data.chars)do if ch.id==id then own[id]=record().own(tracker,ch);break end end end
+  return own[id]or nil
  end
  function M.mate(info)
   local tracker=api.dashboard_tracker();if not fresh(tracker)then return nil end
@@ -115,16 +116,31 @@ return function(mod,api,collectors)
  local function own_runs(o)local t={};for _,w in ipairs(o.weapons)do for _,r in ipairs(w.runs)do t[#t+1]=r end end;return t end
  local function mate_runs(m)local t={};for _,s in ipairs(m.shared)do t[#t+1]=s.run end;return t end
  local page,page_key={}, {}
- function M.page(info,mine,k)
+ -- the page is in the mockup's pixels, 2000 wide, with the friends list's top left corner at 762,270
+ local F=1920/2000
+ local Renderer,Defs
+ -- a text's width in the mockup's pixels, measured at the size it is drawn on this screen and kept while the scale stays
+ local widths,widths_k={},nil
+ local function measure(renderer,k)
+  if not renderer then return nil end
+  Renderer=Renderer or require("scripts/managers/ui/ui_renderer");Defs=Defs or mod:io_dofile(base.."io_view_definitions")
+  if widths_k~=k then widths,widths_k={},k end
+  return function(s,size,f)local px=math.max(1,size*F*k);local font=f=="m"and "proxima_nova_medium"or "proxima_nova_bold";local key=font..px..s;local w=widths[key]
+   if not w then local ok,v,_,_,caret=pcall(Renderer.text_size,renderer,s,font,px)
+    if ok and type(v)=="number"then w=Defs.advance(v,caret)/(F*k)else w=select(2,s:gsub("[^\128-\191]",""))*size*.55 end;widths[key]=w end
+   return w end
+ end
+ function M.page(info,mine,k,renderer)
   local R=record();local m=mine and M.own(char_id(info))or not mine and M.mate(info);if not m or not mine and m.games==0 then return nil end
   local done=warm(m,mine and own_runs or mate_runs)
   local acct=not mine and (type(info.user_display_name)=="function"and info:user_display_name()or "")or nil
   local key=page_key;if key[1]==m and key[2]==k and key[3]==done and key[4]==acct then return page end
-  page=mine and R.own_page(m,R.weapon_damage(m),k)or R.mate_page(m,acct,(R.best_damage(api.dashboard_tracker(),m)),k)
+  local ms=measure(renderer,k)
+  page=mine and R.own_page(m,R.weapon_damage(m),k,ms)or R.mate_page(m,acct,(R.best_damage(api.dashboard_tracker(),m)),k,ms)
   page_key={m,k,done,acct};return page
  end
  -- both caches built again, as on opening the roster
- function M.reset()model,mates,page,page_key=nil,nil,{},{}end
+ function M.reset()model,mates,page,page_key,widths=nil,nil,{},{},{}end
  -- the Strike Team entry under the cursor while the mouse is in use or under the gamepad's focus, when its record is on and there is one
  local function showing(view)
   if broken or not on()or view._popup_menu then return end
@@ -136,14 +152,12 @@ return function(mod,api,collectors)
    end
   end
  end
- local Renderer,ALIGN
+ local ALIGN
  local SHADOW={140,0,0,0}
- -- the page is in the mockup's pixels, 2000 wide, with the friends list's top left corner at 762,270
- local F=1920/2000
  local function body(view,renderer,info,mine)
   local node=view._ui_scenegraph and view._ui_scenegraph.roster_panel;local pos=node and node.world_position;if not pos then return end
   local k=renderer.scale or RESOLUTION_LOOKUP.scale or 1
-  local L=M.page(info,mine,k);if not L then return end
+  local L=M.page(info,mine,k,renderer);if not L then return end
   Renderer=Renderer or require("scripts/managers/ui/ui_renderer")
   if not ALIGN then local V=Gui.VerticalAlignCenter;ALIGN={l={horizontal_alignment=Gui.HorizontalAlignLeft,vertical_alignment=V},r={horizontal_alignment=Gui.HorizontalAlignRight,vertical_alignment=V}}end
   local z=(pos[3]or 0)+30

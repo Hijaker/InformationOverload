@@ -36,7 +36,8 @@ return function(observer,reader,engine,own,active,mod)
     pending[slot]=nil
     local after=safe('ammo',Ammo.current_ammo_in_clips,slot)
     if type(clip)=='number'and type(after)=='number'and (after>clip or after==clip and method~='add_to_reserve')then safe('ammo',notify,buff,'magazine_ammo',method~='set_current_ammo_in_clips'and amount or nil,after-clip)end
-    if type(reserve)=='number'and slot.current_ammunition_reserve>reserve then safe('ammo',notify,buff,'reserve_ammo',amount,slot.current_ammunition_reserve-reserve)end
+    local now=type(reserve)=='number'and slot.current_ammunition_reserve
+    if type(now)=='number'and now>reserve then safe('ammo',notify,buff,'reserve_ammo',amount,now-reserve)end
    end
    return unpack(result,1,result.n)
   end)
@@ -54,10 +55,12 @@ return function(observer,reader,engine,own,active,mod)
    return unpack(result,1,result.n)
   end)
  end
+ -- read only as the game passes them today, so a patch that reorders them costs the figure and never the game's call
+ local function quelled(buff,amount,component,before)notify(buff,'peril',amount*100,(before-component.current_percentage)*100)end
  observer:wrap(Warp,'decrease_immediate',function(func,amount,component,unit,...)
-  local buff=unit==own()and reader.context();if buff and not active()then buff=nil end;local before=buff and component.current_percentage
+  local buff=unit==own()and reader.context();if buff and not active()then buff=nil end;local before=buff and type(component)=='table'and component.current_percentage
   local result=pack(func(amount,component,unit,...))
-  if type(before)=='number'then safe('peril',notify,buff,'peril',amount*100,(before-component.current_percentage)*100)end
+  if type(before)=='number'then safe('peril',quelled,buff,amount,component,before)end
   return unpack(result,1,result.n)
  end)
  -- Psyker Peril (174): the wearer's own Peril gained, passively quelled and vented, as events weighted by the Peril moved, with the wearer's buffs sampled
@@ -85,7 +88,7 @@ return function(observer,reader,engine,own,active,mod)
   return peril('peril_gain',unit,component,{smite=type(template)=='table'and template.psyker_smite==true},func,dt,t,level,component,template,unit,...)
  end)
  observer:wrap(Warp,'update',function(func,dt,t,component,player,unit,...)return peril('peril_quell',unit,component,nil,func,dt,t,component,player,unit,...)end)
- observer:wrap(Warp,'update_venting',function(func,dt,t,player,component,...)return peril('peril_vent',player and player.player_unit,component,nil,func,dt,t,player,component,...)end)
+ observer:wrap(Warp,'update_venting',function(func,dt,t,player,component,...)return peril('peril_vent',type(player)=='table'and player.player_unit or nil,component,nil,func,dt,t,player,component,...)end)
  -- Peril Equilibrium writes its component directly rather than using WarpCharge.
  reader.before_update=function(buff)
   if not active()or (buff._template_context or {}).unit~=own()or buff._template_name~='psyker_weapon_attacks_peril_equilibrium'then return end
@@ -94,7 +97,8 @@ return function(observer,reader,engine,own,active,mod)
  end
  reader.after_update=function(buff,before)
   local component=(buff._template_data or {}).warp_charge_component
-  if component and type(before)=='number'and component.current_percentage>before then engine.resource(buff,'peril_generated',nil,(component.current_percentage-before)*100)end
+  local now=type(component)=='table'and component.current_percentage
+  if type(before)=='number'and type(now)=='number'and now>before then engine.resource(buff,'peril_generated',nil,(now-before)*100)end
  end
  -- This native proc writes the inventory component directly, bypassing utilities.
  reader.before_proc=function(buff)

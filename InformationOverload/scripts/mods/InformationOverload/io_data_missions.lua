@@ -13,10 +13,29 @@ local Identity=mod:io_dofile(base.."player_identity")
 local FriendsStats=mod:io_dofile(base.."friend_stats")
 local Roster=mod:io_dofile(base.."operative_roster")
 local Faction=mod:io_dofile(base.."havoc_faction")
+local Names=mod:io_dofile(base.."import_names")
 -- Category membership follows the game's Havoc table, not names or icon artwork.
 local havoc_ok,HavocTemplates=pcall(require,"scripts/settings/circumstance/templates/havoc_circumstance_template")
 local function havoc_modifier(id)
  return havoc_ok and type(HavocTemplates)=="table"and HavocTemplates[id]~=nil
+end
+local function trim(s)return (s:gsub("^ +",""):gsub(" +$",""))end
+-- a modifier's name as the game has it now, so matches saved in another language come under one; the saved label where the game has none
+local names={}
+local function modifier_name(id,label)
+ local n=names[id]
+ if n==nil then
+  local m=(Names.load("scripts/settings/mutator/mutator_templates")or {})[id];local t=(Names.load("scripts/settings/circumstance/circumstance_templates")or {})[id]
+  local ui=type(t)=="table"and type(t.ui)=="table"and t.ui or {}
+  n=type(m)=="table"and Names.localized(m.display_name or m.name)or type(t)=="table"and Names.localized(t.display_name or ui.display_name)or false
+  n=n and trim(n);names[id]=n
+ end
+ return n or trim(label)
+end
+-- Pox Gas (Tox Bomber) as its parent and its variant, nil for a plain name; some languages leave out the space or use full-width brackets
+function M.variant(name)
+ local parent,sub=name:match("^(.-) *%(([^()]+)%)$");if not parent then parent,sub=name:match("^(.-) *（(.-)）$")end
+ if parent and parent~=""then return parent,sub end
 end
 M.class_order={"veteran","zealot","psyker","ogryn","adamant","broker","cryptic","dauntless"}
 M.fmt=Overview.compact
@@ -72,7 +91,7 @@ end
 function M.table_h(n)return 30+n*32 end
 function M.table(view,cv,x,y,w,cols,rows)
  cv:rect(x+25,y,w-50,30,C.fill,true)
- for i,c in ipairs(cols)do if c[2]then cv:text(c[1],x+c[2]-200,y,190,30,14,C.muted,"right")else cv:text(c[1],x+35,y,300,30,14,C.muted)end end
+ for i,c in ipairs(cols)do if c[2]then cv:text(c[1],x+c[2]-300,y,290,30,14,C.muted,"right")else cv:text(c[1],x+35,y,300,30,14,C.muted)end end
  cv:rect(x+25,y+29,w-50,1,C.frame,true)
  for r,row in ipairs(rows)do local ry=y+30+(r-1)*32
   for i,c in ipairs(cols)do local cell=row[i];local s=type(cell)=="table"and cell[1]or cell;s=s==nil and DASH or tostring(s)
@@ -135,7 +154,7 @@ end
 local function all_modes(tracker,runs)
  local out,seen={},{};for _,run in ipairs(Overview.runs(tracker))do seen[run]=true;out[#out+1]=run end
  for _,run in ipairs(runs)do if not seen[run]then out[#out+1]=run end end
- table.sort(out,function(a,b)local x,y=tostring(a.started_at or ""),tostring(b.started_at or "");if x==y then return (a.id or 0)>(b.id or 0)end;return x>y end)
+ table.sort(out,Overview.newest_first)
  return out
 end
 local function day_number(s)local y,m,d=tostring(s or ""):match("^(%d%d%d%d)%-(%d%d)%-(%d%d)");if not y then return nil end;return os.time({year=tonumber(y),month=tonumber(m),day=tonumber(d),hour=12})/86400 end
@@ -151,8 +170,8 @@ function M.history(tracker,scope)
    local day=ts:match("^(%d%d%d%d%-%d%d%-%d%d)");local dn=day_number(day)
    local r={run=run,id=solo[run]and Overview.solo_key(run.id)or run.id,solo=solo[run],patch=c.patch,havoc=c.mode=="havoc",ts=ts,day=day,age=dn and math.floor(today-dn+.5)or nil,map=tracker:run_mission_name(c),mapid=c.mission_name or "?",zone=zone_of(c),
     faction=Faction.kind(c.havoc_faction),
-    diff=H.difficulty_short(c):gsub("Auric Maelstrom","Auric M."),win=run.victory==true,partial=run.full==false,imported=type(run.imported)=="table",cls=c.class,kills=type(run.kills)=="number"and run.kills or nil,
-    dmg=own,secs=clear_time(run),est=Times.estimate(run),team={},mates={},mate_rows={},tracked_mates={},mods={},mod_plain={},mod_havoc={}}
+    diff=H.difficulty_short(c):gsub("Auric Maelstrom","Auric M."),win=run.victory==true,partial=(run.full==false or run.interrupted==true),imported=type(run.imported)=="table",cls=c.class,kills=type(run.kills)=="number"and run.kills or nil,
+    dmg=own,secs=clear_time(run),est=Times.estimate(run),server_timed=run.victory==true and (Times.completion(run)or {}).source=="backend",team={},mates={},mate_rows={},tracked_mates={},mods={},mod_plain={},mod_havoc={}}
    local y,mo,d,hm=ts:match("^(%d%d%d%d)%-(%d%d)%-(%d%d)[ T](%d%d:%d%d)");r.date=d and d.."/"..mo or DASH;r.clock=hm or ""
    for id,row in pairs(c.operative_roster or {})do if not row.personal and tostring(id)~=tostring(c.character)then
     if row.class then r.team[row.class]=true end
@@ -164,7 +183,7 @@ function M.history(tracker,scope)
    -- a match from before the roster saved each teammate's class under their character name, and the oldest saved who played as account ids
    if not next(c.operative_roster or {})and type(c.teammates)=="table"then for name,class in pairs(c.teammates)do if type(name)=="string"and name~=c.character_name and type(class)=="string"and not name:find("[BOT]",1,true)then r.team[class]=true end end end
    for _,row in pairs(Identity.team_accounts(tracker.data,c))do local k=Identity.key(row);if everyone[k]then r.mates[k]=true;r.mate_rows[k]=everyone[k];r.tracked_mates[k]=known[k]end end
-   for id,label in pairs(c.modifiers or {})do if id~="mutator_increased_difficulty"and id~="mutator_highest_difficulty"and type(label)=="string"and label~=""and not label:find("<unlocalized",1,true)then r.mods[label]=true;local parent=label:match("^(.-) %([^()]+%)$");if parent then r.mods[parent]=true else r.mod_plain[label]=true end;if havoc_modifier(id)then r.mod_havoc[parent or label]=true end end end
+   for id,label in pairs(c.modifiers or {})do if id~="mutator_increased_difficulty"and id~="mutator_highest_difficulty"and type(label)=="string"then label=modifier_name(id,label);if label~=""and not label:find("<unlocalized",1,true)then r.mods[label]=true;local parent=M.variant(label);if parent then r.mods[parent]=true else r.mod_plain[label]=true end;if havoc_modifier(id)then r.mod_havoc[parent or label]=true end end end end
    out[#out+1]=r
   end
  end
@@ -195,7 +214,8 @@ function M.keep(r,f,mode,skip)
  for _,k in ipairs(ORDER)do if k~=skip and not CHECK[k](r,f,mode)then return false end end
  return true
 end
-local SORT={new=function(r)return 0 end,old=function(r)return 0 end,dmg=function(r)return -(r.dmg or -1)end,kills=function(r)return -(r.kills or -1)end,fast=function(r)return r.secs or r.est and 5e8+r.est or 1e9 end}
+-- Fastest never sets a server time beside a mission-clock one: the clears the server timed first, then the mission clock's, then estimates
+local SORT={new=function(r)return 0 end,old=function(r)return 0 end,dmg=function(r)return -(r.dmg or -1)end,kills=function(r)return -(r.kills or -1)end,fast=function(r)return r.secs and (r.server_timed and r.secs or 2.5e8+r.secs)or r.est and 5e8+r.est or 1e9 end}
 M.sorts={{"new","Newest"},{"old","Oldest"},{"dmg","Highest Damage"},{"kills","Most Kills"},{"fast","Fastest"}}
 function M.apply(rows,f,mode,sort)
  local out={};for _,r in ipairs(rows)do if M.keep(r,f,mode)then out[#out+1]=r end end
@@ -257,7 +277,7 @@ function M.options(rows,mode,patch_label,f,include_remaining)
  o.mods=havoc_filters(mode)and names("mods")or nil
  if o.mods then
   local groups={};for _,o in ipairs(o.mods)do
-   local parent,sub=o.label:match("^(.-) %(([^()]+)%)$");parent=parent or o.label
+   local parent,sub=M.variant(o.label);parent=parent or o.label
    local g=groups[parent];if not g then g={};groups[parent]=g end
    if sub then g[#g+1]={v=o.v,label=sub,n=o.n,ind=true} else g.parent=o end
   end

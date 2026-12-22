@@ -5,7 +5,7 @@ local Deps
 function S.deps(mod,incident_counts)
  if not Deps then local base="InformationOverload/scripts/mods/InformationOverload/"
   local Overview=mod:io_dofile(base.."io_overview")
-  Deps={Team=mod:io_dofile(base.."team_damage"),Times=mod:io_dofile(base.."mission_times"),Imported=mod:io_dofile(base.."imported_records"),clean=mod:io_dofile(base.."display_name").clean,class_names=Overview.class_names,runs=Overview.runs,mode_of=Overview.mode_of,
+  Deps={Team=mod:io_dofile(base.."team_damage"),Times=mod:io_dofile(base.."mission_times"),Imported=mod:io_dofile(base.."imported_records"),clean=mod:io_dofile(base.."display_name").clean,enemy_label=mod:io_dofile(base.."enemy_catalog").label,class_names=Overview.class_names,runs=Overview.runs,mode_of=Overview.mode_of,
    title=function(tracker,c)return tracker:run_mission_name(c).." · "..Overview.diff_label(c)end,parts=function(tracker,c)return tracker:run_mission_name(c),Overview.diff_label(c)end}
  end
  local d={incident_counts=incident_counts};for k,v in pairs(Deps)do d[k]=v end;return d
@@ -126,33 +126,35 @@ function S.held(st,now,ctx)
 end
 -- The Tracker Panel as W.tm lays it out, on the end screen and beside the Esc menu: one size, the time to beat under its clock, not in a row of its own.
 S.TM={700,312}
--- Sizes in UI units; the squad box grows with the number of players, and the Squad Table and Squad Cards with Extra Stats on.
-function S.size(kind,layout,n,extra)
+-- Sizes in UI units; the squad box grows with the number of players, and the Squad Table and Squad Cards with Extra Stats on;
+-- without it, page "support" widens the Squad Table and lengthens the Squad Cards for Health Lost.
+function S.size(kind,layout,n,extra,page)
  if kind=="live"or kind=="boss"then return 520,kind=="boss"and 286 or 220 end
  -- beside the Esc menu the Tracker Panel matches the menu's 370 height and reaches as far right as the menu sits in from the left
  if kind=="tm_esc"then return S.ESC_TM[1],S.ESC_TM[2]end
  if kind=="tm"then return 800,250 end
  if kind=="timer"then return 180,30 end
  n=math.max(1,math.min(4,n or 4))
- if layout=="table"then if extra then return 1010,96+n*84 end;return 950,62+n*58 end
+ local sup=page=="support"
+ if layout=="table"then if extra then return 1010,96+n*84 end;return sup and 1060 or 950,62+n*58 end
  if layout=="strip"then return 540,70+n*72 end
- return n*230+(n-1)*10,extra and 486 or 300
+ return n*230+(n-1)*10,extra and 486 or sup and 326 or 300
 end
 local function clamp(v,lo,hi)return math.max(lo,math.min(math.max(lo,hi),v))end
 -- Places are kept as fractions of the screen; nothing is let off it. A squad not yet moved starts no higher than below.
-function S.place(kind,get,sw,sh,w,h,below)
+function S.place(kind,get,sw,sh,w,h,below,top)
  local k=S.KEYS[kind];local fx,fy=tonumber(get(k[1])),tonumber(get(k[2]));local dx,dy
- if kind=="tm"then dx,dy=sw-11-w,11 elseif kind=="timer"then dx,dy=50,25 else local d=DEFAULT[kind];dx,dy=(kind=="tm_esc"and S.canvas or S.left)(d[1],d[2],sw,sh)end
+ if kind=="tm"then dx,dy=sw-11-w,11 elseif kind=="timer"then dx,dy=50,top or 21 else local d=DEFAULT[kind];dx,dy=(kind=="tm_esc"and S.canvas or S.left)(d[1],d[2],sw,sh)end
  if below then dy=math.max(dy,below)end
  return clamp(fx and fx*sw or dx,0,sw-w),clamp(fy and fy*sh or dy,0,sh-h)
 end
--- With Extra Stats the squad, not yet moved, comes down in size, type and all, to stay short of Penances (the Tab overlay's right column, 465 in from the right) and above
+-- With Extra Stats, or wider than the plain 950 as the Support page's Squad Table is, the squad, not yet moved, comes down in size, type and all, to stay short of Penances (the Tab overlay's right column, 465 in from the right) and above
 -- the player's own panel (135 up), which also keeps it above the end screen's bar (110.4 up); returns x, y and the scale.
 -- A size picked on the Move screen takes the place of that fit; returns x, y, the scale, and the width and height as shares of the box's own.
 function S.squad_place(get,sw,sh,w,h,below,extra)
  local k,f=S.KEYS.squad,1;local pick=S.scale_pick("squad",get)
  if pick then f=pick/100
- elseif extra and tonumber(get(k[1]))==nil and tonumber(get(k[2]))==nil then local dx,dy=S.place("squad",get,sw,sh,0,0,below)
+ elseif (extra or w>950)and tonumber(get(k[1]))==nil and tonumber(get(k[2]))==nil then local dx,dy=S.place("squad",get,sw,sh,0,0,below)
   f=math.max(.1,math.min(1,(sw-465-dx)/w,(sh-135-dy)/h))end
  local wx,hy=S.stretch("squad",get,w,h,f,sw,sh)
  local x,y=S.place("squad",get,sw,sh,w*f*wx,h*f*hy,below);return x,y,f,wx,hy
@@ -170,8 +172,13 @@ function S.end_place(get,sw,sh,w,h,layout,extra)
  local fw=f*wx
  return clamp(layout=="cards"and sw/2-(7+w/2)*fw or (sw-w*fw)/2,0,sw-w*fw),y,f,wx,hy
 end
--- the Tracker Panel on the end screen rests just above the squad, centred on it
-function S.end_tm_place(sw,x,y,w,tw,th)return clamp(x+(w-tw)/2,0,sw-tw),math.max(0,y-th-12)end
+-- the Tracker Panel on the end screen rests just above the squad, centred on it; with a squad h tall moved too near the top to leave it room, just under it,
+-- or above after all where there is no room under either
+function S.end_tm_place(sw,x,y,w,tw,th,sh,h)
+ local tx,ty=clamp(x+(w-tw)/2,0,sw-tw),y-th-12
+ if ty<0 and h and sh and y+h+12+th<=sh then ty=y+h+12 end
+ return tx,math.max(0,ty)
+end
 function S.fraction(px,py,sw,sh,w,h)return clamp(px,0,sw-w)/sw,clamp(py,0,sh-h)/sh end
 -- Where the squad shows with the game's Tab overlay up ("tab") or down ("plain"), the usual one first, nil for no second: holding Tab as I/O's
 -- key always raises the overlay, while a tapped-on scoreboard or another key leaves it down until Tab is held over it
@@ -185,7 +192,8 @@ function S.small_size(kind,get,sw,sh)local w,h=S.size(kind);local f=S.small_scal
 -- the Mission Timer, its clock at full size unless a size is picked: x, y, w, h, the scale, and the width and height as shares of its own
 function S.timer_box(get,sw,sh)
  local nw,nh=S.size("timer");local f=(S.scale_pick("timer",get)or 100)/100;local wx,hy=S.stretch("timer",get,nw,nh,f,sw,sh);local w,h=nw*f*wx,nh*f*hy
- local x,y=S.place("timer",get,sw,sh,w,h);return x,y,w,h,f,wx,hy
+ -- the clock stands in the middle of its box; unmoved, its text starts 25 down whatever the box's height
+ local x,y=S.place("timer",get,sw,sh,w,h,nil,25-(h-22*f)/2);return x,y,w,h,f,wx,hy
 end
 -- The boxes the Move screen places, in the order it draws them, with their names; and which of them show at all with these settings: the squad
 -- with a layout picked, the held Tracker Panel where the key or a death shows it, the Esc one with its switch, the two overlays with theirs,
@@ -251,7 +259,7 @@ function S.cut(s,n)
   if count>n then return s:sub(1,i-1).."…"end;i=i+len end
  return s
 end
-local CATS={{"horde_melee","Melee Horde"},{"horde_ranged","Ranged Horde"},{"elite","Elite"},{"special","Special"},{"boss","Boss"}}
+local CATS={{"horde_melee","Melee Horde"},{"horde_ranged","Ranged Horde"},{"elite","Elites"},{"special","Specials"},{"boss","Bosses"}}
 S.CATS=CATS
 -- Bests from the saved history, worked out once a mission, again once it is over and again when the server's time for it arrives: the fastest clear and the most kills on this map, difficulty and mode.
 -- a match imported from Power DI is one to beat only while Imported Matches Count For Records is on; a part of this same mission saved before
@@ -272,6 +280,8 @@ local function bests(src,deps,c)
  cache.clear=t and (t.source=="backend")==backend and t.seconds or nil
  -- with the server's time in and no best the server timed, the mission clock's best stays, set against this mission's own mission clock
  if not cache.clear and t and backend and t.source~="backend"then cache.clear,cache.clear_clock=t.seconds,true end
+ -- with no server time for this mission, as all through it, a best the server timed is set by that same clear's own mission clock
+ if not cache.clear and t and not backend and t.source=="backend"and type(best.timing_origin)=="number"then local s=deps.Times.clock_seconds(best,src.basis);cache.clear=s and s>0 and s or nil end
  -- an imported match's estimate, which shows marked as one
  cache.clear_est=cache.clear~=nil and deps.Times.estimate~=nil and deps.Times.estimate(best)~=nil or nil
  for _,run in ipairs(src.tracker and deps.runs(src.tracker)or {})do local rc=run.context or {}
@@ -302,15 +312,16 @@ local function this_mission(src,deps,c,counts)
  return t
 end
 -- Extra Stats' figures for a row. A saved match from before one was kept leaves it nil, drawn as a dash; melee and ranged split the lesser enemies and elites.
-local function extras(src,r,id,you,kills,field,deps)
+local function extras(src,r,id,you,kills,field,deps,other)
  local team,party,live=src.team,src.party,not src.saved
+ local zero=not next(kills)and not other and 0 or nil
  if team and team.shield_partition or not team and live then r.boss=team and deps.Team.summary(team,id,"boss")[field]or 0 end
  if team and team.hit_counts or not team and live then local p=team and team.members and team.members[id];local n=p and p.hits;r.weak,r.crit=0,0;if n then r.weak,r.crit=n.weakspot,n.critical end end
- r.monst=kills.boss or not next(kills)and 0 or nil
+ r.monst=kills.boss or zero
  -- an imported match whose source kept no horde count for the player leaves it unknown
- if kills.horde_melee or kills.horde_ranged or not next(kills)then r.lesser=(kills.horde_melee or 0)+(kills.horde_ranged or 0)end
+ if kills.horde_melee or kills.horde_ranged or zero then r.lesser=(kills.horde_melee or 0)+(kills.horde_ranged or 0)end
  if party and party.fixed_roles or not party and live then r.melee=(kills.trash_fixed_melee or 0)+(kills.elite_melee or 0);r.ranged=(kills.trash_fixed_ranged or 0)+(kills.elite_ranged or 0)end
- local cats=you and src.m.kill_categories;if cats then if cats.horde_melee or cats.horde_ranged then r.lesser=(cats.horde_melee or 0)+(cats.horde_ranged or 0)elseif cats.horde then r.lesser=cats.horde end;r.monst=cats.boss or r.monst end
+ local cats=you and src.m.kill_categories;if cats then if cats.horde_melee or cats.horde_ranged then r.lesser=(cats.horde_melee or 0)+(cats.horde_ranged or 0)elseif cats.horde then r.lesser=cats.horde end;r.monst=cats.boss or r.monst;if other and src.m.imported.from=="dopamine"then r.monst=cats.boss end end
 end
 -- the Support page's figures, kept on the mission as support[character id]
 S.SUPPORT={"revives","saves","coherency","blocked","dodged","blitzes","abilities","hp_lost"}
@@ -337,36 +348,42 @@ local function squad(src,deps,c,counts)
  local m,team,party=src.m,src.team,src.party;local me=tostring(c.character)
  local roster=c.operative_roster or {};local rows={}
  if not next(roster)then roster={[me]={name=c.character_name,class=c.class,personal=true}}end
- local total=team and deps.Team.summary(team,nil,"total");local field=src.overkill and "reported"or "useful"
+ local total=team and deps.Team.summary(team,nil,"total");local field="useful"
+ -- another mod's save holds only some figures: one it lacks is left nil, and with anyone's useful damage unknown there is no share
+ local other=m.imported~=nil and deps.Team.other_mod(m);local whole=not other or deps.Team.known(team,nil,field);local zero=not other and 0 or nil
  for id,p in pairs(roster)do id=tostring(id);local you=p.personal==true or id==me
   local pk=party and party.members and party.members[id];local kills=pk and pk.kills or {}
   local inc=you and counts.personal or counts.members and counts.members[id]and counts.members[id].counts or {}
-  local dmg=team and deps.Team.summary(team,id,"total")[field]or 0
+  local dmg=team and deps.Team.summary(team,id,"total")[field]or 0;if other and not (team and team.members and team.members[id]and deps.Team.known(team,id,field))then dmg=nil end
   local r={id=id,you=you,left=p.left==true,name=named(deps,p.name)or "Unknown",class=deps.class_names[p.class]or p.class or "",arch=p.class,damage=dmg,
-   kills=kills.total or 0,elites=kills.elite or not next(kills)and 0 or nil,specials=kills.special or not next(kills)and 0 or nil,downs=inc.downs or 0,deaths=inc.deaths or 0}
+   kills=kills.total or zero,elites=kills.elite or not next(kills)and zero or nil,specials=kills.special or not next(kills)and zero or nil,downs=inc.downs or zero,deaths=inc.deaths or zero}
   -- your own row counts as This Mission does
-  if you then local cats=m.kill_categories or {};r.kills=type(m.kills)=="number"and m.kills or r.kills;r.elites=cats.elite or r.elites;r.specials=cats.special or r.specials end
-  extras(src,r,id,you,kills,field,deps);support(src,r,id)
+  if you then local cats=m.kill_categories or {};r.kills=type(m.kills)=="number"and m.kills or r.kills;r.elites=cats.elite or r.elites;r.specials=cats.special or r.specials;if other and m.imported.from=="dopamine"then r.elites,r.specials=cats.elite,cats.special end end
+  extras(src,r,id,you,kills,field,deps,other);support(src,r,id)
   -- the table's kinds bar is each kind's share of this player's damage, where the match kept it
   r.kind_damage=team and deps.Team.kinds(team,id,field)or nil
-  r.share=total and total[field]>0 and dmg/total[field]or 0
+  if whole and dmg then r.share=total and total[field]>0 and dmg/total[field]or 0 end
   -- each down and death with its time and what did it, and who they picked up, for the hover on their Downs, Deaths and Revives
-  local o=type(m.timing_origin)=="number"and m.timing_origin*1000 or 0;r.falls={}
+  local o=(src.origin or type(m.timing_origin)=="number"and m.timing_origin or 0)*1000;r.falls={}
   for _,e in ipairs(m.lethality_events or {})do if (you and e.personal==true)or (not you and e.victim~=nil and tostring(e.victim)==id)then local s=e.sources and e.sources[1]
-   r.falls[#r.falls+1]={t=type(e.at)=="number"and math.max(0,(e.at-o)/1000)or nil,died_t=type(e.died_at)=="number"and math.max(0,(e.died_at-o)/1000)or nil,outcome=e.outcome,what=s and s.label or nil,n=#r.falls+1}end end
+   r.falls[#r.falls+1]={t=type(e.at)=="number"and math.max(0,(e.at-o)/1000)or nil,died_t=type(e.died_at)=="number"and math.max(0,(e.died_at-o)/1000)or nil,outcome=e.outcome,what=s and s.label and deps.enemy_label(s.label)or nil,n=#r.falls+1}end end
   -- untimed ones after the timed, in recorded order, as the End Screen card has them
   table.sort(r.falls,function(a,b)if (a.t==nil)~=(b.t==nil)then return b.t==nil end;if a.t and a.t~=b.t then return a.t<b.t end;return a.n<b.n end)
   for _,f in ipairs(r.falls)do f.n=nil end
-  r.lifted={};for target,n in pairs(m.pickup_pairs and m.pickup_pairs[you and me or id]or {})do local q=roster[target]or roster[tostring(target)]
-   r.lifted[#r.lifted+1]={name=q and named(deps,q.name)or (tostring(target)==me and named(deps,c.character_name))or "A teammate",n=n}end
+  -- who they revived, as the Revives figure counts it: kept with it where the match has it, a bot among them; an older match has its
+  -- pickups, less the ones freed after a respawn, which are Saves
+  local key=you and me or id;local kept=m.support and m.support[key]and m.support[key].revived;local states=m.pickup_states and m.pickup_states[key]
+  r.lifted={};for target,n in pairs(kept or m.pickup_pairs and m.pickup_pairs[key]or {})do local q=roster[target]or roster[tostring(target)]
+   local state=not kept and states and states[target];if state then n=state.knocked_down or (state.hogtied and 0)or n end
+   if n>0 then r.lifted[#r.lifted+1]={name=q and named(deps,q.name)or (tostring(target)==me and named(deps,c.character_name))or target=="bot"and "A bot"or "A teammate",n=n}end end
   table.sort(r.lifted,function(a,b)if a.n~=b.n then return a.n>b.n end;return a.name<b.name end)
   rows[#rows+1]=r
  end
- table.sort(rows,function(a,b)if a.you~=b.you then return a.you end;if a.left~=b.left then return b.left end;if a.damage~=b.damage then return a.damage>b.damage end;return a.id<b.id end)
+ table.sort(rows,function(a,b)if a.you~=b.you then return a.you end;if a.left~=b.left then return b.left end;if a.damage~=b.damage then return (a.damage or -1)>(b.damage or -1)end;return a.id<b.id end)
  for i=#rows,5,-1 do rows[i]=nil end
  return S.finish_rows(rows)
 end
--- src: m (the live or just finished mission), tracker (holds the history), team and party (the squad tables), basis, overkill, cache, and for a finished one final, exclude and backend, once the server has timed it.
+-- src: m (the live or just finished mission), tracker (holds the history), team and party (the squad tables), basis, cache, origin, where its clock starts when the match holds none, and for a finished one final, exclude and backend, once the server has timed it.
 function S.model(src,deps)
  local m=src.m;if not m or not m.context then return nil end
  local c=m.context;local counts=deps.incident_counts(m)or {}

@@ -2,7 +2,7 @@
 return function(mod,api,C,helpers)
  local E=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/mission_measurements")
  local Resource=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/resource_timeline")
- local defs=require("scripts/settings/damage/damage_settings")
+ local defs=(C and C.game or require)("scripts/settings/damage/damage_settings")
  local mission,state,resources,previous,clock,accum=nil,nil,nil,{},nil,0
  local proximity,Proximity
  local function active()
@@ -44,6 +44,10 @@ return function(mod,api,C,helpers)
   local s=active();if not s then return end
   E.distance(s,{category=category},killed,distance,useful,distance~=nil)
  end
+ -- the kill of a hit already counted, once it is known to be one
+ function X.distance_kill(category,distance,attack)
+  local s=active();if s then E.distance(s,{category=category,weapon=attack and attack.weapon},true,distance,nil,distance~=nil,attack~=nil,true)end
+ end
  function X.confirm(entry,damage,killed,distance,useful,attack)
   if not entry then return end;local s=active();if not s then return end
   local snapshot={category=entry.snapshot.category,weapon=attack and attack.weapon}
@@ -82,9 +86,10 @@ return function(mod,api,C,helpers)
  -- BLO is a normal record; retain its shot callback without experimental ammo research.
  local failed=false
  local function pack(...)return {n=select("#",...),...}end
- local function spent(func,action,dt,t,charge,config)
-  local results=pack(func(action,dt,t,charge,config))
+ local function spent(func,action,dt,t,...)
+  local results=pack(func(action,dt,t,...))
   local ok,err=pcall(api.observe_blo_shot,action,t)
+  if not ok and mod.io_collector_fault then mod.io_collector_fault("BLO shot")end
   if not ok and not failed then failed=true;mod:error("I/O BLO shot: %s",tostring(err))end
   return unpack(results,1,results.n)
  end

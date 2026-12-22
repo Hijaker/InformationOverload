@@ -4,6 +4,9 @@ local Workspace=require("scripts/settings/ui/ui_workspace_settings")
 local D={}
 local function rgba(r,g,b,a)return {math.floor((a or 1)*255+.5),r,g,b}end
 D.rgba=rgba
+-- an input pressed this frame, and one held down, false when the input fails
+function D.pressed(input,name)local ok,v=pcall(input.get,input,name);return ok and v==true end
+function D.down(input,name)local ok,v=pcall(input.get,input,name);return ok and (v==true or type(v)=="number"and v>0)end
 D.c={label=rgba(169,191,153),value=rgba(216,229,207),gold=rgba(221,183,99),gold_hi=rgba(236,214,160),frame=rgba(60,78,57),hover=rgba(113,126,103),
  sel=rgba(167,129,64),corner=rgba(121,136,109),fill=rgba(49,56,49,.39),fill_h=rgba(67,75,64,.55),fill_s=rgba(83,72,48,.62),muted=rgba(169,191,153,.62),
  panel=rgba(4,7,5,.86),card=rgba(49,56,49,.26),card_h=rgba(67,75,64,.3),bad=rgba(205,120,96),line=rgba(60,78,57,.45),pop=rgba(10,14,10),on=rgba(83,72,48,.35),
@@ -18,10 +21,12 @@ function D.fit(view,text,size,w,font)text=tostring(text);if view:_w(text,size,fo
 function D.open_run(view,id)view.io_params=view.io_params or {};view.io_params.run=id;view.io_tab=nil;if view.scroll then view.scroll.run=0 end;view:_go("run")end
 -- an error is said once a panel, whatever was said in between; the set is kept off the io_ values a step puts back
 function D.once(view,key)local s=view._said or {};view._said=s;if s[key]then return false end;s[key]=true;return true end
--- whether Match History lists on Private: picked as a mode or over Match History, or the only matches are SoloPlay or private ones
-function D.history_private(view)local s,m=view.scope or {},view.model or {};return s.mode=="private"or s.private==true or m.empty==true and m.private~=nil and (m.private.count or 0)>0 end
+-- whether Match History lists on Private: picked as a mode or over Match History, or the only matches listed are SoloPlay or private ones
+function D.history_private(view)local s,m=view.scope or {},view.model or {};return s.mode=="private"or s.private==true or m.empty==true and m.private~=nil and (m.private.count or 0)>0 and not (m.listed and m.listed.count>0)end
 -- whether Match History has a match to list, and so draws its Mode dropdown; the page and the intro's tour both ask this
-function D.history_listed(view)local m=view.model;return view:_tracker()~=nil and m~=nil and view.scope~=nil and (not m.empty or m.private~=nil and (m.private.count or 0)>0)end
+function D.history_listed(view)local m=view.model;return view:_tracker()~=nil and m~=nil and view.scope~=nil and (not m.empty or m.listed~=nil and m.listed.count>0 or m.private~=nil and (m.private.count or 0)>0)end
+-- the game's chat has the keyboard
+function D.chatting()local ui=Managers and Managers.ui;if not (ui and ui.chat_using_input)then return false end;local ok,on=pcall(ui.chat_using_input,ui);return ok and on and true or false end
 D.mat={grain="content/ui/materials/backgrounds/terminal_basic",frame="content/ui/materials/frames/frame_tile_2px"}
 local sys,opt="content/ui/materials/icons/system/escape/","content/ui/materials/icons/system/settings/"
 D.icons={overview=opt.."category_interface",last=sys.."leave_mission",history=sys.."news",trends=opt.."category_video",records=sys.."credits",
@@ -132,12 +137,6 @@ function Canvas:circle(cx,cy,r,c,k,under)
  if self.sc then local ok,y=fits(self.sc,cy-r,2*r);if not ok then return end;cy=y+r end
  local list=under and self.under or self.over
  list[#list+1]={pass_type="circle",style={color=copy(c,k),offset={cx-r,cy-r,self.z},size={2*r,2*r}}}
-end
--- a square turned on its corner, r from its centre to each corner, among the under passes
-function Canvas:diamond(cx,cy,r,c,k)
- local a=r*math.sqrt(2)
- if self.sc then local ok,y=fits(self.sc,cy-a/2,a);if not ok then return end;cy=y+a/2 end
- self.under[#self.under+1]={pass_type="rotated_rect",style={color=copy(c,k),offset={cx-a/2,cy-a/2,self.z},size={a,a},angle=math.pi/4,pivot={a/2,a/2}}}
 end
 
 -- I/O's cog from the intro's rects, s across, turned by a degrees about its centre

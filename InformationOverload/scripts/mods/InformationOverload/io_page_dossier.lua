@@ -54,6 +54,8 @@ local function id_card(view,cv,ch,y)
   cv:text(t[2],cx+12,yy+30,tw-16,20,14,C.label)
   if v.v and v.n<N then cv:text("In "..v.n.." Of "..N,cx+12,yy+48,tw-16,18,13,C.muted,"left",F.medium)end
  end
+ -- under the Damage tile
+ if ch.tot.dmg.note then cv:text(ch.tot.dmg.note,tx+tw+12,yy+th+3,3*tw,18,13,C.muted,"left",F.medium);yy=yy+18 end
  return yy+th+16-y
 end
 -- the ten that downed you most, and Show All for the rest
@@ -62,7 +64,7 @@ local function down_card(view,cv,ch,y)
  local x,yy=R,y+45;local E=ch.enemies;local N=#ch.runs
  local all=view.io_dossier_all==ch.id;local shown=all and #E or math.min(#E,TOP)
  if #E==0 then
-  local t=#ch.leth_runs>0 and "Nothing downed you in "..P.plural(#ch.leth_runs,"mission").." on file."or "The match files for these missions keep no record of what downed you."
+  local t=#ch.leth_runs>0 and (ch.leth_lost or "Nothing downed you in "..P.plural(#ch.leth_runs,"mission").." on file.")or "The match files for these missions keep no record of what downed you."
   for _,l in ipairs(P.wrap(view,t,14,W-60,F.medium))do cv:text(l,x+36,yy,W-50,20,14,C.muted,"left",F.medium);yy=yy+20 end
   return yy+14-y
  end
@@ -81,7 +83,7 @@ local function down_card(view,cv,ch,y)
  if #E>TOP then P.button(view,cv,x+W-173,yy-6,150,30,all and "Show Fewer"or "Show All "..#E,function()view.io_dossier_all=not all and ch.id or nil end);yy=yy+8 end
  yy=yy+24
  local notes={}
- local L2=#ch.leth_runs;if L2>0 and L2<N then notes[#notes+1]="From "..L2.." of "..N.." missions. "..(N-L2==1 and "The older match file keeps"or "The "..(N-L2).." older match files keep").." no causes."end
+ local L2=#ch.leth_runs;if L2>0 and L2<N then notes[#notes+1]="From "..L2.." of "..N.." missions. "..(ch.leth_imported and (N-L2==1 and "The other match file keeps"or "The other "..(N-L2).." match files keep")or N-L2==1 and "The older match file keeps"or "The "..(N-L2).." older match files keep").." no causes."end
  if ch.leth_two then notes[#notes+1]="An event with two causes is listed under both, so the rows can add up to more than the total."end
  if #notes>0 then for _,l in ipairs(P.wrap(view,table.concat(notes," "),14,W-60,F.medium))do cv:text(l,x+36,yy,W-50,20,14,C.muted,"left",F.medium);yy=yy+20 end end
  return yy+12-y
@@ -157,10 +159,7 @@ return function(view,cv,popup)
  local tracker=view:_tracker()
  if not tracker then view:_card(cv,D.left,D.row2,D.width,92,"No Missions Recorded Yet");return end
  -- kept across panel opens until the history is replaced or the runs, the counting rules, the boss timing option or a mission's time change
- local d=tracker.data or {};local dcs=mod.io_doss or setmetatable({},{__mode="k"});mod.io_doss=dcs
- local key=table.concat({tostring(d.run_sequence),tostring(d.history_policy_revision),tostring(d.friend_tracking_revision),tostring(mod.io_times_revision),tostring((mod.io_display_options and mod.io_display_options()or {}).boss_map_timing)},"|")
- local dc=dcs[d]
- if not dc or dc.key~=key then dc={key=key,data=P.dossier(tracker)};dcs[d]=dc end
+ local dc=P.dossier_kept(tracker)
  local data=dc.data
  if #data.chars==0 then view:_card(cv,D.left,D.top,D.width,92,"No Missions Recorded Yet");view.io_crumbs={{"Dossier"}};return end
  view.io_dossier_map=function(run)return tracker:run_mission_name(run.context)end
@@ -189,7 +188,11 @@ return function(view,cv,popup)
  view:_sheet(cv,D.top+54)
  local noop=function()end
  local ghost=setmetatable({_jump=noop,_hit=noop,_ctl=noop},{__index=view})
- local function size(fn)return fn(ghost,D.canvas(),ch,0)end
+ -- a card's height is measured by drawing it once on a throwaway canvas, then kept with the dossier for the character, the What Downed You
+ -- list as open or shut as it is, and the screen's size and text widths
+ local res=RESOLUTION_LOOKUP or {};local hk=table.concat({tostring(ch.id),tostring(view.io_dossier_all==ch.id),tostring(res.width),tostring(res.height),tostring(res.scale),tostring(view._render_scale),tostring(view:_w("Missions On File 0123456789",14,F.medium))},"|")
+ dc.heights=dc.heights or {};local hs=dc.heights[hk];if not hs then hs={};dc.heights[hk]=hs end
+ local function size(fn)local h=hs[fn];if not h then h=fn(ghost,D.canvas(),ch,0);hs[fn]=h end;return h end
  local function pair(fa,fb,y,ta,sa,tb,sb)local h=math.max(size(fa),size(fb));view:_card(cv,L,y,W,h,ta,sa);view:_card(cv,R,y,W,h,tb,sb);cv.z=5;fa(view,cv,ch,y);fb(view,cv,ch,y);return h end
  local y=D.top+54;local T=ch.tot
  local h=pair(id_card,down_card,y,ch.name,P.class_name(ch.cls),"What Downed You")

@@ -26,7 +26,10 @@ local function chart(view,cv,y,name,mode,bars)
   if (n-i)%step==0 then cv:text(b.date,cx-30,axis+4,60,18,14,C.muted,"center")end
   if b.id then view:_hit("base",x0+sw*(i-1),top-4,sw,zone+6,K.open_run(view,b.id),{bg=C.row_h})end
  end
- if peak then local cx=math.min(math.max(peak[1],x0+30),x0+sw*n-30);cv:text(Overview.compact(max),cx-60,peak[2]-21,120,16,14,C.value,"center")end
+ if peak then local cx=math.min(math.max(peak[1],x0+30),x0+sw*n-30);cv:text(Overview.compact(max),cx-60,peak[2]-21,120,16,14,C.value,"center")
+  local over,with=0,0;for _,b in ipairs(bars)do if b.damage then with=with+1;if b.over then over=over+1 end end end
+  local note=over>0 and Overview.overkill_note(over,with);if note then view:_tip("base",cx-60,peak[2]-21,120,16,{note})end
+ end
  local ky=y+193;cv:rect(x+36,ky+3,12,12,C.gold,true);cv:text("Win",x+55,ky,60,18,14,C.label)
  local lx2=x+55+view:_w("Win",14)+16;cv:rect(lx2,ky+3,12,12,C.bad,true);cv:text("Loss",lx2+19,ky,60,18,14,C.label)
  cv:text("Bar Height: Your Damage",lx2+19+view:_w("Loss",14)+16,ky,300,18,14,C.label)
@@ -42,6 +45,7 @@ local function overview(view,cv,tracker,cls,name)
  place(2,"Mission Bests",m.span,linked(view,m.bests))
  place(1,"Most Kills By Type In A Mission",m.span,linked(view,m.kills))
  place(2,"Bosses And Clutches",mode,m.other)
+ place(nil,"Revives And Saves",mode,m.support or {})
  place(nil,"Hyper-Critical",nil,m.hyper)
  place(nil,"Perils Of The Warp",nil,m.perils)
 end
@@ -78,7 +82,7 @@ function DRAW.pbb(view,cv,p)
 end
 function DRAW.blo(view,cv,cards)
  local y=D.sheet
- for _,c in ipairs(cards)do y=y+K.card(view,cv,D.left,y,D.width,c.label,nil,c.rows)+10 end
+ for _,c in ipairs(cards)do y=y+K.card(view,cv,D.left,y,D.width,c.label,"Every Mode",c.rows)+10 end
 end
 function DRAW.cw(view,cv,rows)K.card(view,cv,L,D.sheet,W,"Crystalline Will",Overview.mode_names[view.scope.mode],rows)end
 return function(view,cv,popup)
@@ -86,25 +90,33 @@ return function(view,cv,popup)
  if not tracker or not model or model.empty then K.empty(view,cv);return end
  view:_scope(cv,popup,model,true,true);local s=view.scope;local all=s.all_patches
  if view.io_params and view.io_params.class then view.io_cls=view.io_params.class;view.io_params.class=nil end
- local played={};for i,c in ipairs(K.kept(view,tracker,"played",function()return K.played(tracker,s.patch,s.mode,all)end))do played[i]=c end
+ local played,known={},{};for i,c in ipairs(K.kept(view,tracker,"played",function()return K.played(tracker,s.patch,s.mode,all)end))do played[i]=c;known[c.id]=true end
+ -- the page opens on a class you have played; a class picked stays picked, on a tab or in a scope with nothing for it too
+ local own,default,pick=#played,played[1],view.io_cls
  local history=(view.io_cls_tab or "build_history")=="build_history" and BuildHistory.data(view,tracker)
  if history then
-  local known={}
-  for _,c in ipairs(played)do known[c.id]=true end
   for id in pairs(history.classes)do
-   if not known[id] then played[#played+1]={id=id,name=Overview.class_name(id)}end
+   if not known[id] then known[id]=true;played[#played+1]={id=id,name=Overview.class_name(id)}end
   end
-  table.sort(played,function(a,b)return a.name<b.name end)
  end
- if #played==0 then
+ local reading=history and BuildHistory.loading(history)
+ local what=s.mode=="expedition" and "Expedition" or s.mode=="mortis" and "Mortis Trial" or Overview.mode_names[s.mode] or ""
+ local where=s.patch and not all and "In This Patch" or "Yet"
+ if pick and not known[pick] and (#played>0 or reading)then known[pick]=true;played[#played+1]={id=pick,name=Overview.class_name(pick)}end
+ if #played>own then table.sort(played,function(a,b)return a.name<b.name end)end
+ -- with no class of your own and none picked, the first of your teammates' once every match is read, as the list can still grow
+ if not default and not reading then default=played[1]end
+ if not default and not (pick and known[pick])then
   local tab=history and "build_history" or "overview"
   K.tabs(view,cv,{{"build_history","Build History"},TABS[1]},tab,function(v)view.io_cls_tab=v end)
   view.io_crumbs={{"Classes"}}
-  view:_card(cv,D.left,D.sheet,D.width,92,history and (BuildHistory.loading(history) or "No "..(s.mode=="expedition" and "Expedition" or Overview.mode_names[s.mode] or "").." Builds Recorded "..(s.patch and not all and "In This Patch" or "Yet")) or "No Missions Recorded Yet")
+  view:_card(cv,D.left,D.sheet,D.width,92,history and (reading or "No "..what.." Builds Recorded "..where) or "No Missions Recorded Yet")
+  -- the panel draws only when something changes, so the next frame is asked for while matches are read
+  if reading then view.redraw_at=math.min(view.redraw_at or math.huge,view.now or 0)end
   return
  end
- local cur=played[1];local opts={}
- for _,c in ipairs(played)do opts[#opts+1]={value=c.id,label=c.name,n=c.games and c.games..(c.games==1 and " Game"or " Games")};if c.id==view.io_cls then cur=c end end
+ local cur=default;local opts={}
+ for _,c in ipairs(played)do opts[#opts+1]={value=c.id,label=c.name,n=c.games and c.games..(c.games==1 and " Run"or " Runs")};if c.id==pick then cur=c end end
  local cls,name=cur.id,cur.name
  K.dropdown(view,cv,popup,"io_ccls",D.right-250,D.top,250,"Class:",name,cls,opts,function(v)view.io_cls=v;if view.scroll then view.scroll[view.page]=0 end end)
  local x=extras(view,tracker,cls);local list={{"build_history","Build History"},TABS[1],TABS[2]}
@@ -120,7 +132,8 @@ return function(view,cv,popup)
  K.tabs(view,cv,list,tab,set)
  local up=tab~="build_history"and function()set("build_history")end or nil
  view.io_crumbs={{"Classes",up},{name,up},{tl}}
- if tab=="build_history"then BuildHistory.draw(view,cv,popup,history,cls)
+ if tab~="build_history"and not DRAW[tab]and not cur.games then view:_card(cv,D.left,D.sheet,D.width,92,"No "..what.." Missions As "..name.." "..where)
+ elseif tab=="build_history"then BuildHistory.draw(view,cv,popup,history,cls)
  elseif tab=="damage"then damage(view,cv,popup,tracker,cls)
  elseif DRAW[tab]then view:_sheet(cv,D.sheet);DRAW[tab](view,cv,x[tab]);view:_sheet_end(cv)
  elseif tab=="streaks"and all then

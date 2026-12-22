@@ -63,7 +63,7 @@ if not rows then
 end
 ```
 
-A `nil` never means zero. Zero damage comes back as `0`.
+A `nil` never means zero. Zero damage comes back as `0`. A field inside an answer works the same way: `nil` means I/O doesn't know, so check for it before you add figures up.
 
 Everything you get back is a fresh copy made for you. Keep it, sort it, change it; nothing in I/O is affected, and no other mod sees your changes. A [reader](#reader) hands back the same copy until something changes, and it's still yours alone.
 
@@ -92,9 +92,9 @@ A number doesn't mean a slot. `api.player_damage(1)` finds no one.
 local live, history = api.revision()
 ```
 
-Two numbers that only ever go up. `live` goes up when anything `squad()`, `player_damage()`, `roster()`, `whoami()` or `streaks()` would show has changed: damage, kills, downs, deaths, who's in the squad, your streaks. `history` goes up when a match is saved, deleted or recounted, a clear time is edited, history is rebuilt, imported, restored or split by Split Patch Records, or the Boss timing setting, Imported Matches Count For Records or Keep Private Games Separate is changed.
+Two numbers that only ever go up. `live` goes up when anything `squad()`, `player_damage()`, `roster()`, `whoami()` or `streaks()` would show has changed: damage, kills, downs, deaths, who's in the squad, your streaks. `history` goes up when a match is saved, deleted or recounted, a clear time is edited, history is rebuilt, imported, restored or split by Split Patch Records, or Boss Maps: Time To The Boss Death, Imported Matches Count For Records or Keep Private Games Separate is changed.
 
-`mission()`'s `tracked_seconds` counts up until the mission is won, or the boss dies with Boss timing on, without moving `live`, so read `mission()` directly when you want a timer.
+`mission()`'s `tracked_seconds` counts up until the mission is won, or the boss dies with Boss Maps: Time To The Boss Death on, without moving `live`, so read `mission()` directly when you want a timer.
 
 Calling it costs almost nothing and makes no garbage, so call it every frame and only ask for the real data when a number moves.
 
@@ -115,7 +115,7 @@ The mission being played. When there isn't one you still get a table, `{ active 
 | `difficulty` | the danger level, a Havoc rank as a string, or `"psykhanium"` |
 | `mode` | `"havoc"`, `"non-havoc"`, `"expedition"` or `"mortis"` (Mortis Trials) |
 | `patch` | the game patch it's played on |
-| `solo` | `true` in SoloPlay |
+| `solo` | `true` in SoloPlay and in a mission hosted on a player's own PC |
 | `training` | `true` in the Psykhanium's training grounds, `false` in Mortis Trials |
 | `full` | `false` if I/O joined late, so it only saw part of the mission |
 | `tracked_seconds` | how long I/O has been watching, in seconds (`nil` in the Psykhanium) |
@@ -142,7 +142,7 @@ One row per player in the mission: everything I/O's Squad Cards show. You come f
 | `damage.share` | their part of the squad's damage, from 0 to 1 |
 | `damage.boss` | damage to bosses (useful damage, or all of it with `overkill = true`) |
 | `kills.total` | every kill |
-| `kills.lesser`, `kills.elite`, `kills.special`, `kills.boss` | kills by enemy kind, as the scoreboard's Horde, Elites, Specials and Bosses (Monstrosities and Captains) |
+| `kills.lesser`, `kills.elite`, `kills.special`, `kills.boss` | kills by enemy kind, as the scoreboard's Horde, Elites, Specials and Bosses (Monstrosities, Captains and Daemonhosts) |
 | `kills.melee`, `kills.ranged` | horde and elite kills, split by whether the enemy fights up close or at range |
 | `hits.weakspot`, `hits.critical` | weakspot and critical hits |
 | `downs`, `deaths` | times downed and killed |
@@ -171,7 +171,7 @@ One player's damage this mission.
 
 When `found` is `false`, the zeros are real zeros, not an error. A player who's in the mission but hasn't hit anything yet is `found = true` with zeros.
 
-`category` can be `"total"` (the default), `"melee"`, `"ranged"`, `"other"`, `"boss"`, `"dot"` for all damage over time, or one kind of it: `"dot_bleed"`, `"dot_burn"`, `"dot_soulblaze"`, `"dot_toxin"`, `"dot_sanctification"`, `"dot_other"`.
+`category` can be `"total"` (the default), `"melee"`, `"ranged"`, `"other"`, `"boss"`, `"dot"` for all damage over time, or one kind of it: `"dot_bleed"`, `"dot_burn"`, `"dot_soulblaze"`, `"dot_toxin"`, `"dot_sanctification"`, `"dot_other"`. Companion damage is in `"total"`, not in `"other"`.
 
 `armour` is the game's own armour key: `"unarmored"`, `"armored"` (Flak), `"resistant"` (Unyielding), `"disgustingly_resilient"` (Infested), `"super_armor"` (Carapace), `"berserker"` (Maniac) or `"unknown"`.
 
@@ -219,7 +219,7 @@ Your runs in progress: the counts behind I/O's Streaks page. Each goes back to 0
 | `melee_headshots`, `ranged_headshots` | the same, one kind only |
 | `kills` | kills in a row, from attacks that each killed something; an attack that kills nothing starts it again |
 | `dodges` | melee dodges in a row |
-| `kills_without_a_down` | kills on the class you're playing since you last went down, with Havoc and other missions counted apart |
+| `kills_without_a_down` | kills on the class you're playing since you last went down, with each mode counted apart, and private games too unless Keep Private Games Separate is off |
 
 ### history
 
@@ -250,14 +250,14 @@ Each match in `matches`:
 | `imported` | `true` for a match imported from Power DI, Scores or DOPAMINE. I/O counts these in totals, averages and streaks, but they hold no records or bests unless the player switches on Imported Matches Count For Records (the setting `imported_records`), so leave them out of your records too unless it's on |
 | `mission`, `display_name` | the mission's internal and shown names |
 | `difficulty`, `mode`, `patch` | as in [mission](#mission) |
-| `class`, `character`, `character_name` | who you played |
-| `kills.total`, `kills.elite`, `kills.special`, `kills.boss` | your kills |
-| `damage.own_useful` | your useful damage: `0` if you dealt none, `nil` only if the match has no squad numbers |
-| `damage.team_useful` | the squad's useful damage (`nil` when the match has no squad numbers) |
+| `class`, `character`, `character_name` | who you played; `character` is `nil` for an imported match whose save didn't say |
+| `kills.total`, `kills.elite`, `kills.special`, `kills.boss` | your kills; `nil` for a count the match never kept, as in some imported matches |
+| `damage.own_useful` | your useful damage: `0` if you dealt none, `nil` if the match has no squad numbers or can't tell how much of your damage was useful, as in a match imported from DOPAMINE |
+| `damage.team_useful` | the squad's useful damage, `nil` when it isn't known for anyone; in an imported match it leaves out players whose useful damage isn't known |
 | `damage.own_reported` | your damage with overkill: `0` if you dealt none, `nil` only if the match kept no damage figures at all |
 | `run_kind` | `"full"` for a whole mission, `"late_join"` when I/O joined partway, `"partial_unknown"` for a partial Havoc mission it can't tell apart, `"early_leave"` when you left, `"rejoined"` for a mission you left and came back to |
 
-Only matches I/O counts in its own statistics are listed. Missions you left, late joins and rejoins are included, marked by `run_kind` and `full`, unless your Counting settings leave them out. What isn't listed (discarded or hidden matches, matches your Counting settings exclude, and games with no result) is counted in `excluded`. Private games are listed with their real `mode`, but I/O counts them in its own Private mode, apart from public games, unless the player switches off Keep Private Games Separate (the setting `keep_private_games_separate`: unset or `true` keeps them apart, `false` counts them with the rest).
+Only matches I/O counts in its own statistics are listed. Missions you left, late joins and rejoins are included, marked by `run_kind` and `full`, unless your Counting settings leave them out. What isn't listed (discarded or hidden matches, matches your Counting settings exclude, partly recorded matches, and games with no result) is counted in `excluded`. Private games are listed with their real `mode`, but I/O counts them in its own Private mode, apart from public games, unless the player switches off Keep Private Games Separate (the setting `keep_private_games_separate`: unset or `true` keeps them apart, `false` counts them with the rest).
 
 SoloPlay matches are listed as private games.
 
@@ -269,13 +269,15 @@ local full = api.history_match(id)
 
 One match with everything I/O saved about it: the damage tables, the timeline, incidents, records and more. This reads that match's file, so call it when someone opens a match, not every frame.
 
+`incidents` counts a down that ended in death as a death only, as `squad()` and I/O's pages do.
+
 The fields follow I/O's frontend contract (`capabilities.frontend_contract` says which version). An `availability` table says which of the big parts the match has, since older matches may not have them all.
 
-Frontend contract 3: `history_match` no longer hands out `experimental`, `availability.experimental` or `haymaker`, and a match imported from DOPAMINE has `kill_categories.horde` in place of `horde_melee` and `horde_ranged`. Everything else is as in contract 2.
+Frontend contract 3: `history_match` no longer hands out `experimental`, `availability.experimental` or `haymaker`, and a match imported from DOPAMINE has `kill_categories.horde` in place of `horde_melee` and `horde_ranged`. The rest is as in contract 2, apart from the later changes to `history_match` listed under [Changes since version 1](#changes-since-version-1).
 
 Frontend contract 2 (I/O 1.0.4): a saved match keeps what I/O's pages read, and older saves are tidied to match. I/O packs some parts on disk, but `history_match` hands them out read back, in the shapes below.
 
-- `party_records.members[]` no longer has `enemy`, `armour`, `weapons` or `quality`. Kills and `best` are as before.
+- `party_records.members[]` no longer has `enemy`, `armour`, `weapons` or `quality`. Kills and `best` are as before. In a match imported from another mod, a kill count its save never held can be missing, `kills.total` too.
 - `party_records.members[].best.single_hit` is the biggest hit that wasn't an explosion; an explosion is only ever `best.explosive_single_hit`. A match saved before explosions were kept apart can still hold its biggest explosion as `single_hit` too, with `category = "explosion"`. I/O's pages skip a `single_hit` like that, and so should you.
 - `combat_timeline` hits are `{time_ms, reported, useful_or_false, profile, attack_type, result, flags}`, without the eighth number, the running sequence; segments have no `sequence`. Its `streak_events` keep only resets whose cause is `knocked_down` or `died`. The streak counters are as before.
 - `enemy_kill_counts.members[]` keeps `personal` and `enemy_kills`, without `class`.
@@ -305,7 +307,7 @@ Just the damage numbers for one match, without loading the whole thing. Unlike `
 |---|---|
 | `own_useful`, `team_useful`, `own_reported` | as in [history](#history) |
 | `run_kind` | as in [history](#history) |
-| `excluded` | `true` if `history()` leaves it out, for any of the reasons listed there |
+| `excluded` | `true` if `history()` leaves it out, for any of the reasons listed there, otherwise `nil` |
 | `countable` | `true` if `history()` lists it; always the opposite of `excluded` |
 
 ### names
@@ -340,8 +342,8 @@ Get told when a mission starts or ends instead of checking yourself.
 | Field | What it is |
 |---|---|
 | `victory` | `true` for a win, `false` for a loss |
-| `saved` | `true` if the match was saved |
-| `id` | the saved match's id, for [history_match](#history_match); `nil` when the match wasn't saved |
+| `saved` | `true` if the match was added to your history, which I/O writes to disk shortly after; `false` when it wasn't, or when I/O's saving is off |
+| `id` | the match's id, for [history_match](#history_match); `nil` when `saved` is `false` |
 
 Your handler runs safely: if it errors, I/O carries on, and the error is logged once. Each handler gets its own table, so changing it doesn't affect anyone else.
 
@@ -377,7 +379,7 @@ Darktide reports every hit's full damage, even when the enemy only had a sliver 
 - `useful`: what actually came off the enemy's health. This is the fair number for comparing players, and it's what I/O's scoreboard shows.
 - `overkill`: the rest, past what the enemy had left.
 - `unknown`: damage where I/O couldn't tell how it split, usually because it never saw that enemy's health.
-- `reported`: all of it, `useful + overkill + unknown`.
+- `reported`: all of it, `useful + overkill + unknown`, plus what an enemy's hit cap stopped, which only `history_match()` gives, as `capped`.
 
 Damage to void shields is left out of every number, as it is on I/O's own pages.
 
@@ -407,7 +409,7 @@ Damage to void shields is left out of every number, as it is on I/O's own pages.
 
 ## What isn't shared
 
-- Steam ids, Steam names, account ids and friends' names. Other players didn't agree to share those with every mod, so they're taken out of everything, full matches included. Where a match keeps something under a player's account id, you get it under their character id instead.
+- Steam ids, Steam names, account ids and friends' names. Other players didn't agree to share those with every mod, so they're taken out of everything, full matches included. Where a match keeps something under a player's account id, you get it under their character id instead. Some imported matches never held a character id; those players come under a made-up one, like `"operative_2"`, which means nothing outside that match.
 - Anything that changes I/O: recording, settings, deleting or importing matches. The mod's own `io_*` functions are for its own pages and can change without notice: `io_delete_match(id, source)` deletes only SoloPlay matches (`"solo"`) and Psykhanium logs (`"logs"`), and Match History's matches go through `io_delete_matches(ids)`, which keeps a backup.
 - Talent and blessing figures. With Talents & Blessings on, I/O records what your own talents and blessings did for a match's Build tab, but `history_match()` doesn't hand them out.
 
@@ -424,3 +426,10 @@ Damage to void shields is left out of every number, as it is on I/O's own pages.
 - `squad()` rows gained downs, deaths, weakspot and critical hits, boss damage, and lesser, melee and ranged kills.
 - New calls: `revision()`, `streaks()`, `names()`, `on()` and `off()`.
 - `reader()` came later in version 2, so check `api.reader` exists before you use it.
+- Later in version 2, `history()` and `run_damage()` began giving `nil` instead of `0` for an imported match's useful damage, and `history()` for its kills, when the save never held them.
+- Later in version 2, `history_match()` began leaving out `party_records.members[].kills.total`, instead of giving `0`, for a teammate in an imported match whose save held no kills.
+- Later in version 2, `incidents` in `history_match()` began counting a down that ended in death as the death alone. It used to count both.
+- Later in version 2, `history_match()` stopped handing out `context.team_accounts`, and a player whose character id was never saved comes under a made-up one, like `"operative_2"`.
+- Later in version 2, `history()` and `history_match()` began leaving out partly recorded matches, which I/O lists but doesn't count. A game patch that breaks part of the recording causes them.
+- Later in version 2, `mission_end` began giving `saved` as `false`, with no `id`, when I/O's saving is off.
+- Later in version 2, `player_damage()`'s `"other"` stopped counting companion damage. It's still in `"total"`.

@@ -2,23 +2,32 @@
 local mod=get_mod("information_overload")
 local Overview=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/io_overview")
 local Warm=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/warm_parts")
+local Labels=mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/saved_labels")
 local S={KEY="psyk_summary_v1"}
 -- Raise it when an update counts differently; a summary saved under another number is counted again.
-S.COUNT_VERSION=3
-local ARMOUR={"unarmored","armored","berserker","super_armor","resistant","disgustingly_resilient"}
+S.COUNT_VERSION=5
+local ARMOUR=Warm.ARMOUR
 local function copy(v)if type(v)~="table"then return v end;local t={};for k,x in pairs(v)do t[k]=copy(x)end;return t end
 S.copy=copy
 function S.loadout(run)local c=run and run.context or {};local L=c.operative_loadouts;return L and (L[tostring(c.character)]or L[c.character_name])or {}end
 -- blessings and perks in name order, so the same ones in other slots are one loadout
 local function sorted(s,sep)if type(s)~="string"then return ""end;local t={};for x in (s..sep):gmatch("(.-)"..sep:gsub("%p","%%%0"))do t[#t+1]=x end;table.sort(t);return table.concat(t,sep)end
 function S.key(weapon,blessings,perks)return tostring(weapon).."|"..sorted(blessings,", ").."|"..sorted(perks," / ")end
+-- a weapon counts under its template and its blessings under their ids, as names change with the game's language: the loadout's key, its weapon's,
+-- the names it was saved with, and its template with its blessings' names, all that one saved without blessing ids has. One saved before any
+-- of those were kept counts under its names alone
+local function ids(lo)
+ local t,weapon=lo.melee_template,lo.melee;local text=S.key(weapon,lo.melee_blessings,lo.melee_perks)
+ if type(t)~="string"or t==""then return text,weapon,text end
+ local b=lo.melee_blessings;local traits=lo.melee_traits;local half=S.key(t,b,lo.melee_perks)
+ if type(traits)=="table"and traits[1]then local l={};for i,x in ipairs(traits)do l[i]=tostring(x.id)..":"..tostring(x.rarity)end;b=table.concat(l,", ")end
+ return S.key(t,b,lo.melee_perks),t,text,half
+end
 -- from what the match keeps on its line (warm_parts.lua), or else from its file
 function S.kept(run)return Warm.saved(run,"melee")~=nil end
 function S.hits(run)
  local kept=run and Warm.saved(run,"melee");if kept then return copy(kept)end
- local g=run and run.damage and run.damage.melee or {};local out={}
- for _,a in ipairs(ARMOUR)do local b=g[a];out[a]={dmg=b and b.total or 0,n=b and b.hits or 0}end
- local all=g.all;out.all={dmg=all and all.total or 0,n=all and all.hits or 0};return out
+ return Warm.melee(run or {})
 end
 -- The matches Overview counts but Mortis Trials, which are no missions, unsorted.
 function S.counted(data)local out={};for _,run in ipairs(data and data.run_history or {})do if Overview.accepted(run)and run.context.mode~="mortis"then out[#out+1]=run end end;return out end
@@ -26,8 +35,8 @@ function S.counted(data)local out={};for _,run in ipairs(data and data.run_histo
 local function sig(runs)local n,a,b=0,0,0;for _,run in ipairs(runs)do local id=tonumber(run.id)or 0;n=n+1;a=a+id;b=b+id*id end;return n,a,b end
 function S.matches(sum,runs)local n,a,b=sig(runs);return type(sum)=="table"and sum.version==S.COUNT_VERSION and sum.count==n and sum.ids==a and sum.sq==b end
 function S.ready(sum,data)return S.matches(sum,S.counted(data))end
-function S.new()return {version=S.COUNT_VERSION,count=0,ids=0,sq=0,loadouts={},weapons={}}end
-function S.loaded(v)return type(v)=="table"and v.version==S.COUNT_VERSION and type(v.loadouts)=="table"and type(v.weapons)=="table"and v or nil end
+function S.new()return {version=S.COUNT_VERSION,count=0,ids=0,sq=0,loadouts={},weapons={},names={}}end
+function S.loaded(v)return type(v)=="table"and v.version==S.COUNT_VERSION and type(v.loadouts)=="table"and type(v.weapons)=="table"and type(v.names)=="table"and v or nil end
 local function bump(map,key,h,diff,sign)
  local e=map[key]or {runs=0,dmg=0,n=0,arm={},diffs={}};map[key]=e
  e.runs=e.runs+sign;e.dmg=e.dmg+sign*h.all.dmg;e.n=e.n+sign*h.all.n
@@ -41,7 +50,9 @@ end
 function S.add(sum,run,sign)
  local lo=S.loadout(run);local h=lo.melee and S.hits(run)
  local id=tonumber(run.id)or 0;sum.count=sum.count+sign;sum.ids=sum.ids+sign*id;sum.sq=sum.sq+sign*id*id
- if h then local diff=Overview.diff_label(run.context);bump(sum.loadouts,S.key(lo.melee,lo.melee_blessings,lo.melee_perks),h,diff,sign);bump(sum.weapons,lo.melee,h,diff,sign)end
+ if h then local diff=Overview.diff_label(run.context);local key,weapon,text,half=ids(lo);bump(sum.loadouts,key,h,diff,sign);bump(sum.weapons,weapon,h,diff,sign)
+  -- the names stay when their match goes, as they name the same weapon still
+  if weapon~=lo.melee and Labels.known(lo.melee)then if half~=key then sum.names[half]=key end;sum.names[text],sum.names[lo.melee]=sum.names[half]or key,weapon end end
  return sum
 end
 -- Takes off the counted matches that left and adds the ones that came; false when sum did not hold the matches before, or too many moved to read at once.
@@ -63,11 +74,26 @@ function S.step(job,more)
  until not more()
  return job.i>=#job.runs
 end
--- The bench loadout's own missions when it has any, else every loadout of the same weapon.
-function S.pick(sum,weapon,blessings,perks)
+-- what a map holds under an id and under every name that id was saved with, the matches from before ids were kept; its own entry where it is one
+local function gather(sum,map,id,name,half)
+ local names=sum.names;id=id~=name and id or names[name]or name;id=names[id]or id
+ local first,out=map[id],nil
+ local function take(e)if not e then return end;if not first then first=e;return end
+  out=out or copy(first);out.runs=out.runs+e.runs;out.dmg=out.dmg+e.dmg;out.n=out.n+e.n
+  for d,n in pairs(e.diffs)do out.diffs[d]=(out.diffs[d]or 0)+n end
+  for a,v in pairs(e.arm)do local b=out.arm[a]or {dmg=0,n=0};out.arm[a]=b;b.dmg=b.dmg+v.dmg;b.n=b.n+v.n end
+ end
+ if name~=id then take(map[name])end
+ if half and half~=name and half~=id and not names[half]then take(map[half])end -- no match has tied its names to the ids yet
+ for n,to in pairs(names)do if (names[to]or to)==id and n~=name and n~=id then take(map[n])end end
+ return out or first
+end
+-- The bench loadout's own missions when it has any, else every loadout of the same weapon. lo is the loadout as saved, where the session kept one.
+function S.pick(sum,weapon,blessings,perks,lo)
  if not sum or not weapon then return nil end
- local e=sum.loadouts[S.key(weapon,blessings,perks)];if e then return e,true end
- e=sum.weapons[weapon];if e then return e,false end
+ local text=S.key(weapon,blessings,perks);local key,id,half=text,weapon,nil;if lo and lo.melee==weapon then local _;key,id,_,half=ids(lo)end
+ local e=gather(sum,sum.loadouts,key,text,half);if e then return e,true end
+ e=gather(sum,sum.weapons,id,weapon);if e then return e,false end
 end
 function S.diffs(e)local out={};for l in pairs(e and e.diffs or {})do out[#out+1]=l end;table.sort(out,function(a,b)if e.diffs[a]~=e.diffs[b]then return e.diffs[a]>e.diffs[b]end;return a<b end);return out end
 -- The one copy the main file keeps. sum is nil while it is counted again in the hub.

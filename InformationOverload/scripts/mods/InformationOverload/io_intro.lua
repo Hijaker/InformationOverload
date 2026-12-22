@@ -13,13 +13,13 @@ local PIN_SAY={"See this pin? Use it to make the menu stay expanded or not."}
 -- after the pin the cog shows Classes on its Build History tab, then Data and Help from its own slot, the tab and rows it names lit
 local BH_STEP={page="classes",key="io_cls_tab",tab="build_history",glow="tab",say={"'Build History' shows the builds you and your teammates run, and how they perform."}}
 local TOUR={BH_STEP,{part="data",hi={"Import From Other Mods"},say={"Used other mods to record mission data in the past?","'Import From Other Mods' brings them over to me."}},
- {part="help",hi={"Make Report"},say={"If something looks wrong.","You can 'Make Report' which packages recent log files together into one zip."}},
+ {part="help",hi={"Make Report"},say={"If something looks wrong,","you can 'Make Report', which packages recent log files together into one zip."}},
  {part="help",hi={"Send Report"},say={"'Send Report' will upload that zip to my cloud to be analysed.","If you do generate a report, please add a short description of the problem."}}}
 -- saved data that would not open: the cog says so from its slot, then shows Help with Make Report and Send Report lit
 local SAVEOFF_SAY={"Something went wrong opening your saved data.","I've stopped saving so nothing gets lost.","Your files are safe."}
 local SAVEOFF_TOUR={{part="help",hi={"Make Report","Send Report"},say={"Press 'Make Report', then 'Send Report', so it can be fixed."}}}
 -- saved files that would not read and were left out: the cog says so, then shows Help the same way
-local SKIPPED_SAY={"Some of your saved matches couldn't be read, so I left them out.","Everything else loaded, and saving works."}
+local SKIPPED_SAY={"Some of your saved files couldn't be read, so I left them out.","Everything else loaded, and saving works."}
 local SKIPPED_TOUR={{part="help",hi={"Make Report","Send Report"},say={"Press 'Make Report', then 'Send Report', so they can be looked at."}}}
 -- for players updating from 1.1 who saw the intro before: the cog says its welcome over the panel as the intro does, settles into its slot, shows Build History, the newest match's Build tab,
 -- Match History's Mode open on Mortis Trials, Settings › Tracker's Live Stats and Boss Damage Popup and Settings › Data's Recording rows,
@@ -39,7 +39,11 @@ local GLYPHS="0123456789ABCDEF#$%&*+=<>?/|"
 -- then it hovers just above the pin, its one line to the right of it over the Back row
 local TALK,SLOT,PIN={660,305,206},{44,808,23},{44,-26,48}
 local FOOT={16,842,1290,44}
-local I={PAGES=PAGES,SCREENS_SAY=SCREENS_SAY,REPLY=REPLY,PIN_SAY=PIN_SAY,TOUR=TOUR,CATCHUP_SAY=CATCHUP_SAY,CATCHUP_REPLY=CATCHUP_REPLY,CATCHUP_TOUR=CATCHUP_TOUR,CATCHUP_SEEN=CATCHUP_SEEN,SLIDE_T=SLIDE_T,TALK=TALK,SLOT=SLOT,PIN=PIN,FOOT=FOOT};I.__index=I
+-- Skip sits at the right end of the foot on every step, and ends the tutorial once held this long
+local SKIP,SKIP_HOLD={FOOT[1]+FOOT[3]-72,FOOT[2]+5,64,34},.8
+local I={PAGES=PAGES,SCREENS_SAY=SCREENS_SAY,REPLY=REPLY,PIN_SAY=PIN_SAY,TOUR=TOUR,CATCHUP_SAY=CATCHUP_SAY,CATCHUP_REPLY=CATCHUP_REPLY,CATCHUP_TOUR=CATCHUP_TOUR,CATCHUP_SEEN=CATCHUP_SEEN,SLIDE_T=SLIDE_T,TALK=TALK,SLOT=SLOT,PIN=PIN,FOOT=FOOT,SKIP=SKIP,SKIP_HOLD=SKIP_HOLD};I.__index=I
+-- Reset Tutorial and /io_intro: the intro, its tour, the Catch-up and the End Screen tip all play again
+function I.forget()for _,k in ipairs({"intro_seen","intro_tour_seen",CATCHUP_SEEN,"endscreen_debrief_tip_seen"})do mod:set(k,nil)end;mod.io_intro_broken=nil end
 -- the logo's own baked samples as rects, a run repeated down the rows kept as one
 local RECTS={}
 do local open={}
@@ -176,12 +180,6 @@ function I:to_slot()
  after(self,.6,function()self.lit_slot=true;self.dirty=true end)
  after(self,1.05,function()if self.phase=="screens"then self:tour(1)end end)
 end
--- Skip during the Catch-up's welcome ends it with its goodbye, onto Overview
-function I:skip()
- if self.catchup then self.q={};self.fly=nil;self.mode=nil;self.talk=nil;self.say=nil;self.alpha,self.alpha_to=0,0;self.lit_slot=true;self.want=0;mod:set(CATCHUP_SEEN,true);return self:done()end
- self.q={};self.fly=nil;self.mode=nil;self.talk=nil;self.say=nil;self.alpha,self.alpha_to=0,0;self.lit_slot=true
- self:screens();after(self,.4,function()if self.phase=="screens"then self:explain()end end)
-end
 -- reaching Screens is what counts as seen, so a crash after it never replays the intro; it counts the Catch-up seen too
 function I:screens()
  local v=self.view;self.phase="screens";self.first=true;self.want=0;self.talk=nil;self.dirty=true
@@ -268,7 +266,7 @@ function I:home(fly)
  self:flight(self.at or SLOT,SLOT,.55,function()self.mode="pop";self.pop=self.now
   after(self,.6,function()if self.mode=="pop"then self.mode=nil end;self.away=false;self.dirty=true end)end)
 end
--- Skip or leaving Settings ends the saving-off message where it is; the rows it named keep glowing until used
+-- leaving Settings ends the saving-off message where it is; the rows it named keep glowing until used
 function I:stop()self.q={};self.say=nil;self.slide=nil;self.phase="over";self:home(true)end
 -- the cog that closes Settings ends the intro, and it has its last word from its slot; Settings closes onto the page it opened from, not a step's page, and the Catch-up's onto Overview however it ends
 function I:done()
@@ -288,6 +286,17 @@ function I:click(view,x,y)
  if d.where=="foot"and not self.pinned_told then self:pin()
  elseif self.phase=="screens"and (d.where=="pin"or d.where=="foot"and self.ti)then local n=d.where=="pin"and 1 or self.ti+1;if (self.steps or TOUR)[n]then self:tour(n)else self:finish()end
  else self:home(true)end
+end
+-- Skip shows on every step but the last tour stop, and never on the saving-off message or once the tutorial is over
+function I:skippable()
+ if self.saveoff or self.phase=="over"then return false end
+ return not (self.phase=="screens"and self.ti==#(self.steps or TOUR))
+end
+-- Skip ends the whole tutorial from any step as finishing would, seen, but with no goodbye: Settings left, Overview open, nothing held or lit
+function I:skip_all()
+ local v=self.view;self.q={};self.say=nil;self.talk=nil;self.fly=nil;self.slide=nil;self.hi=nil;self.first=false;self.phase="over";self.mode=nil;self.away=false;self.hold_drawer=nil;self.tour_done=true;unglow(self)
+ mod:set("intro_seen",true);mod:set("intro_tour_seen",true);mod:set(CATCHUP_SEEN,true)
+ v.settings_from=nil;v.dd=nil;v.page="overview"
 end
 function I:shell()return self.phase=="talk"or self.phase=="flying"end
 function I:draw(view,renderer)

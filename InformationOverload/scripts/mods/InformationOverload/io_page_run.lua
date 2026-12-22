@@ -10,18 +10,22 @@ local Private=mod:io_dofile(base.."private_games")
 local Data=mod:io_dofile(base.."io_data_missions")
 local People=mod:io_dofile(base.."mission_presentation")
 local Team=mod:io_dofile(base.."team_damage")
-local H=mod:io_dofile(base.."history_presentation")
+local H=mod:io_dofile(base.."history_presentation");local Catalog=mod:io_dofile(base.."enemy_catalog")
 local Times=mod:io_dofile(base.."mission_times")
 local Patch=mod:io_dofile(base.."game_patch")
 local Faction=mod:io_dofile(base.."havoc_faction")
 local Friends=mod:io_dofile(base.."friend_stats")
 local Identity=mod:io_dofile(base.."player_identity")
 local Timeline=mod:io_dofile(base.."combat_timeline")
+local Executions=mod:io_dofile(base.."hyper_critical");local SquadBuilds=mod:io_dofile(base.."squad_builds").builds
 local KillStreaks=mod:io_dofile(base.."kill_streaks")
 local Graph=mod:io_dofile(base.."io_mission_graph")
 local Proximity=mod:io_dofile(base.."squad_proximity")
+local Clutch=mod:io_dofile(base.."clutch_tracking")
+local Nav=mod:io_dofile(base.."dashboard_navigation")
 local Build=mod:io_dofile(base.."io_build_page")
-local ARMOUR_NAME=mod:io_dofile(base.."io_data_people").ARMOUR_NAME
+local Leave=mod:io_dofile(base.."io_data_people")
+local ARMOUR_NAME=Leave.ARMOUR_NAME
 local Trials=mod:io_dofile(base.."mortis_trials")
 local HitStreak,HealthStreak=KillStreaks.hit,KillStreaks.health
 -- who can be tracked on the Friends page: anyone known by id who isn't already a Steam friend
@@ -33,10 +37,10 @@ end
 local C,DASH,fmt=D.c,Overview.dash,Data.fmt
 local function armour(k)return ARMOUR_NAME[k]or "Unknown"end
 local TABS={{"endscreen","Debrief"},{"build","Build"},{"overview","Overview"},{"damage","Damage"},{"ff","Friendly Fire"},{"deaths","Deaths"},{"atk","Attacks"}}
-local CATS={{"total","All Damage","Total Damage"},{"melee","Melee","Melee Damage"},{"ranged","Ranged","Ranged Damage"},{"companion","Companion","Companion Damage"},{"dot","Damage Over Time","Damage Over Time"},{"dot_bleed","Bleed","Bleed"},{"dot_burn","Burn","Burn"},{"dot_soulblaze","Soulblaze","Soulblaze"},{"dot_toxin","Toxin","Toxin"},{"dot_sanctification","Sanctification","Sanctification"}}
+local CATS={{"total","All Damage","Total Damage"},{"melee","Melee","Melee Damage"},{"ranged","Ranged","Ranged Damage"},{"companion","Companion","Companion Damage"},{"dot","Damage Over Time","Damage Over Time"},{"dot_bleed","Bleed","Bleed"},{"dot_burn","Burn","Burn"},{"dot_soulblaze","Soulblaze","Soulblaze"},{"dot_toxin","Toxin","Toxin"},{"dot_sanctification","Sanctification","Sanctification"},{"other","Other","Other Damage"}}
 local DOTS={{"dot_bleed","Bleed"},{"dot_burn","Burn"},{"dot_soulblaze","Soulblaze"},{"dot_toxin","Toxin"},{"dot_sanctification","Sanctification"},{"dot_other","Other DoT"}}
 local function pct(n,d)if not d or d<=0 then return DASH end;return string.format("%.1f%%",100*n/d)end
-local function find(tracker,id)for i,run in ipairs(tracker.data.run_history or {})do if run.id==id then return run,i end end end
+local find=Overview.run_by_id
 local function stamp(run,n)return type(n)=="number"and Times.format(Times.marker(run,n))or nil end
 local function plain(s)return (tostring(s):gsub("{#[^}]*}",""))end
 local function you_first(a,b)if a.you~=b.you then return a.you==true end;return a.label<b.label end
@@ -65,52 +69,58 @@ end
 -- an entry that is the player: the character's own, or one kept under its unit before the character was known
 local function is_me(id,p,me)return id~="unknown_operative"and (p.personal==true or tostring(id)==me)end
 local function mine(data,c)local me,ids=tostring(c.character),{};for id,p in pairs(data and data.members or {})do if is_me(id,p,me)then ids[id]=true end end;return ids end
-local function damage_types(data,player,over)
+local function damage_types(data,player)
  local rows={}
- for _,e in ipairs({{"total","All Damage"},{"melee","Melee"},{"ranged","Ranged"},{"companion","Companion"},{"dot","Damage Over Time"},{"boss","Boss Damage"}})do
-  local b=Team.summary(data,player,e[1])
-  if b.reported>0 then rows[#rows+1]={e[2],fmt(over and b.reported or b.useful).." · "..pct(b.overkill,b.reported).." Overkill"}end
+ -- another mod's save sorts no damage by kind and keeps no overkill on bosses; its useful damage or overkill can be unknown too
+ local mods=data.basis=="other_mods";local useful,over=Team.known(data,player,"useful"),Team.known(data,player,"overkill")
+ for _,e in ipairs({{"total","All Damage"},{"melee","Melee"},{"ranged","Ranged"},{"companion","Companion"},{"dot","Damage Over Time"},{"other","Other"},{"boss","Boss Damage"}})do
+  local b=Team.summary(data,player,e[1]);local boss=e[1]=="boss"
+  if b.reported>0 and not (mods and e[1]=="other")then rows[#rows+1]={e[2],not (useful or boss)and DASH or fmt(b.useful)..((mods and boss or not over)and ""or " · "..pct(b.overkill,b.reported).." Overkill")}end
  end
  return rows
 end
 local function shape(tracker,run)
  local c=run.context;local m={map=tracker:run_mission_name(c),faction=c.mode=="havoc"and Faction.label(c.havoc_faction)or nil}
- m.scope={{"Mode:",Overview.mode_names[Private.mode(c)]or DASH},{"Difficulty:",(Private.mode(c)=="private"and Overview.private_label(c)or Overview.diff_label(c))},{"Patch:",c.patch and Patch.display(c.patch)or DASH}}
- local info={{"Date",run.started_at and H.timestamp(run.started_at)or DASH},{"Match","#"..tostring(run.id and Overview.number(tracker,run.id)or DASH)},{"Result",(run.victory and "Victory"or "Defeat")..(run.full==false and ", Partial Mission"or "")..(type(run.imported)=="table"and ", Imported"or "")},
+ m.scope={{"Mode:",Overview.mode_names[Private.mode(c)]or DASH},{"Difficulty:",(Private.mode(c)=="private"and Overview.private_label(c)or Overview.diff_label(c))},{"Patch:",c.patch and Patch.name(c.patch)or DASH}}
+ local info={{"Date",run.started_at and H.timestamp(run.started_at)or DASH},{"Match","#"..tostring(run.id and Overview.number(tracker,run.id)or DASH)},{"Result",(run.victory and "Victory"or "Defeat")..((run.full==false or run.interrupted==true) and ", Partial Mission"or "")..(type(run.imported)=="table"and ", Imported"or "")},
   {"Difficulty",Overview.diff_label(c)},{"Your Class",Overview.class_names[c.class]or DASH}}
- local mods={};for id,name in pairs(c.modifiers or {})do name=modifier(id,name);if type(name)=="string"and name~=""and not name:find("Fading",1,true)then mods[#mods+1]=name end end;table.sort(mods)
+ local mods={};for id,name in pairs(c.modifiers or {})do name=modifier(id,name);if id~="mutator_increased_difficulty"and id~="mutator_highest_difficulty"and type(name)=="string"and name~=""then mods[#mods+1]=name end end;table.sort(mods)
  if #mods>0 then info[#info+1]={"Modifiers",table.concat(mods,", ")}end
  if c.mode=="mortis"then for _,r in ipairs(Trials.info(run.trial,run.victory))do info[#info+1]=r end;m.boons=Trials.boons(run.trial)end
  local opts=mod.io_display_options and mod.io_display_options()or {}
  local completion=Times.completion(run)
  if Times.estimate(run)then
   info[#info+1]={"Clear Time",Times.estimate_text(Times.estimate(run)),tip={"Clear Time, Estimated",RUN_SOURCE[type(run.imported)=="table"and run.imported.from]or "Estimated from Power DI's data, where its record of the match stops, as no clock timed this match.",
-   Times.counts(run,run.completion_time)and "Imported Matches Count For Records is on, so it counts as a clear time."or "An estimate counts for no best clear, record or average."}}
+   Times.counts(run,run.completion_time)and "Imported Matches Count For Records is on, so it counts as a clear time."or "This estimate counts for no best clear, record or average."}}
  elseif run.victory and completion and type(completion.seconds)=="number"then
   local t=completion;local chosen=t.source=="mission_clock"and Times.clock_marker(run,opts.boss_map_timing and "boss"or "victory")
-  local tip=t.source=="backend"and {"Clear Time","The mission's completion time, as the server reports it.","Every time is worked out this way, so results stay consistent across hardware, latency and each map's win conditions."}
+  local tip=t.source=="backend"and {"Clear Time","The mission's completion time, as the server reports it.","Every server time is worked out this way, so results stay consistent across hardware, latency and each map's win conditions."}
    or t.source=="manual"and {"Clear Time","This time was typed in with Set Mission Time.","A Havoc 40 win not played from the start has no clock of its own."}
-   or {"Clear Time","This match was saved before the server's time was recorded, so its time comes from the mission's own clock."}
+   or {"Clear Time","This match has no server time, so its time comes from the mission's own clock."}
   info[#info+1]={"Clear Time",chosen and stamp(run,chosen)or t.source=="mission_clock"and DASH or Times.format(t.seconds),tip=tip}
  end
  -- older matches kept no combat timeline; the match file is the one Team.from_run reads below
+ if type(run.collector_faults)=="table"and next(run.collector_faults)then
+  info[#info+1]={"Data","Partly Recorded",tip={"Partly Recorded","Part of what Information Overload records failed during this match, as a game patch can cause.","Some of its figures may be missing or low.",run.part_lost and "It counts in no record, streak or average."or nil}}
+ end
  local health=Timeline.best_health_streak(run);info[#info+1]={HealthStreak.title,health and tostring(health)or "Not Recorded",tip=HealthStreak.tip}
  local streak=Timeline.best_streak(run);info[#info+1]={HitStreak.title,streak and tostring(streak)or "Not Recorded",tip=HitStreak.tip}
  m.info=info
- local people=People.people(run,tracker);m.people={}
+ -- a count another mod's save never held is not known, nil
+ local function count(n,f)if tracker.incident_count then return tracker.incident_count(run,n,f)end;return n[f]or 0 end
+ local people=People.people(run,tracker);m.people={};local shared=Nav.shared_support(run)
  for _,p in ipairs(people)do local n=p.counts or {};local id=p.personal and tostring(c.character)or p.id
   local kept=run.support and run.support[id]
-  m.people[#m.people+1]={kept=kept~=nil,hp_lost=kept and kept.hp_lost,name=p.name,me=p.personal==true,id=id,downs=n.downs or 0,deaths=n.deaths or 0,pickups=n.pickups or 0,track=not p.personal and p.id and trackable(tracker,c,p.id)or nil}
+  m.people[#m.people+1]={kept=kept~=nil,hp_lost=kept and kept.hp_lost,revives=shared and shared[id]and tonumber(shared[id].revives)or 0,saves=shared and shared[id]and tonumber(shared[id].saves)or 0,name=p.name,me=p.personal==true,id=id,downs=count(n,"downs"),deaths=count(n,"deaths"),pickups=n.pickups or 0,track=not p.personal and p.id and trackable(tracker,c,p.id)or nil}
  end
  local data=Team.from_run(run)
  if data then
-  local over=opts.includes_overkill
-  -- the player's own damage as the Damage tab gives it, for the graph's Your Damage; every entry that is the player, as one keyed by its unit before its character was known
+  -- the player's own damage as the Damage tab gives it, for the graph's All Damage; every entry that is the player, as one keyed by its unit before its character was known
   local you=mine(data,c);local yours=Team.summary(data,you,"total").reported;if yours>0 then m.you_reported=yours end
   local total=Team.summary(data,nil,"total");m.team={}
-  m.team=damage_types(data,nil,over)
+  m.team=damage_types(data,nil)
   if total.unknown>0 then m.team[#m.team+1]={"Uncertainty",100*total.unknown/total.reported<0.1 and "<0.1%"or pct(total.unknown,total.reported)}end
-  m.share={};for _,p in ipairs(m.people)do local u=Team.summary(data,p.me and you or p.id,"total").useful;if u>0 then m.share[#m.share+1]={name=p.me and "You"or p.name,me=p.me,v=u}end end
+  m.share={};if not Team.no_share(data,you)then for _,p in ipairs(m.people)do local u=Team.summary(data,p.me and you or p.id,"total").useful;if u>0 then m.share[#m.share+1]={name=p.me and "You"or p.name,me=p.me,v=u}end end end
   table.sort(m.share,function(a,b)if a.me~=b.me then return a.me end;return a.v>b.v end);m.useful=total.useful
   m.armour={};for key in pairs(Team.armours(data))do local u=Team.summary(data,nil,"total",key).useful;if u>0 then m.armour[#m.armour+1]={armour(key),u}end end
   table.sort(m.armour,function(a,b)return a[2]>b[2]end)
@@ -118,8 +128,8 @@ local function shape(tracker,run)
  return m
 end
 local function available(run)
- local pr=run.party_records
- return {overview=true,endscreen=run.context~=nil and not run.context.psykhanium_log,damage=Team.from_run(run)~=nil,ff=run.incidents~=nil or run.friendly_fire_pairs~=nil,
+ local pr=run.party_records;local own=run.incidents and run.incidents.personal
+ return {overview=true,endscreen=run.context~=nil and not run.context.psykhanium_log,damage=Team.from_run(run)~=nil,ff=run.friendly_fire_pairs~=nil or run.incidents~=nil and not (Team.other_mod(run)and (own==nil or own.friendly_fire==nil)),
   build=true,deaths=run.incidents~=nil or run.lethality_events~=nil or run.pickup_pairs~=nil,atk=pr~=nil and type(pr.members)=="table"and next(pr.members)~=nil}
 end
 -- Damage: one total, its parts and the armour split, for the team or one operative
@@ -150,7 +160,7 @@ local function damage_shape(tracker,run,operative,category)
  for _,o in ipairs(d.operatives)do if o.value==operative then d.cur=o;break end end
  if not d.cur then return d end
  for _,e in ipairs(CATS)do
-  if e[1]=="total"or Team.summary(data,d.cur.id,e[1]).reported>0 then
+  if e[1]=="total"or not (e[1]=="other"and data.basis=="other_mods")and Team.summary(data,d.cur.id,e[1]).reported>0 then
    local option={value=e[1],label=e[2],title=e[3]}
    d.categories[#d.categories+1]=option
    if e[1]==category then d.kind=option end
@@ -163,15 +173,18 @@ local function damage_shape(tracker,run,operative,category)
  local held=false;for id in pairs(data.members or {})do if player~=nil and is(id)then held=true end end
  d.missing=player~=nil and not held
  -- the team's view: each operative's useful damage of the kind picked, biggest first, each row opening that operative's view
- if not player then d.ops={};local all=0
-  for _,p in ipairs(people)do local u=Team.summary(data,p.id,cat).useful;if u>0 then d.ops[#d.ops+1]={label=p.label,value=p.value,you=p.you,u=u};all=all+u end end
-  table.sort(d.ops,function(x,y)return x.u>y.u end);for _,o in ipairs(d.ops)do o.share=all>0 and o.u/all or 0 end
+ if not player then d.ops={};local all,part=0,Team.no_share(data,you)
+  for _,p in ipairs(people)do local s=Team.summary(data,p.id,cat);local u=s.useful;if not Team.known(data,p.id,"useful")or part and s.unknown>=s.reported then u=nil end
+   if u and u>0 or not u and s.reported>0 then d.ops[#d.ops+1]={label=p.label,value=p.value,you=p.you,u=u};all=all+(u or 0)end end
+  -- one whose useful damage is unknown goes last, and leaves everyone without a share
+  table.sort(d.ops,function(x,y)return (x.u or -1)>(y.u or -1)end);if not part then for _,o in ipairs(d.ops)do o.share=all>0 and o.u/all or 0 end end
  end
  if player and cat=="total"then
-  local opts=mod.io_display_options and mod.io_display_options()or {};d.types={}
-  for _,row in ipairs(damage_types(data,player,opts.includes_overkill))do d.types[#d.types+1]={l=row[1],v=row[2]}end
+  d.types={}
+  for _,row in ipairs(damage_types(data,player))do d.types[#d.types+1]={l=row[1],v=row[2]}end
  end
- d.total={{l="Damage",v=fmt(b.reported)},{l="Useful Damage",v=fmt(b.useful)},{l="Overkill",v=fmt(b.overkill)},{l="Overkill %",v=pct(b.overkill,b.reported)}}
+ local useful,over=Team.known(data,player,"useful"),Team.known(data,player,"overkill")
+ d.total={{l="Damage",v=fmt(b.reported)},{l="Useful Damage",v=useful and fmt(b.useful)or DASH},{l="Overkill",v=over and fmt(b.overkill)or DASH},{l="Overkill %",v=over and pct(b.overkill,b.reported)or DASH}}
  if (b.capped or 0)>0 then d.total[#d.total+1]={l="Prevented By Hit Cap",v=fmt(b.capped)}end
  if b.unknown>0 then d.total[#d.total+1]={l="Uncertainty",v=100*b.unknown/b.reported<0.1 and "<0.1%"or pct(b.unknown,b.reported)}end
  local recorded,keys={},{}
@@ -179,7 +192,7 @@ local function damage_shape(tracker,run,operative,category)
  for key in pairs(recorded)do local a=Team.summary(data,player,cat,key);if a.reported>0 then keys[#keys+1]={key=key,b=a}end end
  table.sort(keys,function(x,y)if x.b.useful~=y.b.useful then return x.b.useful>y.b.useful end;return x.b.reported>y.b.reported end)
  d.armour={};for _,k in ipairs(keys)do local a=k.b;local split=a.unknown<a.reported;if not split then d.unsplit=true end
-  d.armour[#d.armour+1]={{armour(k.key),sub=not split and "No Armour Split"or nil},split and pct(a.useful,b.useful)or nil,fmt(a.reported),split and fmt(a.useful)or nil,split and fmt(a.overkill)or nil,split and pct(a.overkill,a.reported)or nil}
+  d.armour[#d.armour+1]={{armour(k.key),sub=not split and "No Armour Split"or nil},split and useful and pct(a.useful,b.useful)or nil,fmt(a.reported),split and useful and fmt(a.useful)or nil,split and over and fmt(a.overkill)or nil,split and over and pct(a.overkill,a.reported)or nil}
  end
  if cat=="dot"then d.parts={};for _,e in ipairs(DOTS)do local x=Team.summary(data,player,e[1]);if x.reported>0 then d.parts[#d.parts+1]={e[2],pct(x.reported,b.reported),fmt(x.reported),fmt(x.overkill).." · "..pct(x.overkill,x.reported),n=x.reported,kind=e[1]}end end
   table.sort(d.parts,function(x,y)return x.n>y.n end)
@@ -202,7 +215,7 @@ local function deaths_shape(tracker,index)
  return d
 end
 -- Attacks: kill types and the biggest hits for one operative
-local BEST={{"single_hit","Biggest Single-Target Hit"},{"melee_cleave","Biggest Melee Cleave"},{"explosive_single_hit","Biggest Single Explosion (One Target)"}}
+local BEST={{"single_hit","Biggest Single-Target Hit"},{"melee_cleave","Biggest Melee Cleave"},{"explosive_single_hit","Biggest Single Target Explosion"}}
 local function attack_shape(tracker,run,sel)
  local members=run.party_records and run.party_records.members or {};local c=run.context;local me=tostring(c.character)
  -- the player is one operative: kills added up over every entry that is them, and each biggest hit the biggest of theirs
@@ -211,7 +224,7 @@ local function attack_shape(tracker,run,sel)
   if is_me(id,p,me)then you=you or {kills={},best={}}
    for f,v in pairs(p.kills or {})do if type(v)=="number"then you.kills[f]=(you.kills[f]or 0)+v end end
    for _,e in ipairs(BEST)do local r=p.best and p.best[e[1]];local was=you.best[e[1]]
-    if r and type(r.value)=="number"and not (e[1]=="single_hit"and r.category=="explosion")and (not was or r.value>was.value)then you.best[e[1]]=r end end
+    if r and type(r.value)=="number"and not (e[1]=="single_hit"and (r.category=="explosion"or Executions.saved_execution(run,id,true,r,Timeline)))and not (e[1]=="melee_cleave"and r.targets==1)and (not was or r.value>was.value)then you.best[e[1]]=r end end
    you.class=you.class or p.class;you.id=you.id or id
   else a.opts[#a.opts+1]={value=tostring(id),key=id,label=People.name(c,id,tracker,p.class),you=false}end
  end
@@ -225,14 +238,20 @@ local function attack_shape(tracker,run,sel)
  local dopamine=own and type(run.imported)=="table"and run.imported.from=="dopamine"
  local kinds=(horde or dopamine)and {{"horde","Horde"},{"elite","Elites"},{"special","Specials"},{"boss","Bosses"}}or {{"horde_melee","Melee Horde"},{"horde_ranged","Ranged Horde"},{"elite","Elites"},{"special","Specials"},{"boss","Bosses"}}
  local function n(f)if f=="horde"then return horde or 0 end;return k[f]or 0 end
+ -- a kind another mod's save did not count
+ local cats=own and run.kill_categories or not own and k or {};local function lacks(f)if f=="horde"then return not horde end;return Team.other_mod(run)and (k[f]==nil or dopamine and cats[f]==nil)end
  local typed=0;for _,e in ipairs(kinds)do typed=typed+n(e[1])end
  local kills=a.cur.you and type(run.kills)=="number"and run.kills or k.total or typed
- a.kills={{l="Kills",v=Overview.commas(kills)}}
- for _,e in ipairs(kinds)do a.kills[#a.kills+1]={l=e[2],v=(e[1]~="horde"or horde)and Overview.commas(n(e[1]))or DASH,ind=true}end
+ -- nor is a teammate's total known where the save kept no kills at all
+ local lost=run.part_lost=="damage"or not a.cur.you and Team.other_mod(run)and k.total==nil and typed==0
+ a.kills={{l="Kills",v=lost and DASH or Overview.commas(kills)}}
+ for _,e in ipairs(kinds)do a.kills[#a.kills+1]={l=e[2],v=not lost and not lacks(e[1])and Overview.commas(n(e[1]))or DASH,ind=true}end
  if kills>typed then a.kills[#a.kills+1]={l="No Type",v=Overview.commas(kills-typed),ind=true}end
  a.best={};for _,e in ipairs(BEST)do local r=p.best and p.best[e[1]]
   -- a match saved before explosions were kept apart holds its biggest explosion as its single-target hit too
-  if r and e[1]=="single_hit"and r.category=="explosion"then r=nil end
+  if r and e[1]=="single_hit"and (r.category=="explosion"or not a.cur.you and Executions.saved_execution(run,a.cur.key,false,r,Timeline,SquadBuilds))then r=nil end
+  -- a match saved before a cleave had to be two enemies can hold a swing at one as its biggest
+  if r and e[1]=="melee_cleave"and r.targets==1 then r=nil end
   if r and type(r.value)=="number"then local rows={{l="Damage",v=fmt(r.value)}}
    local named=weapon(r.weapon);if named then rows[#rows+1]={l="Weapon",v=named}end
    if r.enemy then rows[#rows+1]={l="Enemy",v=enemy(r.enemy)}end
@@ -260,12 +279,14 @@ local function wrapped(view,rows)
 end
 local function lead(view,cv,text,h)return {wide=true,h=h or 24,gap=6,draw=function(x,y,w)cv:text(text,x,y,w,24,14,C.muted,"left",D.font.medium)end}end
 local function kv_card(view,cv,title,rows,sub,col)return {col=col,h=card_h(#rows),draw=function(x,y,w)view:_card(cv,x,y,w,card_h(#rows),title,sub);Data.kv(view,cv,x,y+45,w,rows)end}end
-local function squad_proximity(view,cv,tracker,run,y)
- if not Proximity.enabled(mod) then return end
+local function squad_proximity(view,cv,tracker,run)
  local total=Proximity.summary(run.measurements)
- local duration=Times.elapsed(run)
- local function share(row)
-  return row.observed_seconds>0 and duration and pct(math.min(row.coherent_seconds,duration),duration)or DASH
+ -- a late join's or a rejoin's coherency is a share of the time it was there for
+ local elapsed=Times.elapsed(run);local duration=Times.rate_seconds(run,elapsed)
+ -- with a teammate, a share of the time they were there for too; a dash when that is not known
+ local function share(row,id)
+  local d=duration;if id then d=Times.operative_seconds(run,id,elapsed)end
+  return row.observed_seconds>0 and d and pct(math.min(row.coherent_seconds,d),d)or DASH
  end
  local rows={}
  for id,member in pairs(total.members)do
@@ -274,18 +295,87 @@ local function squad_proximity(view,cv,tracker,run,y)
    local name=People.name(run.context or {},owner or id,tracker)
    if owner then name=name=="You" and "Your Cyber-Mastiff" or name.."’s Cyber-Mastiff" end
    local distance=member.distance_seconds>0 and string.format("%.1f m",member.metre_seconds/member.distance_seconds)or DASH
-   rows[#rows+1]={name,share(member),distance,id=id}
+   rows[#rows+1]={name,share(member,owner or id),distance,id=id}
   end
  end
  if total.observed_seconds==0 and total.mastiff.observed_seconds==0 and #rows==0 then return end
  table.sort(rows,function(a,b)if a[1]==b[1]then return a.id<b.id end;return a[1]<b[1]end)
- table.insert(rows,1,{total.includes_mastiffs and "Any Teammate Or Cyber-Mastiff" or "Any Human Teammate",share(total),DASH})
+ table.insert(rows,1,{"Your Time Near Team",share(total),DASH})
  local dog=total.mastiff
  if dog.observed_seconds>0 then rows[#rows+1]={"Your Cyber-Mastiff",share(dog),DASH}end
- local x,w=D.left,D.width
  local h=76+Data.table_h(#rows)
- view:_card(cv,x,y,w,h,"Squad Proximity","Coherency is a share of mission time. Distance uses time observed together.")
- Data.table(view,cv,x,y+64,w,{{"Operative"},{"Time In Coherency",w-275},{"Average Distance",w-30}},rows)
+ return {h=h,draw=function(x,y,w)view:_card(cv,x,y,w,h,"Squad Proximity");Data.table(view,cv,x,y+64,w,{{"Operative"},{"Coherency",w-140},{"Distance",w-30}},rows)end}
+end
+-- each operative's revives and saves, only those with any, in a match played with someone else
+local function revives_saves(view,cv,m)
+ local with={};for _,p in ipairs(m.people)do if p.revives>0 or p.saves>0 then with[#with+1]=p end end
+ if #with==0 then return end
+ local h=86+#with*32
+ return {h=h,draw=function(x,y,w)view:_card(cv,x,y,w,h,"Revives And Saves")
+  local hy=y+46;cv:text("Operative",x+35,hy,200,30,14,C.muted);cv:text("Revives",x+w-200,hy,80,30,14,C.muted,"right")
+  cv:text("Saves",x+w-120,hy,94,30,14,C.muted,"right");cv:rect(x+25,hy+29,w-50,1,C.frame,true)
+  for i,p in ipairs(with)do local ry=hy+30+(i-1)*32;cv:text(p.name,x+35,ry,320,32,16,C.label);cv:text(tostring(p.revives),x+w-200,ry,80,32,16,C.value,"right");cv:text(tostring(p.saves),x+w-120,ry,94,32,16,C.value,"right");cv:rect(x+25,ry+31,w-50,1,C.line,true)end
+ end}
+end
+-- each operative's clutches, one row each, only those with any
+local function clutches(view,cv,m,run)
+ local by,rows=Clutch.shown(run),{}
+ for _,p in ipairs(m.people)do local t=Clutch.text(by[p.me and "me"or tostring(p.id)]);if t then rows[#rows+1]={p.name,t}end end
+ if #rows==0 then return end
+ local h=card_h(#rows)+24
+ return {h=h,draw=function(x,y,w)view:_card(cv,x,y,w,h,"Clutches");cv:text("Last one standing until a teammate was back up.",x+36,y+42,w-60,20,14,C.muted,"left",D.font.medium);view:_rows(cv,x,y+68,w,rows)end}
+end
+-- the causes a Havoc leave counted as Leave Abuse was made to escape, as departure_events keeps them
+local function causes(run,player)
+ local out,seen={},{}
+ for _,e in ipairs(type(run.departure_events)=="table"and run.departure_events or {})do
+  if e.player==player and type(e.cause)=="string"and not e.failed and e.eligible~=false and not seen[e.cause]then seen[e.cause]=true;out[#out+1]=Catalog.label(e.cause)end
+ end
+ return #out>0 and table.concat(out,", ")or nil
+end
+local function departed_id(run,player)for _,e in ipairs(type(run.all_departures)=="table"and run.all_departures or {})do if e.player==player and e.character_id~=nil then return e.character_id end end end
+-- Leave Abuse: each operative's leaves and their cause, or only how many while Name Leave Abusers is off
+local function leave_abuse(view,cv,tracker,run)
+ local rows,n={},0
+ for key,e in pairs(type(run.leave_abuse)=="table"and run.leave_abuse or {})do local k=type(e)=="table"and tonumber(e.count)or 0
+  if k>0 then n=n+k;local cause=causes(run,key);rows[#rows+1]={People.name(run.context or {},departed_id(run,key)or key,tracker,e.class,e.name),Leave.left_times(k)..(cause and " · "..cause or "")}end
+ end
+ if n==0 then return end
+ table.sort(rows,function(a,b)return a[1]<b[1]end)
+ local named=Nav.show_leave_abuse();if not named then rows={{"Leaves To Escape",tostring(n)}}end
+ local h=card_h(#rows)+24+(named and 0 or 24)
+ return {h=h,draw=function(x,y,w)view:_card(cv,x,y,w,h,"Leave Abuse");cv:text(Leave.LEAVE_NOTE,x+36,y+42,w-60,20,14,C.muted,"left",D.font.medium);view:_rows(cv,x,y+68,w,rows)
+  if not named then cv:text("Names are hidden while Name Leave Abusers is off in Settings › Display.",x+36,y+68+#rows*26,w-60,20,14,C.muted,"left",D.font.medium)end end}
+end
+-- a leave's mission time: its gameplay-clock stamp, or on an older single-part match the mission's end less how long before the end it was;
+-- at and returned_at are the collector's own clock, good only for the gap between them
+local function left_at(run,e)
+ if type(e.mission_at)=="number"then return Times.marker(run,e.mission_at)end
+ local marks=run.completion_markers or {};local stop=marks.end_conditions or marks.left
+ if run.resumed or type(run.timing_origin)~="number"or type(stop)~="number"or type(e.seconds_before_end)~="number"then return end
+ return math.max(0,stop-run.timing_origin-e.seconds_before_end)
+end
+local function back_at(run,e)
+ if type(e.returned_mission_at)=="number"then return Times.marker(run,e.returned_mission_at)end
+ local t=left_at(run,e);if t and type(e.at)=="number"and type(e.returned_at)=="number"and e.returned_at>=e.at then return t+e.returned_at-e.at end
+end
+-- who left: the mission time they left and came back, as all_departures keeps them, and a Havoc leave's cause from departure_events
+local function left_mission(view,cv,tracker,run)
+ local list=type(run.all_departures)=="table"and run.all_departures or {}
+ local events=type(run.departure_events)=="table"and run.departure_events or {}
+ local function mss(t)return t and Leave.mss(t)or DASH end
+ local rows,any={},false
+ for _,e in ipairs(list)do if type(e)=="table"then
+  local cause;for _,ev in ipairs(events)do if ev.player==e.player and type(ev.cause)=="string"and type(ev.at)=="number"and type(e.at)=="number"and math.abs(ev.at-e.at)<=1 then cause=Catalog.label(ev.cause);break end end
+  any=any or cause~=nil
+  local back=e.returned and back_at(run,e)
+  rows[#rows+1]={People.name(run.context or {},e.character_id or e.player,tracker,e.class,e.name),mss(left_at(run,e)),not e.returned and "No"or back and mss(back)or "Yes",cause}
+ end end
+ if #rows==0 then return end
+ local h=76+Data.table_h(#rows)
+ return {h=h,draw=function(x,y,w)view:_card(cv,x,y,w,h,"Left The Mission")
+  local cols=any and {{"Operative"},{"Left",w-280},{"Came Back",w-160},{"Cause",w-30}}or {{"Operative"},{"Left",w-160},{"Came Back",w-30}}
+  Data.table(view,cv,x,y+64,w,cols,rows)end}
 end
 local function overview(view,cv,tracker,m,run)
  view:_sheet(cv,D.sheet)
@@ -334,15 +424,22 @@ local function overview(view,cv,tracker,m,run)
   end
   y=y+h+10
  end
- local hit={};for _,p in ipairs(m.people)do if p.downs>0 or p.deaths>0 then hit[#hit+1]=p end end
+ local hit={};for _,p in ipairs(m.people)do if (p.downs or 0)>0 or (p.deaths or 0)>0 then hit[#hit+1]=p end end
  if #hit>0 then
   h=86+#hit*32;view:_card(cv,R,y,W,h,"Deaths And Downs")
   local hy=y+46;cv:text("Operative",R+35,hy,200,30,14,C.muted);cv:text("Downs",R+W-200,hy,80,30,14,C.muted,"right")
   cv:text("Deaths",R+W-120,hy,94,30,14,C.muted,"right");cv:rect(R+25,hy+29,W-50,1,C.frame,true)
-  for i,p in ipairs(hit)do local ry=hy+30+(i-1)*32;cv:text(p.name,R+35,ry,320,32,16,C.label);cv:text(tostring(p.downs),R+W-200,ry,80,32,16,C.value,"right");cv:text(tostring(p.deaths),R+W-120,ry,94,32,16,C.value,"right");cv:rect(R+25,ry+31,W-50,1,C.line,true)end
+  for i,p in ipairs(hit)do local ry=hy+30+(i-1)*32;cv:text(p.name,R+35,ry,320,32,16,C.label);cv:text(tostring(p.downs or DASH),R+W-200,ry,80,32,16,C.value,"right");cv:text(tostring(p.deaths or DASH),R+W-120,ry,94,32,16,C.value,"right");cv:rect(R+25,ry+31,W-50,1,C.line,true)end
   y=y+h+10
  end
- squad_proximity(view,cv,tracker,run,math.max(y,left_end))
+ -- below these each card goes, half width, under whichever column ends higher
+ local ends={left_end,y}
+ local function loose(c)if not c then return end;local s=ends[1]<=ends[2]and 1 or 2;c.draw(s==1 and L or R,ends[s],W);ends[s]=ends[s]+c.h+10 end
+ loose(leave_abuse(view,cv,tracker,run))
+ loose(revives_saves(view,cv,m))
+ loose(clutches(view,cv,m,run))
+ loose(left_mission(view,cv,tracker,run))
+ loose(squad_proximity(view,cv,tracker,run))
  view:_sheet_end(cv)
 end
 local function damage(view,cv,popup,d,st,run)
@@ -377,8 +474,8 @@ local function damage(view,cv,popup,d,st,run)
    for i,o in ipairs(d.ops)do local ry=y+45+(i-1)*26;local bx,bw=x+250,w-250-180
     view:_hit("base",x+15,ry,w-30,26,function()st.operative=o.value end,{bg=C.fill_h})
     cv:text(view:_fit(o.label,16,bx-x-40),x+25,ry,bx-x-35,26,16,C.label)
-    cv:rect(bx,ry+9,bw,8,C.fill,true);cv:rect(bx,ry+9,math.max(1,bw*o.share),8,o.you and C.gold or C.value,true)
-    cv:text(fmt(o.u),x+w-170,ry,80,26,16,C.value,"right");cv:text(pct(o.share,1),x+w-85,ry,60,26,16,C.muted,"right")
+    cv:rect(bx,ry+9,bw,8,C.fill,true);if o.share then cv:rect(bx,ry+9,math.max(1,bw*o.share),8,o.you and C.gold or C.value,true)end
+    cv:text(o.u and fmt(o.u)or DASH,x+w-170,ry,80,26,16,C.value,"right");cv:text(o.share and pct(o.share,1)or DASH,x+w-85,ry,60,26,16,C.muted,"right")
    end end}
  end
  if graph then table.insert(cards,1,graph)end
@@ -433,7 +530,8 @@ local function deaths(view,cv,d)
  if plain_pick then pcols={{"Picked Up"},{"From Down",287},{"From Hogtie",420},{"Pickups",D.col-35}};pf={"Down Pickups","Hogtie Pickups","Pickups"}end
  group("Pickups","Who picked up whom.",d.pickups,d.total and d.total~="0"and {"Team Pickups",d.total}or nil,pcols,pf)
  group("Unknown Deaths And Pickups","Downs and deaths with no known cause, and pickups with no known teammate.",d.unknown)
- if #cards==0 then cards[1]={wide=true,h=92,draw=function(x,y,w)view:_card(cv,x,y,w,92,"No Deaths Or Pickups")end}end
+ local none=d.unsaved and "Not Recorded"or d.no_pickups and "No Downs Or Deaths"or "No Deaths Or Pickups"
+ if #cards==0 then cards[1]={wide=true,h=92,draw=function(x,y,w)view:_card(cv,x,y,w,92,none)end}end
  Data.layout(view,cards,D.sheet);view:_sheet_end(cv)
 end
 local function attacks(view,cv,popup,a,st)
@@ -457,7 +555,7 @@ local function endscreen(view,cv,run,tracker,st)
   -- drawn again each frame until Boss Damage's average is in
   if not Saved.boss_step(M)then view.redraw_at=math.min(view.redraw_at or math.huge,view.now or 0)end
   local k=D.width/1800;local ox,oy=D.left-60*k,D.sheet-24*k
-  local lay,ground=Saved.layout(M,st.es,function(t,size,font)return view:_w(t,size*k,font)/k end)
+  local lay,ground=Saved.layout(M,st.es,function(t,size,font)return view:_w(t,size*k,font)/k end);Saved.icons_redraw(view)
   local list={};for _,o in ipairs(ground)do list[#list+1]=o end;for _,o in ipairs(lay.ops)do list[#list+1]=o end
   for i,o in ipairs(list)do o.n=i end;table.sort(list,function(a,b)if (a.l or 0)~=(b.l or 0)then return (a.l or 0)<(b.l or 0)end;return a.n<b.n end)
   for _,o in ipairs(list)do
@@ -487,21 +585,21 @@ local function delete_button(view,cv,key,solo)
  -- drawn again while greyed, so the buttons come back the moment the import ends
  if held then view.redraw_at=math.min(view.redraw_at or math.huge,(view.now or 0)+.5)end
  view:_ctl(cv,"base",D.right-150,D.top,150,34,not held and function()
-  local event=Managers.event;if not event then return end
   local title,said,button=view:_delete_said(1,solo and 1 or 0)
-  event:trigger("event_show_ui_popup",{title_text_unlocalized=title,description_text_unlocalized=said,options={
-   {text=button,no_localization=true,close_on_pressed=true,callback=function()
-    -- an answer from before a mods reload belongs to the old load
-    if not mod.io_current()then return end
-    local ok,reason=mod.io_delete_matches({key})
+  Leave.confirm(title,said,button,function()
+    local function answer(ok,reason)
     if not ok then mod:echo("%s",reason or "The match could not be deleted.");return end
+    if view._gone then return end
+    -- the answer can come once the player has gone on to another page, which stays
+    if view.page~="last"and not (view.page=="run"and view.io_params and view.io_params.run==key)then view:_forget_runs({[key]=true},true);return view:_refresh()end
     -- Last Mission now shows another mission, so it stays behind Match History as the rail leaves it
     if view.page=="last"then local was=view:_snap();view:_forget_runs({[key]=true},true);view:_go("history");view:_came_from(was)
     else view:_forget_runs({[key]=true},"history");view.page="history"end
     -- the click that opened the mission from Match History left a step to the very place this lands on
     local st=view.io_steps;if st and st[#st]and st[#st].page=="history"then st[#st]=nil end;view:_refresh()
-   end},
-   {text="Cancel",no_localization=true,close_on_pressed=true,hotkey="back"}}})
+    end
+    local ok,reason=mod.io_delete_matches({key},answer);if ok~=nil then answer(ok,reason)end
+   end)
  end or nil,{dis=held,hv={bg=C.fill_h,edge=C.bad}})
  cv:text("Delete Match",D.right-150,D.top,150,34,16,held and C.muted or C.bad,"center")
 end
@@ -512,8 +610,7 @@ return function(view,cv,popup)
  local key,solo=id,nil;tracker,id,solo=Overview.owner(tracker,id)
  local run,index
  if tracker and id then run,index=find(tracker,id)end
- if not run then local pt,pid=Overview.owner(view:_tracker(),key);local h=pt and pt.data and pt.data.run_history or {};local gone=pid~=nil and #h>0
-  for _,r in ipairs(h)do if r.id==pid then gone=false;break end end
+ if not run then local pt,pid=Overview.owner(view:_tracker(),key);local h=pt and pt.data and pt.data.run_history or {};local gone=pid~=nil and #h>0 and not Overview.run_by_id(pt,pid)
   view:_card(cv,D.left,D.row2,D.width,92,gone and "This Match Is No Longer In Match History" or "No Missions Recorded Yet");return end
  delete_button(view,cv,key,solo)
  local okm,m,avail=pcall(function()return shape(tracker,run),available(run)end)

@@ -8,15 +8,14 @@ local Times=mod:io_dofile(base.."mission_times")
 local clean=mod:io_dofile(base.."display_name").name
 local B={}
 -- a death cause as the other lists show it
-local Catalog;local function shown(l)Catalog=Catalog or mod:io_dofile(base.."enemy_catalog");return type(Catalog)=="table"and type(Catalog.label)=="function"and Catalog.label(l)or l end
+local Catalog;local function shown(id,l)Catalog=Catalog or mod:io_dofile(base.."enemy_catalog");return type(Catalog)=="table"and type(Catalog.current)=="function"and Catalog.current(id,l)or l end
 local CN=Overview.class_names
-local MONTHS={"Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"}
-local function day(ts)local _,m,d=tostring(ts or ""):match("^(%d%d%d%d)%-(%d%d)%-(%d%d)");if m and MONTHS[tonumber(m)]then return tonumber(d).." "..MONTHS[tonumber(m)]end end
+local day=mod:io_dofile(base.."stamp_dates").day
 local function stamp(ts)local d=day(ts);local hm=tostring(ts or ""):match("^%d+%-%d+%-%d+[ T](%d%d:%d%d)");return d and (hm and d..", "..hm or d)end
 local function useful(run)return (Records.run_useful(run))end
 local function kills(run)return type(run.kills)=="number"and run.kills or nil end
 local function rec(k)return function(run)local r=run.records;return r and r[k]end end
-local function cat(k)return function(run)local c=run.kill_categories;return c and (c[k]or 0)end end
+local function cat(k)return function(run)return Imported.kind(run,k)end end
 -- the Dossier's bests, each read from what a saved run keeps resident, so no match file is opened; damage is useful damage, as the Dossier's is
 B.STATS={{"dmg","Most Damage In A Mission",useful},{"kills","Most Kills In A Mission",kills},{"elites","Most Elites In A Mission",cat("elite")},
  {"specials","Most Specials In A Mission",cat("special")},{"bosses","Most Bosses In A Mission",cat("boss")},{"single","Biggest Single-Target Hit",rec("single_hit")},
@@ -58,7 +57,9 @@ function B.broken(tracker,run,basis)
 end
 local function personal(r)if not r.incidents and not r.lethality_events then return nil end;return Records.incident_counts(r).personal or {}end
 local function disabled(p)return (p.pounces or 0)+(p.nets or 0)+(p.mutant_charges or 0)end
-local function typed(k)return {(k.horde_melee or 0)+(k.horde_ranged or 0)+(k.horde or 0),k.elite or 0,k.special or 0,k.boss or 0}end
+-- horde, elite, special and boss kills, nil for a kind that is not known
+local function typed(run)local k=run.kill_categories or {};local h=(k.horde_melee or k.horde_ranged)and (k.horde or 0)or Imported.kind(run,"horde")
+ return {h and h+(k.horde_melee or 0)+(k.horde_ranged or 0),Imported.kind(run,"elite"),Imported.kind(run,"special"),Imported.kind(run,"boss")}end
 -- m is the mission just played and run its saved copy, if it was saved; the figures come from the saved run first
 -- the downs and deaths at their mission time: every one by the time saved with it, a down that ended in death at its down with died_t at its
 -- death where both were saved; or, in a match from before teammates' were saved, the player's own from the damage timeline's resets when it
@@ -96,20 +97,26 @@ function B.model(tracker,m,run,basis,list,cls)
  M.records,M.class_records={}, {};if run then if list then M.records,M.class_records=list,cls or {}else M.records,M.class_records=B.broken(tracker,run,basis)end end
  local before={};for _,r in ipairs(history)do if (not run or r.id~=run.id)and r.context and Overview.mode_of(r.context)==Overview.mode_of(c)and Overview.accepted(r)and Overview.mode_diff(r.context)==Overview.mode_diff(c)then before[#before+1]=r end end
  -- By Enemy Type: your kills against your average at this difficulty
- local total=kills(src);local cur=typed(src.kill_categories or {});local sum=cur[1]+cur[2]+cur[3]+cur[4]
- local tot,n={0,0,0,0,0},0
- for _,r in ipairs(before)do if r.kill_categories and kills(r)then n=n+1;local t=typed(r.kill_categories);for i=1,4 do tot[i]=tot[i]+t[i]end;tot[5]=tot[5]+math.max(0,r.kills-(t[1]+t[2]+t[3]+t[4]))end end
- local rows={};for i,l in ipairs({"Horde","Elites","Specials","Bosses"})do rows[i]={l,cur[i],n>0 and tot[i]/n or nil}end
- local none=total and math.max(0,total-sum)or 0;if none>0 then rows[5]={"No Type",none,n>0 and tot[5]/n or nil}end
+ local total=kills(src);local cur=typed(src);local sum=0;for i=1,4 do cur[i]=cur[i]or 0;sum=sum+cur[i]end
+ local tot,held,n={0,0,0,0,0},{0,0,0,0,0},0 -- each kind over the matches that know it, No Type over those that know every kind
+ for _,r in ipairs(before)do if r.kill_categories and kills(r)then n=n+1;local t=typed(r);local left=r.kills
+  for i=1,4 do local v=t[i];if v then tot[i],held[i]=tot[i]+v,held[i]+1;left=left and left-v else left=nil end end
+  if left then tot[5],held[5]=tot[5]+math.max(0,left),held[5]+1 end end end
+ local rows={};for i,l in ipairs({"Horde","Elites","Specials","Bosses"})do rows[i]={l,cur[i],held[i]>0 and tot[i]/held[i]or nil}end
+ local none=total and math.max(0,total-sum)or 0;if none>0 then rows[5]={"No Type",none,held[5]>0 and tot[5]/held[5]or nil}end
  M.kills={total=total or sum,rows=rows,n=n}
  -- Against Your Average: each figure with the mean of the matches before it that kept one, and how many; the card words the rows
- -- Damage is useful damage, as the card's armour list is; damage and kills also a minute, over the matches with a length timed as the card's is
+ -- Damage is useful damage, as the card's armour list is; damage and kills also a minute, over the matches with a length timed as the
+ -- card's is. One joined part way or rejoined holds only part of that length's damage: it counts over the time its roster kept for the
+ -- player, which is in its line, and is left out when saved before that, as its file is not read for its time
  local sums,rates={}, {};local function add(t,i,v,n)if type(v)=="number"then local s=t[i]or {0,0};s[1]=s[1]+v;s[2]=s[2]+n;t[i]=s end end
  for _,r in ipairs(before)do local u,k=Records.run_useful(r),kills(r);add(sums,1,u,1);add(sums,2,k,1)
-  local p=personal(r);if p then add(sums,3,p.downs or 0,1);add(sums,4,p.deaths or 0,1);add(sums,5,disabled(p),1)end
-  local secs=Times.card_seconds(r,basis);if type(secs)=="number"and secs>0 then add(rates,1,u,secs/60);add(rates,2,k,secs/60)end
+  -- a count the match never held, as a match from another mod's save lacks its deaths and disables, is left out of its average
+  local p=personal(r);if p then add(sums,3,Records.incident_count(r,p,"downs"),1);add(sums,4,Records.incident_count(r,p,"deaths"),1)
+   if Records.incident_count(r,p,"pounces")or Records.incident_count(r,p,"nets")or Records.incident_count(r,p,"mutant_charges")then add(sums,5,disabled(p),1)end end
+  local secs=Times.card_seconds(r,basis);if r.full==false then secs=Times.roster_present(r,secs,basis)end;if type(secs)=="number"and secs>0 then add(rates,1,u,secs/60);add(rates,2,k,secs/60)end
  end
- local p=personal(src);local now={Records.run_useful(src),total,p and (p.downs or 0),p and (p.deaths or 0),p and disabled(p)}
+ local p=personal(src);local function count(k)return p and Records.incident_count(src,p,k)end;local now={Records.run_useful(src),total,count("downs"),count("deaths"),(count("pounces")or count("nets")or count("mutant_charges"))and disabled(p)}
  M.avg={}
  for i,l in ipairs({"Damage","Kills","Downs","Deaths","Disabled"})do local v,s=now[i],sums[i]
   if type(v)=="number"then local had=s and s[2]>0;local q=rates[i];M.avg[#M.avg+1]={l=l,v=v,mean=had and s[1]/s[2]or nil,n=had and s[2]or nil,rate=q and q[1]/q[2]or nil}end
@@ -119,7 +126,7 @@ function B.model(tracker,m,run,basis,list,cls)
  local roster,ids=c.operative_roster or {},c.operative_identities or {}
  local function who(id,class)id=tostring(id or "");local q=roster[id]or ids[id]or {};return clean(q.name)or CN[q.class or class]or "Teammate"end
  local ev={};for _,e in ipairs(src.lethality_events or {})do local s=e.sources and e.sources[1]
-  ev[#ev+1]={you=e.personal==true,outcome=e.outcome,at=e.died_at or e.at,down_at=e.at,died_at=e.died_at,id=e.victim and tostring(e.victim),what=s and s.label and shown(s.label)or nil,name=e.personal~=true and who(e.victim,e.class)or nil}end
+  ev[#ev+1]={you=e.personal==true,outcome=e.outcome,at=e.died_at or e.at,down_at=e.at,died_at=e.died_at,id=e.victim and tostring(e.victim),what=s and s.label and shown(s.enemy,s.label)or nil,name=e.personal~=true and who(e.victim,e.class)or nil}end
  M.events=ev;M.everyone=placed(src,ev)
  local own=Records.incident_counts(src).personal or {}
  M.you={own.downs or 0,own.deaths or 0}

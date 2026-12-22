@@ -1,11 +1,9 @@
--- Existing mission transactions, composed into the shared Records facade.
 return function(Records,copy,deep_copy,checkpoint_copy,key,_,survival_events)
 function Records:boundary()
     for _,child in pairs(self.blo_weapon_trackers or {}) do child:boundary() end
     -- Unresolved attacks are discarded, not incorrectly interpreted as misses.
     self:finish_blo(true)
     self:finish_selected_blo(true)
-    self:finish_blo_trial()
     self.pending, self.queue = {}, {}
     for name in pairs(self.current) do self.current[name] = 0 end
     self.session_key = nil
@@ -17,12 +15,12 @@ end
 function Records:begin_mission(c, participated_from_start)
     if not self:accept(c) then return false end
     local before=checkpoint_copy(self.data)
-    c=copy(c);c.combat_tracking_v56=true;c.detail_capture={pickups=true,friendly_fire=true,friendly_fire_sources=1,barrel_pops=true,team_damage=true}
+    c=copy(c);c.combat_tracking_v56=true;c.single_hits_v1=true;c.detail_capture={pickups=true,friendly_fire=true,friendly_fire_sources=1,barrel_pops=true,team_damage=true}
     local timestamp,started_unix
     if os and os.date then timestamp=os.date("%Y-%m-%d %H:%M:%S");started_unix=os.time() end
     -- A verified interrupted session may later resume this observed segment.
     self:mission_row(c)
-    self.mission = {started_at=timestamp,started_unix=started_unix,context = copy(c), full = participated_from_start == true, exploded = false, failed = {},
+    self.mission = {started_at=timestamp,started_unix=started_unix,game_version=Records.game_version and Records.game_version()or nil,context = copy(c), full = participated_from_start == true, exploded = false, failed = {},
         data_before=before,
         team_psykers={seen=false,present=false,detonated=false}, incidents={personal={},team={},members={}}, kills=0, ammo = {}, ammo_seen = {}}
     return true
@@ -71,14 +69,15 @@ function Records:save_run(m,victory,training_test)
     local timestamp=m.started_at or "Time unavailable"
     local saved_context=deep_copy(m.context)
     saved_context.test_build=nil
-    self.data.run_history[#self.data.run_history+1]={id=self.data.run_sequence,started_at=timestamp,started_unix=m.started_unix,game_version=Records.game_version and Records.game_version()or nil,timing_origin=m.timing_origin,completion_time=deep_copy(m.completion_time),completion_markers=deep_copy(m.completion_markers),timing_diagnostics=deep_copy(m.timing_diagnostics),
-        combat_timeline=deep_copy(m.combat_timeline),measurements=deep_copy(m.measurements),attribution=deep_copy(m.attribution),incidents=deep_copy(m.incidents),friendly_fire_pairs=deep_copy(m.friendly_fire_pairs),pickup_pairs=deep_copy(m.pickup_pairs),pickup_states=deep_copy(m.pickup_states),team_psykers=deep_copy(m.team_psykers),enemy_lethality=deep_copy(m.enemy_lethality),lethality_events=deep_copy(m.lethality_events),barrel_pops=deep_copy(m.barrel_pops),team_damage=deep_copy(m.team_damage),party_records=deep_copy(m.party_records),enemy_kill_counts=deep_copy(m.enemy_kill_counts),psyk_dps=deep_copy(m.psyk_dps),hyper_critical=deep_copy(m.hyper_critical),class_events=deep_copy(m.class_events),boss_kills=deep_copy(m.boss_kills),boss_operatives=deep_copy(m.boss_operatives),clutches=deep_copy(m.clutches),operative_clutches=deep_copy(m.operative_clutches),clutches_by_bot=not m.data_only and victory and deep_copy(m.clutches_by_bot)or nil,leave_abuse=deep_copy(m.leave_abuse),failed_leave_abuse=deep_copy(m.failed_leave_abuse),kill_categories=deep_copy(m.kill_categories),support=deep_copy(m.support),players_left=m.players_left,all_departures=deep_copy(m.all_departures),departure_events=deep_copy(m.departure_events),segments=m.segments,resumed=m.resumed,contributions=deep_copy(m.contributions),run_kind=Records.run_kind(m),field_improvisation=deep_copy(m.field_improvisation),failed=deep_copy(m.failed),exploded=m.exploded,kills=m.kills,records=deep_copy(m.record_values),damage=deep_copy(m.damage),context=saved_context,trial=deep_copy(m.trial),victory=victory,data_only=m.data_only,interrupted=m.interrupted,full=m.full}
+    self.data.run_history[#self.data.run_history+1]={id=self.data.run_sequence,started_at=timestamp,started_unix=m.started_unix,game_version=m.game_version or Records.game_version and Records.game_version()or nil,timing_origin=m.timing_origin,completion_time=deep_copy(m.completion_time),completion_markers=deep_copy(m.completion_markers),timing_diagnostics=deep_copy(m.timing_diagnostics),
+        combat_timeline=deep_copy(m.combat_timeline),measurements=deep_copy(m.measurements),attribution=deep_copy(m.attribution),incidents=deep_copy(m.incidents),friendly_fire_pairs=deep_copy(m.friendly_fire_pairs),pickup_pairs=deep_copy(m.pickup_pairs),pickup_states=deep_copy(m.pickup_states),team_psykers=deep_copy(m.team_psykers),enemy_lethality=deep_copy(m.enemy_lethality),lethality_events=deep_copy(m.lethality_events),barrel_pops=deep_copy(m.barrel_pops),team_damage=deep_copy(m.team_damage),party_records=deep_copy(m.party_records),enemy_kill_counts=deep_copy(m.enemy_kill_counts),psyk_dps=deep_copy(m.psyk_dps),hyper_critical=deep_copy(m.hyper_critical),class_events=deep_copy(m.class_events),boss_kills=deep_copy(m.boss_kills),boss_operatives=deep_copy(m.boss_operatives),clutches=deep_copy(m.clutches),operative_clutches=deep_copy(m.operative_clutches),clutches_by_bot=not m.data_only and (victory or m.interrupted and next(m.clutches_by_bot or {})~=nil)and deep_copy(m.clutches_by_bot)or nil,leave_abuse=deep_copy(m.leave_abuse),failed_leave_abuse=deep_copy(m.failed_leave_abuse),kill_categories=deep_copy(m.kill_categories),support=deep_copy(m.support),players_left=m.players_left,all_departures=deep_copy(m.all_departures),departure_events=deep_copy(m.departure_events),ended_wall=m.ended_wall,segments=m.segments,resumed=m.resumed,contributions=deep_copy(m.contributions),run_kind=Records.run_kind(m),field_improvisation=deep_copy(m.field_improvisation),failed=deep_copy(m.failed),exploded=m.exploded,kills=m.part_lost~="damage"and m.kills or nil,records=deep_copy(m.record_values),damage=deep_copy(m.damage),context=saved_context,trial=deep_copy(m.trial),victory=victory,data_only=m.data_only,interrupted=m.interrupted,full=m.full,collector_faults=deep_copy(m.collector_faults),part_lost=m.part_lost}
     -- a saved burst keeps its totals; who it hit and when only matter while it runs
     for _,e in pairs(self.data.run_history[#self.data.run_history].class_events or {})do for _,burst in ipairs(e.bursts or {})do burst.at=nil end end
     -- its party records and combat timeline keep what its pages read
     if Records.trim_saved then Records.trim_saved(self.data.run_history[#self.data.run_history],self)end
     self:credit_run(m,self.data.run_sequence)
-    if m.private_late and not training_test then self.data.history_cache_rebuild_required=true end
+    -- what a match a patch took part of set as it was played goes in the rebuild, which leaves the match out
+    if (m.private_late or m.part_lost) and not training_test then self.data.history_cache_rebuild_required=true end
     self.dirty=true
 end
 local function finish(self,m,victory)
@@ -93,7 +92,7 @@ local function finish(self,m,victory)
       if victory then clutch.seen=(clutch.episodes or 0)>0 end
      end
      finalize(m.clutches);for _,person in pairs(m.operative_clutches or {})do if person.clutches~=m.clutches then finalize(person.clutches)end end
-     if not victory and m.clutches then self:best(m.context,"personal_failed_clutches_mission",m.clutches.attempts or 0)end
+     if not victory and m.clutches then self:best(m.context,"personal_failed_clutches_mission",(m.clutches.failed_stands or math.max(0,(m.clutches.attempts or 0)-(m.clutches.episodes or 0))))end
     end
     self:complete_incidents(m)
     if not m.data_only then self:complete_mode_streak(m,victory);self:complete_mode_streak(m,victory,true);self:complete_class_win_streak(m,victory);self:complete_maelstrom(m,victory);self:complete_tallies(m,victory);self:complete_class_events(m);self:complete_boss_records(m);if victory and m.clutches and m.clutches.seen then self:best(m.context,"clutch_episodes_mission",m.clutches.episodes or 0)end;self:best(m.context,"players_left_mission",m.players_left or 0) end
@@ -107,7 +106,7 @@ local function finish(self,m,victory)
     row.best.win_streak = math.max(row.best.win_streak or 0, row.win_current)
     row.best.loss_streak = math.max(row.best.loss_streak or 0, row.loss_current)
     self.dirty = true
-    if m.context.class == "psyker" and not m.context.crystalline_will and not m.data_only then
+    if m.context.class == "psyker" and not m.context.crystalline_will and not m.data_only and not (m.unknown and m.unknown.exploded) then
         row.psyker_safe_current = not m.exploded and (row.psyker_safe_current or 0) + 1 or 0
         row.best.psyker_safe_missions = math.max(row.best.psyker_safe_missions or 0, row.psyker_safe_current)
     end
@@ -116,10 +115,12 @@ local function finish(self,m,victory)
         row.death_free_current=0
         return true
     end
-    row.death_free_current=not m.failed.died and (row.death_free_current or 0)+1 or 0
-    row.best.death_free_games=math.max(row.best.death_free_games or 0,row.death_free_current)
+    local unknown=m.unknown or {}
+    if not unknown.died then row.death_free_current=not m.failed.died and (row.death_free_current or 0)+1 or 0
+    row.best.death_free_games=math.max(row.best.death_free_games or 0,row.death_free_current) end
     for event, definition in pairs(survival_events) do
-        if not m.failed[event] then
+        if unknown[event] then
+        elseif not m.failed[event] then
             row[definition.current] = (row[definition.current] or 0) + 1
             row.best[definition.best] = math.max(row.best[definition.best] or 0, row[definition.current])
         else row[definition.current] = 0 end

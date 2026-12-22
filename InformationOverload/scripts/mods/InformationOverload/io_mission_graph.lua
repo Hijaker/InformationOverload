@@ -12,7 +12,7 @@ local FAINT,FILL,GAP,BEST=D.rgba(221,183,99,.22),D.rgba(221,183,99,.08),D.rgba(1
 local ALL_LINE=D.rgba(216,229,207,.38)
 -- not "Damage Over Time", the DoT kind on the same page
 local TITLE="Damage Over The Mission"
-local function mss(t)t=math.max(0,math.floor(t+.5));return string.format("%d:%02d",math.floor(t/60),t%60)end
+local function mss(t)return Times.clock(t+.5)end
 local function nice(v)local p=10^math.floor(math.log10(math.max(1,v)));local m=v/p;return (m<=1 and 1 or m<=2 and 2 or m<=2.5 and 2.5 or m<=5 and 5 or 10)*p end
 local function tick(v)if v>=1e6 then return (string.format("%.2f",v/1e6):gsub("0+$",""):gsub("%.$","")).."M"elseif v>=1000 then return (string.format("%.2f",v/1000):gsub("0+$",""):gsub("%.$","")).."K"end;return tostring(math.floor(v+.5))end
 -- the player's own downs and deaths, and the final boss, in seconds from the mission's start
@@ -114,9 +114,9 @@ local function gaps(cv,s,X,y,h)
  local k=1;while k<=s.n do if not s.bars[k]then local j=k;while j<s.n and not s.bars[j+1]do j=j+1 end
   local a,b=X(s.t0+(k-1)*s.width),X(s.t0+j*s.width);cv:rect(a,y+1,b-a,h-2,GAP);if b-a>70 then cv:text("No Data",a,y,b-a,h,13,C.muted,"center",F.medium)end;k=j+1 else k=k+1 end end
 end
--- Your Damage is the Damage tab's own figure for the player when the match has one
+-- All Damage is the Damage tab's own figure for the player when the match has one
 local function figures(view,cv,s,x,y,w,reported)
- local list={{"Your Damage",fmt(reported or s.rep)},{"Useful",fmt(s.use)},{"Best 10 Seconds",s.best and fmt(s.best.damage)or Overview.dash}}
+ local list={{"All Damage",fmt(reported or s.rep)},{"Useful",fmt(s.use)},{"Best 10 Seconds",s.best and fmt(s.best.damage)or Overview.dash}}
  local fx=x+w-30;for i=#list,1,-1 do local l,v=list[i][1],list[i][2];local vw=math.max(view:_w(v,18),view:_w(l,13,F.medium))
   cv:text(v,fx-300,y+10,300,24,18,i==3 and C.gold or C.value,"right");cv:text(l,fx-300,y+32,300,18,13,C.muted,"right",F.medium);fx=fx-vw-34 end
 end
@@ -124,7 +124,7 @@ G.overview_h=310
 -- Overview: a wide card of ten second bars, useful in gold and the rest faint on top, with the downs, deaths and boss under it
 function G.overview(view,cv,run,x,y,w,reported)
  local s=G.series(run,10);if not s then return nil end
- local h=G.overview_h;view:_card(cv,x,y,w,h,TITLE,"Every 10 Seconds");cv.z=5;figures(view,cv,s,x,y,w,reported)
+ local h=G.overview_h;view:_card(cv,x,y,w,h,TITLE,"Your Own Damage · Every 10 Seconds");cv.z=5;figures(view,cv,s,x,y,w,reported)
  local px,py,pw,ph=x+86,y+66,w-120,150;local top=frame(cv,s,px,py,pw,ph)
  local function X(t)return px+(t-s.t0)/(s.t1-s.t0)*pw end
  local bw=pw/s.n;gaps(cv,s,X,py,ph)

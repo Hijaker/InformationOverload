@@ -4,8 +4,18 @@
 -- launches each SoloPlay match file was missing on.
 local M={KEY="solo_moved_v1",MOVING="solo_moving_v1",WAITS="solo_move_waits_v1",BATCH=50}
 local function when(run)local s=run.started_at;return type(s)=="string"and s:match("^%d%d%d%d%-%d%d%-%d%d")and s or nil end
--- SoloPlay's own history holds a match and the move was never made
-function M.due(solo,marker)return marker==nil and type(solo)=="table"and type(solo.run_history)=="table"and solo.run_history[1]~=nil end
+-- the numbers a mark lists as staying in SoloPlay's own history, as a set, when a Restore brought back others still to move; nil when all stay
+local stays=setmetatable({},{__mode="k"})
+function M.stays(marker)
+ if type(marker)~="table"or type(marker.stay)~="table"then return nil end
+ local set=stays[marker];if not set then set={};for _,id in ipairs(marker.stay)do set[id]=true end;stays[marker]=set end;return set
+end
+-- SoloPlay's own history holds a match and the move was never made, or one an older backup brought back since
+function M.due(solo,marker)
+ if type(solo)~="table"or type(solo.run_history)~="table"or solo.run_history[1]==nil then return false end
+ if marker==nil then return true end;local stay=M.stays(marker);if not stay then return false end
+ for _,run in ipairs(solo.run_history)do if not stay[run.id]then return true end end;return false
+end
 -- the next batch, oldest first and leaving out those in skip, each match and the number it takes after top, its merged parts numbered
 -- after them; every number taken; and whether it is the last
 function M.plan(solo,top,skip,batch)

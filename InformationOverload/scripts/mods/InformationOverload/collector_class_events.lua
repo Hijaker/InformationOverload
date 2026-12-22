@@ -1,8 +1,7 @@
--- Per-collector class observations; hook registration stays at its original point.
 return function(mod,api,C,D)
     local local_unit,extension,field,identity,breed=D.local_unit,D.extension,D.field,D.identity,D.breed
     local crystalline,live_context,invoke,is_enemy=D.crystalline,D.context,D.invoke,D.is_enemy
-    local WeaponTemplate,HyperCritical=D.WeaponTemplate,D.HyperCritical
+    local WeaponTemplate,HyperCritical,found_kill=D.WeaponTemplate,D.HyperCritical,D.found_kill or function()end
     local hyper_report,pbb_unit
     local function pack(...) return {n=select("#",...),...} end
     local hyper_mission;local hyper_seen=setmetatable({},{__mode="k"})
@@ -15,23 +14,27 @@ return function(mod,api,C,D)
     hyper_report=function(profile,target,attacker,result,attack_type,critical)
         local m=api.tracker().mission;if not m then return end
         if hyper_mission~=m then hyper_mission=m;hyper_seen=setmetatable({},{__mode="k"})end
-        if not HyperCritical.signature(profile,result,attack_type,critical)or not target or hyper_seen[target]then return end
+        if not HyperCritical.signature(profile,result,attack_type,critical)then return end
+        -- a killing report that leaves the enemy out takes the one the squad tally found for it, here and below
+        local b;if not target then target,b=found_kill()end
+        if not target or hyper_seen[target]then return end
         local info=identity(attacker);if not info or info.class~="broker"then return end
         local p=type(info.player.profile)=="function"and info.player:profile()
         local row=hyper_register(attacker,p);if not row or not row.selected then return end
-        if not HyperCritical.counts(breed(target))then return end
+        if not HyperCritical.counts(b or breed(target))then return end
         hyper_seen[target]=true;row.kills=row.kills+1
     end
     local function report_class_events(profile,target,attacker,damage,result)
-        if attacker==local_unit() and profile and profile.name=="plasma_overheat" and crystalline(attacker) and is_enemy(target) then
-            api.tracker():class_event("crystalline_will",damage or 0,result=="died",C.clock,target,breed(target) and breed(target).tags)
-        end
-        if attacker==local_unit() and profile and is_enemy(target) then
+        if attacker~=local_unit() or not profile then return end
+        -- a kill whose enemy was never found still counts, as it does among the player's kills
+        local enemy,b=is_enemy(target);if not target and result=="died" then enemy=true;target,b=found_kill()end
+        if enemy then
             local name=profile.name or "";local id
+            if name=="plasma_overheat" and crystalline(attacker) then id="crystalline_will" end
             if name=="ogryn_friendly_rock_impact" then id="ogryn_grenade_friend_rock"
             elseif name=="psyker_smite_kill" then id="brain_burst"
             elseif name:find("psyker_throwing_knives",1,true)==1 then id="assail" end
-            if id then api.tracker():class_event(id,damage or 0,result=="died",C.clock,target,breed(target) and breed(target).tags) end
+            if id then api.tracker():class_event(id,damage or 0,result=="died",C.clock,target,b and b.tags) end
         end
     end
     -- Scope ammo sampling to the specific PBB buff's stop callback. Other ammo
@@ -63,7 +66,7 @@ return function(mod,api,C,D)
     mod:hook("Buff", "destroy", pbb_destroy)
     -- ProcBuff overrides destroy and caches its superclass implementation.
     mod:hook("ProcBuff", "destroy", pbb_destroy)
-    local Ammo = require("scripts/utilities/ammo")
+    local Ammo = (C.game or require)("scripts/utilities/ammo")
     mod:hook(Ammo, "add_to_all_slots_flat", function(func, unit, amount, ...)
         local before;if unit == pbb_unit then invoke(function()before = ammo_snapshot(unit)end)end
         local result = pack(func(unit, amount, ...))

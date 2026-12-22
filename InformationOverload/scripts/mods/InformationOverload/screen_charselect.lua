@@ -12,10 +12,9 @@ return function(mod,api,collectors)
   {key="charselect_record",label="Service Record",help="Missions won, kills and damage for the operative you pick, one mode at a time.",kind="toggle",default=true},
   {key="charselect_weapons",label="Weapons Taken Most",help="The weapons that operative takes out most.",kind="toggle",default=true},
   {key="charselect_downs",label="What Downs Them",help="What downs and grabs that operative most.",kind="toggle",default=true},
-  {key="charselect_news",label="News Bar",help="Adds a remade news panel to replace the one I/O hides while its Service Record is enabled for Character Select. Off hides the news altogether.",kind="toggle",default=true},
+  {key="charselect_news",label="News Bar",help="Adds a remade news panel to replace the one I/O hides while its records are shown on Character Select. Off hides the news altogether.",kind="toggle",default=true},
  }}
- local defaults={};for _,r in ipairs(M.rows)do if r.key then defaults[r.key]=r.default end;for _,t in ipairs(r.toggles or {})do defaults[t.key]=t.default end end
- local function row(key)local v=mod:get(key);if v==nil then return defaults[key]end;return v==true end
+ local Parts=mod:io_dofile(base.."screen_parts");local row=Parts.rows(mod,M.rows)
  local function on()return mod:is_enabled()and mod:get("screen_charselect")~=false end
  local MODES=M.rows[1].toggles
  -- once: the old single Missions switch stored off starts every difficulty off, then goes
@@ -31,8 +30,7 @@ return function(mod,api,collectors)
  M.wallet_drop=132
  local P
  local function people()P=P or mod:io_dofile(base.."io_data_people");return P end
- local MONTHS={"Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"}
- local function ymd(ts)local y,m,d=tostring(ts or ""):match("^(%d%d%d%d)%-(%d%d)%-(%d%d)");if y then return y,MONTHS[tonumber(m)],tonumber(d)end end
+ local ymd=mod:io_dofile(base.."stamp_dates").ymd
  local function span(a,b)
   local y1,m1,d1=ymd(a);local y2,m2,d2=ymd(b);if not y1 or not y2 then return nil end
   if y1~=y2 then return d1.." "..m1.." "..y1.." To "..d2.." "..m2.." "..y2 end
@@ -42,16 +40,17 @@ return function(mod,api,collectors)
  local GRABS={{"mutant_charges","Mutants"},{"pounces","Pox Hounds"},{"nets","Trappers"}}
  local GROUP,OUT={normal="horde",elite="elite",special="special",boss="boss"},{down=true,down_to_death=true,direct_death=true}
  local Enemies
- -- each down and death counted once for every enemy with a hand in it, by type, and the ranged and the melee enemy that did it most: a tie goes to the one that killed most, then the latest
+ -- each down and death counted once for every enemy with a hand in it, breeds of one name as one, by type, and the ranged and the melee enemy that did it most: a tie goes to the one that killed most, then the latest
  local function threats(runs)
   Enemies=Enemies or mod:io_dofile(base.."enemy_catalog");local cat=Enemies.catalog()
   local by,foes,n,at={horde=0,elite=0,special=0,boss=0},{},0,0
   for _,run in ipairs(runs)do for _,e in ipairs(run.lethality_events or {})do if e.personal and OUT[e.outcome]then at=at+1
    local seen={}
-   for _,s in ipairs(e.sources or {})do local key=s.enemy or s.label;local entry=s.enemy and cat[s.enemy]or {};local g=GROUP[s.group or entry.group]
-    if g and key and key~="unknown_cause"and not seen[key]then seen[key]=true;by[g]=by[g]+1;n=n+1
+   for _,s in ipairs(e.sources or {})do local id=s.enemy or s.label;local entry=s.enemy and cat[s.enemy]or {};local g=GROUP[s.group or entry.group]
+    local key=id and id~="unknown_cause"and (s.enemy and cat[s.enemy]and Enemies.current(s.enemy)or Enemies.name(s.label or id))
+    if g and key and not seen[key]then seen[key]=true;by[g]=by[g]+1;n=n+1
      local ht=s.horde_type or entry.horde_type
-     if ht=="ranged"or ht=="melee"then local f=foes[key];if not f then f={name=Enemies.name(s.label or key),ht=ht,n=0,kills=0};foes[key]=f end
+     if ht=="ranged"or ht=="melee"then local f=foes[key];if not f then f={name=key,ht=ht,n=0,kills=0};foes[key]=f end
       f.n=f.n+1;if e.outcome~="down"then f.kills=f.kills+1 end;f.at=at end
     end
    end
@@ -67,12 +66,12 @@ return function(mod,api,collectors)
   for _,x in ipairs(f.won)do won[#won+1]={x.label,x.w,x.g};wins=wins+x.w end
   local ws={};for i=1,2 do local x=f.weapons[i];if x and #x.runs>1 then ws[#ws+1]={x.n,#x.runs}end end
   if #ws==0 and f.weapons[1]then ws[1]={f.weapons[1].n,#f.weapons[1].runs}end
-  local kinds,grabs,top={},0,nil
+  local kinds,grabs,top={},nil,nil
   for _,run in ipairs(runs)do local p=run.incidents and run.incidents.personal
-   if p then for _,g in ipairs(GRABS)do local n=tonumber(p[g[1]])or 0;kinds[g[1]]=(kinds[g[1]]or 0)+n;grabs=grabs+n end end end
+   if p then for _,g in ipairs(GRABS)do local n=tonumber(people().incident_count(run,p,g[1]));if n then kinds[g[1]]=(kinds[g[1]]or 0)+n;grabs=(grabs or 0)+n end end end end
   for _,g in ipairs(GRABS)do local n=kinds[g[1]]or 0;if n>0 and (not top or n>top[2])then top={g[2],n}end end
-  return {n=#runs,span=span(f.first.started_at,f.last.started_at),wins=wins,won=won,kills=t.kills.v,dmg=t.dmg.v,weapons=ws,
-   inc=t.downs.n,downs=t.downs.v or 0,deaths=t.deaths.v or 0,grabs=grabs,grab_top=top,threats=threats(runs)}
+  return {n=#runs,span=span(f.first.started_at,f.last.started_at),wins=wins,won=won,kills=t.kills.v,dmg=t.dmg.v,dmg_note=t.dmg.note,weapons=ws,
+   inc=t.downs.n,downs=t.downs.v or 0,deaths=t.deaths.v,grabs=grabs,grab_top=top,threats=threats(runs)}
  end
  -- the record kept a mode at a time, Havoc and each other difficulty on its own, so one mode's figures never flatter another's:
  -- the mode played last first, then the rest by missions played, the latest played first on a tie
@@ -85,13 +84,13 @@ return function(mod,api,collectors)
   local modes={};for i,g in ipairs(list)do local r=figures(g.runs);r.name,r.kind=g.name,g.kind;modes[i]=r end
   return {cls=ch.cls,modes=modes}
  end
- local model,model_data,model_seq,model_n,model_rev
+ local model,model_data,model_seq,model_n,model_rev,model_times
  function M.model()
   local tracker=api.dashboard_tracker and api.dashboard_tracker();local data=tracker and tracker.data;if not data then return nil end
-  local seq,n,rev=data.run_sequence,#(data.run_history or {}),data.history_policy_revision
-  if not model or data~=model_data or seq~=model_seq or n~=model_n or rev~=model_rev then
-   local out={};for _,ch in ipairs(people().dossier(tracker).chars)do out[ch.id]=slim(ch)end
-   model,model_data,model_seq,model_n,model_rev=out,data,seq,n,rev
+  local seq,n,rev=data.run_sequence,#(data.run_history or {}),data.history_policy_revision;local times=mod.io_times_revision
+  if not model or data~=model_data or seq~=model_seq or n~=model_n or rev~=model_rev or times~=model_times then
+   local out={};for _,ch in ipairs(people().dossier_kept(tracker).data.chars)do out[ch.id]=slim(ch)end
+   model,model_data,model_seq,model_n,model_rev,model_times=out,data,seq,n,rev,times
   end
   return model
  end
@@ -125,12 +124,13 @@ return function(mod,api,collectors)
   if rec then add(rec.name:upper(),23,29,GOLD);y=y+29
    if #list>1 then L.dots=y;y=y+30 end end
   if r then
-   if not rec then add("No Missions On File Yet",23,30,LABEL);y=y+30
+   if not rec then add(all and #all.modes>0 and "No Missions In The Modes Shown"or "No Missions On File Yet",23,30,LABEL);y=y+30
    else
-    add(Pp.plural(rec.n,(Pp.class_names[all.cls]or "Operative").." Mission")..(rec.span and ", "..rec.span or ""),23,30,LABEL);y=y+48
+    add(Pp.plural(rec.n,(Pp.class_names[all.cls]or "Operative").." Mission")..(rec.span and ", "..rec.span or ""),23,30,LABEL);L[#L].w=900;y=y+48
     -- the three figures spread out once a count runs to seven characters, so a million kills never touches the damage beside it
     local kills,dmg=rec.kills and Pp.commas(rec.kills)or Pp.dash,rec.dmg and Pp.short(rec.dmg)or Pp.dash;local sp=(#kills>=7 or #dmg>=7)and 165 or 140
     add(rec.wins.."{#size("..math.floor(23*k+.5)..")}{#color(117,126,110)}/"..rec.n.."{#reset()}",35,36.5,WHITE,-sp)
+    if rec.dmg_note then L.tip={x=sp,y=y,lines={rec.dmg_note:match("^(.-) (In %d.*)$")}}end
     add(kills,35,36.5,WHITE);add(dmg,35,36.5,WHITE,sp);y=y+36.5
     add("Missions Won",23,30,LABEL,-sp);add("Kills",23,30,LABEL);add("Damage",23,30,LABEL,sp);y=y+35
     -- a mode of one difficulty already says it in Missions Won; Havoc splits by rank
@@ -141,8 +141,8 @@ return function(mod,api,collectors)
   if wp and rec and #rec.weapons>0 then gap();add("Weapons Taken Most",23,29,GOLD);y=y+29
    for _,x in ipairs(rec.weapons)do add(x[1].." "..times(x[2]),19,24,LABEL);y=y+24 end end
   if dn and rec and rec.inc>0 then gap();add("What Downs Them",23,29,GOLD);y=y+29
-   add((rec.downs>0 and "Downed "..times(rec.downs)or "Never Downed")..", "..(rec.deaths>0 and "Died "..times(rec.deaths)or "Never Died"),19,24,LABEL);y=y+24
-   add(rec.grabs>0 and "Grabbed "..times(rec.grabs)..", "..w(tostring(rec.grab_top[2])).." By "..rec.grab_top[1]or "Never Grabbed",19,24,LABEL);y=y+24
+   add((rec.downs>0 and "Downed "..times(rec.downs)or "Never Downed")..(rec.deaths and ", "..(rec.deaths>0 and "Died "..times(rec.deaths)or "Never Died")or ""),19,24,LABEL);y=y+24
+   if rec.grabs then add(rec.grabs>0 and "Grabbed "..times(rec.grabs)..", "..w(tostring(rec.grab_top[2])).." By "..rec.grab_top[1]or "Never Grabbed",19,24,LABEL);y=y+24 end
    -- the four types side by side, then the ranged and the melee enemy that did it most
    local th=rec.threats
    if th then y=y+6
@@ -169,9 +169,9 @@ return function(mod,api,collectors)
   return false
  end
  -- each mode shows for HOLD seconds and fades into the next over FADE
- local HOLD,FADE,TRACK=7,.7,{90,117,126,110}
+ local HOLD,FADE,TRACK,TIP=7,.7,{90,117,126,110},{235,8,12,8}
  function M.cycle()return cyc end
- local function input_get(input,name)if not input then return nil end;local ok,v=pcall(input.get,input,name);if ok then return v end end
+ local input_get=Parts.input_get
  local function body(view,renderer,dt,input)
   local id,node=picked(view);if not id then return end;local pos=node.world_position
   local k=renderer.scale or RESOLUTION_LOOKUP.scale or 1
@@ -204,13 +204,20 @@ return function(mod,api,collectors)
   local function faded(t,a)if a>=1 then return t end;return (t:gsub("{#color%((%d+),(%d+),(%d+)%)}",function(r,g,b)return "{#color("..r..","..g..","..b..","..math.floor(255*a+.5)..")}"end))end
   local tint={0,0,0,0};local function col(c,a)tint[1],tint[2],tint[3],tint[4]=c[1]*a,c[2],c[3],c[4];return tint end
   local function lay(Lx,a)if a<=0 then return end
-   for _,l in ipairs(Lx)do local x,y,s,h=cx+l.x*fit-300,top+l.y*fit,math.max(1,l.s*k*fit),l.h*fit;local sp,st=sized(l)
-    Renderer.draw_text(renderer,sp,s,"proxima_nova_bold",Vector3(x+1,y+2,40),Vector2(600,h),col(SHADOW,a),ALIGN)
-    Renderer.draw_text(renderer,faded(st,a),s,"proxima_nova_bold",Vector3(x,y,41),Vector2(600,h),col(l.c,a),ALIGN)
+   for _,l in ipairs(Lx)do local bw=l.w or 600;local x,y,s,h=cx+l.x*fit-bw/2,top+l.y*fit,math.max(1,l.s*k*fit),l.h*fit;local sp,st=sized(l)
+    Renderer.draw_text(renderer,sp,s,"proxima_nova_bold",Vector3(x+1,y+2,40),Vector2(bw,h),col(SHADOW,a),ALIGN)
+    Renderer.draw_text(renderer,faded(st,a),s,"proxima_nova_bold",Vector3(x,y,41),Vector2(bw,h),col(l.c,a),ALIGN)
    end
   end
   local p=cyc.from and math.min(1,cyc.f/FADE)or 1
   if cyc.from then lay(M.lines(id,k,cyc.from),1-p)end;lay(M.lines(id,k,cyc.i),p)
+  -- the damage's tip, in a box under it while the mouse is on the figure
+  local tip=not cyc.from and M.lines(id,k,cyc.i).tip
+  if tip and mx and math.abs(mx-cx-tip.x*fit)<=70*fit and my>=top+tip.y*fit and my<=top+(tip.y+66.5)*fit then
+   local x,y=cx+tip.x*fit-150*fit,top+(tip.y+72)*fit
+   Renderer.draw_rect(renderer,Vector3(x,y,45),Vector2(300*fit,62*fit),TIP)
+   for i,t in ipairs(tip.lines)do Renderer.draw_text(renderer,t,math.max(1,19*k*fit),"proxima_nova_bold",Vector3(x,y+(7+(i-1)*24)*fit,46),Vector2(300*fit,24*fit),col(WHITE,1),ALIGN)end
+  end
   -- the dots stay put while the modes fade under them, and the line under them fills until the next mode
   if dy then
    for j=1,n do local dx=cx+(j-(n+1)/2)*26*fit;local c=j==cyc.i and GOLD or j==hot and WHITE or LABEL
@@ -259,12 +266,13 @@ return function(mod,api,collectors)
  end
  local function news_back(news)if news and news._visible==false then news._visible=true end end
  local function hidden(view)local ok,news=pcall(news_off,view);if ok then return news end;fail(news)end
+ local function pack(...)return {n=select("#",...),...}end
  mod:hook_require("scripts/ui/views/main_menu_view/main_menu_view",function(MainMenuView)
   if MainMenuView.io_charselect==M then return end;MainMenuView.io_charselect=M
   mod:hook(MainMenuView,"update",function(func,self,...)
-   local news=hidden(self);local a,b=func(self,...);news_back(news)
+   local news=hidden(self);local r=pack(func(self,...));news_back(news)
    if not broken then local ok,err=pcall(place,self);if not ok then fail(err)end end
-   return a,b
+   return unpack(r,1,r.n)
   end)
   mod:hook(MainMenuView,"_draw_elements",function(func,self,...)local news=hidden(self);func(self,...);news_back(news)end)
   mod:hook_safe(MainMenuView,"_draw_widgets",function(self,dt,_,input,renderer)M.draw(self,renderer,dt,input)end)

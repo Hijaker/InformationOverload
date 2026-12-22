@@ -18,8 +18,18 @@ local function own(title)local k=title:lower():gsub("^the ","");local c=OWN[k];r
 -- the mission's own circumstance first (havoc_settings circumstances_per_theme), the Havoc modifiers next in id order; the Emperor's
 -- Fading Light is on every Havoc mission, so it is left out
 local THEMES={darkness_01=true,darkness_hunting_grounds_01=true,ventilation_purge_01=true,ventilation_purge_with_snipers_01=true,toxic_gas_01=true,toxic_gas_cultist_grenadier=true}
+-- a theme circumstance a patch adds to havoc_settings goes first too, read once from the game's own list beside the one above
+local read_themes
+local function themes()
+ if read_themes then return THEMES end;read_themes=true
+ local ok,S=pcall(require,"scripts/settings/havoc_settings");local per=ok and type(S)=="table"and S.circumstances_per_theme
+ if type(per)=="table"then for _,list in pairs(per)do if type(list)=="table"then for k,v in pairs(list)do
+  if type(v)=="string"then THEMES[v]=true elseif type(k)=="string"and v==true then THEMES[k]=true end
+ end end end end
+ return THEMES
+end
 local FADING={mutator_increased_difficulty=true,mutator_highest_difficulty=true}
-local function tier(id)return FADING[id]and 2 or THEMES[id]and 0 or 1 end
+local function tier(id)return FADING[id]and 2 or themes()[id]and 0 or 1 end
 -- characters as the game counts them
 local function chars(s)return select(2,s:gsub("[^\128-\191]",""))end
 P.chars=chars

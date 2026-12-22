@@ -49,7 +49,7 @@ local skin_chances = {
     "30% · Pox Hounds, Dreg Ragers",
     "25% · Dreg Shotgunners, Scab Shotgunners, Scab Ragers, Maulers, Scab Bombers",
     "20% · Captains",
-    "10% · Daemonhosts, Scab Shooters, and some common Dreg and Scab infantry",
+    "10% · Scab Shooters, and some common Dreg and Scab infantry",
     "0% · All other enemy types",
 }
 
@@ -130,12 +130,12 @@ local function rank_groups(a, templates, schedule, highest)
     local ogryns = value("more_ogryns", "add_more_ogryns")
     elites = elites or ogryns
     if elites == 1 then
-        rows[#rows + 1] = "Roaming Elites doubled per zone (examples: 6–8 → 12–16 or 20 → 40)."
+        rows[#rows + 1] = "Roaming Elites doubled per zone (examples: 5–6 → 10–12 or 16 → 32)."
     elseif elites then
-        add(percent(elites), "Roaming Elite limit increased by %d%% (example: 20 → %d).", math.ceil(20 * (1 + elites)))
+        add(percent(elites), "Roaming Elite limit increased by %d%% (example: 16 → %d).", math.ceil(16 * (1 + elites)))
     end
     if ogryns then
-        add(percent(ogryns), "Roaming Ogryn limit increased by %d%% (example: 5 → %d).", math.ceil(5 * (1 + ogryns)))
+        add(percent(ogryns), "Roaming Ogryn limit increased by %d%% (example: 4 → %d).", math.ceil(4 * (1 + ogryns)))
     end
 
     group("Enemy attacks")

@@ -38,9 +38,10 @@ return function(observer,probe)
         sequence=sequence+1
         return probe.begin(sequence,category)
     end
-    local function sweep(action)
+    -- one attack for the whole action: a sweep, or the Melta Gun's beam, which shoots over many frames
+    local function held(action,category)
         local attack=sweeps[action]
-        if not attack then attack=begin("melee");sweeps[action]=attack end
+        if not attack then attack=begin(category);sweeps[action]=attack end
         return attack
     end
     local starting_sweep
@@ -70,10 +71,12 @@ return function(observer,probe)
         checking[action]=true
         local slot=action._inventory_component and action._inventory_component.wielded_slot
         local eligible=should_crit or slot~="slot_combat_ability" and slot~="slot_grenade_ability"
+        -- ranged figures are for guns and staffs: Assail rolls from the grenade slot and thrown shivs from the melee slot
+        if is_ranged and slot~="slot_secondary" then eligible=false end
         if probe.enabled() and action==starting_sweep and is_melee and eligible and not auto then
-            call("melee crit opportunity",probe.crit_check,action._player_unit)
+            call("melee crit opportunity",probe.crit_check,action._player_unit,nil,slot)
         elseif probe.enabled()and is_ranged and eligible and not auto and local_action(action)then
-            call("ranged crit opportunity",probe.crit_check,action._player_unit,'ranged')
+            call("ranged crit opportunity",probe.crit_check,action._player_unit,'ranged',slot)
         end
         if probe.enabled()and is_ranged and eligible and local_action(action)then generic('guaranteed crit','forced_crit',action,auto)end
         local previous=crit_context
@@ -90,7 +93,8 @@ return function(observer,probe)
         return unpack(result,1,result.n)
     end
     -- The game copies inherited methods; patch the concrete action classes too.
-    for _,class in ipairs({'ActionWeaponBase','ActionSweep','ActionShootHitScan','ActionShootPellets'})do
+    for _,class in ipairs({'ActionWeaponBase','ActionSweep','ActionSweepAllies','ActionMeleeExplosive','ActionShoot','ActionShootHitScan','ActionShootPellets',
+        'ActionShootProjectile','ActionShootBeam','ActionShootFlamerGas','ActionShootFlamerGasBurst','ActionSpawnProjectile','ActionChainLightning','ActionExplosion'})do
         observer:wrap(class,'_check_for_critical_strike',crit_check)
     end
     observer:after("PlayerUnitBuffExtension","add_proc_event",function(ext,event,params)
@@ -105,12 +109,12 @@ return function(observer,probe)
     observer:wrap("ActionSweep","_process_hit",function(func,action,...)
         if not probe.enabled() or not local_action(action) then return func(action,...) end
         local previous=scope
-        scope=call("sweep contact",sweep,action)
+        scope=call("sweep contact",held,action,"melee")
         local result=pack(func(action,...))
         scope=previous
         return unpack(result,1,result.n)
     end)
-    local function ranged_shot(class,method)
+    local function ranged_shot(class,method,whole)
         observer:wrap(class,method,function(func,action,...)
             local template=action._weapon_template
             local name=template and template.name
@@ -119,7 +123,7 @@ return function(observer,probe)
                 return func(action,...)
             end
             local previous=scope
-            scope=call("direct ranged shot",begin,"ranged")
+            if whole then scope=call("beam shot",held,action,"ranged")else scope=call("direct ranged shot",begin,"ranged")end
             local result=pack(func(action,...))
             scope=previous
             return unpack(result,1,result.n)
@@ -127,6 +131,9 @@ return function(observer,probe)
     end
     ranged_shot("ActionShootHitScan","_shoot")
     ranged_shot("ActionShootPellets","_process_hits")
+    observer:after("ActionShootBeam","start",function(action)sweeps[action]=nil end)
+    ranged_shot("ActionShootBeam","_shoot",true)
+    observer:after("ActionShootBeam","finish",function(action)sweeps[action]=nil end)
     -- capture decides which hits count
     local function contact(target,profile,...)
         local args={}
@@ -179,10 +186,10 @@ return function(observer,probe)
         probe.attacker_hit(target,attacker,target==own and "local" or "ally",attack_type,observation)
         return true
     end
-    local function report(manager,profile,target,attacker,weakspot,amount,result,attack_type,critical)
+    local function report(manager,profile,target,attacker,weakspot,amount,result,attack_type,critical,dead_breed)
         if not probe.enabled() then return end
         local own=player_unit()
-        generic('effect reports','report',profile,target,attacker,result,amount,attack_type,critical,weakspot)
+        generic('effect reports','report',profile,target,attacker,result,amount,attack_type,critical,weakspot,dead_breed)
         local victim_scope=target==own and "local" or "ally"
         -- a hit that landed: not blocked or dodged, and it took toughness or health
         local taken=result~="blocked" and result~="dodged" and (result=="toughness_absorbed" or result=="toughness_absorbed_melee"

@@ -4,7 +4,7 @@ local function copy(v)if type(v)~="table"then return v end;local out={};for k,x 
 local function finite(n)return type(n)=="number"and n==n and math.abs(n)<math.huge end
 local function add(t,k,n)t[k]=(t[k]or 0)+(n or 1)end
 function E.new(saved)return {data=saved or {version=1,status="observed",weapons={},coverage={}}}end
-function E.distance(s,snapshot,killed,distance,useful,kill_distance_known,weapon_only)
+function E.distance(s,snapshot,killed,distance,useful,kill_distance_known,weapon_only,kill_only)
  local defs=s.data.distance_definitions
  if not defs or not finite(defs.close)or not finite(defs.far)or defs.far<=defs.close then return end
  if not snapshot or snapshot.category~="ranged"and snapshot.category~="explosion"then return end
@@ -24,15 +24,15 @@ function E.distance(s,snapshot,killed,distance,useful,kill_distance_known,weapon
  if gradient then band=not known and "unknown"or distance<defs.close and "close"or distance==defs.close and "close_boundary"or far_weight<.25 and "gradient_0_25"or far_weight<.5 and "gradient_25_50"or far_weight<.75 and "gradient_50_75"or far_weight<1 and "gradient_75_100"or "far"end
  if not gradient then band=not known and "unknown"or distance<defs.close and "close"or "outside_close"end
  for _,scope in ipairs(scopes)do
- local b=bucket(scope.bands,band);add(b,"hits")
- if finite(useful)then add(b,"damage",useful);add(b,"damage_samples")end
+ if not kill_only then local b=bucket(scope.bands,band);add(b,"hits")
+ if finite(useful)then add(b,"damage",useful);add(b,"damage_samples")end end
  if killed then local kb=bucket(scope.kill_bands,known and kill_distance_known~=false and band or "unknown");add(kb,"kills")end
  -- curve bands split close range finer, so close range is kept beside them; other classes' bands are close range already
  if gradient then
   local close_key=known and (distance<defs.close and "close"or "outside_close")or "unknown"
-  scope.close_range=scope.close_range or {};local c=bucket(scope.close_range,close_key);add(c,"hits");if finite(useful)then add(c,"damage",useful);add(c,"damage_samples")end
+  scope.close_range=scope.close_range or {};if not kill_only then local c=bucket(scope.close_range,close_key);add(c,"hits");if finite(useful)then add(c,"damage",useful);add(c,"damage_samples")end end
   scope.close_range_kills=scope.close_range_kills or {};if killed then local k=known and kill_distance_known~=false and close_key or "unknown";add(scope.close_range_kills,k)end
-  if known then
+  if known and not kill_only then
    scope.curve=scope.curve or {samples=0,near_weight_sum=0,far_weight_sum=0,damage_weighted_near=0,damage_weighted_far=0,damage_samples=0,damage_weight=0}
    local g=scope.curve;add(g,"samples");add(g,"near_weight_sum",1-far_weight);add(g,"far_weight_sum",far_weight)
    if finite(useful)then add(g,"damage_weighted_near",useful*(1-far_weight));add(g,"damage_weighted_far",useful*far_weight);add(g,"damage_samples");add(g,"damage_weight",useful)end

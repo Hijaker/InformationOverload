@@ -27,8 +27,10 @@ return function(view,cv,popup)
   local l=m.lethal
   local lrows=l and {{head=l.parts},{"Downs",pair(l.downs,K.share(l.downs,a.downs))},{"Deaths",pair(l.deaths,K.share(l.deaths,a.deaths))},{"Total",pair(l.total,K.share(l.total,a.total))}}
    or {{"Downs",DASH},{"Deaths",DASH},{"Total",DASH}}
-  local per=function(n)return m.games>0 and pair(n,(string.format("%.1f",n/m.games):gsub("%.0$",""))," Per Game")or pair(n)end
-  local drows={{"Total Deaths And Downs",per(a.total)},{"Downs",per(a.downs)},{"Deaths",per(a.deaths)}}
+  -- each per-game figure over the matches that hold it; one no match holds is a dash
+  local function per(n,sum,games)return games>0 and pair(n,(string.format("%.1f",sum/games):gsub("%.0$",""))," Per Game")or pair(n)end
+  local dn,xn=m.downs_games>0 and a.downs or nil,m.deaths_games>0 and a.deaths or nil
+  local drows={{"Total Deaths And Downs",per(dn and xn and a.total,m.games_total,m.games)},{"Downs",per(dn,a.downs,m.downs_games)},{"Deaths",per(xn,a.deaths,m.deaths_games)}}
   -- the two cards end level
   local h=52+math.max(K.rows_h(lrows),K.rows_h(drows))
   K.card(view,cv,D.left,y,D.col,"Most Lethal Enemy",nil,lrows,nil,h);K.card(view,cv,D.col2,y,D.col,"Deaths And Downs",nil,drows,nil,h)

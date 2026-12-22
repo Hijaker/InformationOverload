@@ -3,6 +3,7 @@
 -- starts the game with the character already in use, and on into the Mourningstar. At 1 minute the end screen goes when the game says;
 -- at 0 it stays until Continue. Voting to merge Strike Teams puts it back to the game's minute, so the player goes on with the new Strike Team;
 -- held past the server's move, the merge vote has nothing left to do and fades.
+-- Another mod's end screen skip, such as BornReady's, is taken as Continue; set longer than 1 minute, that time runs first.
 return function(mod,on)
  local H={}
  -- the move the game wanted is held here, so a mods reload while it is held still lets it go; the game cannot ask for it again
@@ -20,22 +21,31 @@ return function(mod,on)
  -- whole seconds left on the longer count, rounded up as the game's own count is, or nil when that count is not shown
  local function left()local m=minutes();if not (m>1 and on()and P.opened and not P.done and not P.merge)then return nil end;return math.ceil(math.max(0,60*m-(os.clock()-P.opened)))end
  local function let_go(p,now)
-  P.pending,P.dropped,P.release,P.done=nil,nil,nil,true
+  P.pending,P.dropped,P.release,P.done,P.skip=nil,nil,nil,true,nil
   -- dropped to character select, which is skipped if it comes within the next minute and a half
   if p[1]~=nil and p[1]==game_state("state_exit_to_main_menu")then P.skip_until=now+90 end
   -- turned off while it was held, the update hook was kept on only to let this go
   if not mod:is_enabled()and SGS then pcall(mod.hook_disable,mod,SGS,"update")end
   return p[1],p[2]
  end
+ -- set while the game's own Continue is leaving, so its leave is never taken for another mod's skip
+ local continuing=false
+ -- another mod's skip put off until the time set has run, made then as it was asked
+ local function skip_now()
+  local s=P.skip;P.skip=nil;continuing=true;pcall(s.leave,s,"skip_end_of_round");continuing=false
+  if not mod:is_enabled()and SGS then pcall(mod.hook_disable,mod,SGS,"update")end
+ end
  mod:hook_require("scripts/game_states/game/state_game_score",function(State)
   SGS=State
   mod:hook_safe(State,"on_enter",function()for k in pairs(P)do P[k]=nil end;P.opened=os.clock()end)
-  mod:hook(State,"update",function(func,self,dt,t)
+  mod:hook_safe(State,"on_exit",function()P.skip,P.over=nil,true end)
+  mod:hook(State,"update",function(func,self,dt,t,...)
    local now=os.clock()
    local go=P.release or not on()or due(now)
+   if P.skip and go and not holding()then skip_now()end
    -- once the game wants something after the server's move, such as the server dropping the player, that is held instead and the game not asked again
    if P.dropped then if go then return let_go(P.dropped,now)end;return nil end
-   local a,b=func(self,dt,t)
+   local a,b=func(self,dt,t,...)
    if P.pending then
     if a~=nil then P.dropped={a,b}end
     if go then return let_go(P.dropped or P.pending,now)end
@@ -73,18 +83,35 @@ return function(mod,on)
   end)
   mod:hook(EndView,"_cb_on_stay_in_party_pressed",function(func,self,...)if moot()then return end;func(self,...);vote(self)end)
   mod:hook(EndView,"_trigger_current_presentation_skip",function(func,self,...)
-   if holding()and self._summary_finished~=false then P.release=true;return end
-   return func(self,...)
+   -- the game drops a Continue while it is not taking one and for the half second after the last card; held, such a press lets nothing go either
+   if holding()and self._summary_finished~=false then if self._can_skip~=false and (tonumber(self._skip_grace_time)or 0)<=0 then P.release=true end;return end
+   continuing=true;local ok,err=pcall(func,self,...);continuing=false;if not ok then error(err,0)end
   end)
  end
+ -- another mod leaving the end screen as Continue does, as BornReady's skip does, is Continue: at 1 minute or 0 it goes at once,
+ -- set longer it goes once that time has run, or as soon as the server's held move is let go
+ mod:hook_require("scripts/managers/multiplayer/multiplayer_session_manager",function(Session)
+  mod:hook(Session,"leave",function(func,self,reason,...)
+   if reason=="skip_end_of_round"then
+    -- at 0 with the server's move held it lets that go as Continue does, a leave on top of it only putting the player out of the session
+    if not continuing and on()and P.opened and not P.over and minutes()==0 and holding()then P.release=true;return end
+    if not continuing and on()and P.opened and not P.over and not P.done and minutes()~=0 and not due(os.clock())then P.skip=self;return end
+    P.skip=nil
+   end
+   return func(self,reason,...)
+  end)
+ end)
  local function skipping()return P.skip_until~=nil and os.clock()<P.skip_until end
  -- character select opens none of its views and starts the game with the character already picked
  mod:hook_require("scripts/game_states/game/state_main_menu",function(Menu)
-  mod:hook(Menu,"_stay_in_main_menu",function(func,self,profiles,selected)
-   if not (skipping()and selected)then return func(self,profiles,selected)end
+  mod:hook(Menu,"_stay_in_main_menu",function(func,self,profiles,selected,...)
+   if not (skipping()and selected)then return func(self,profiles,selected,...)end
    -- once only, and the loading screen is kept over this one character select alone
    P.skip_until=nil;P.skip_state,P.skip_t,P.keep_t=self,os.clock(),os.clock()
-   self:_set_profiles(profiles);self:_set_selected_profile(selected)
+   -- a character that cannot be picked here, as when the game renames how it is done, shows character select as ever
+   if not pcall(function()self:_set_profiles(profiles);self:_set_selected_profile(selected)end)then
+    P.skip_state,P.skip_t,P.keep_t=nil,nil,nil;return func(self,profiles,selected,...)
+   end
    local ok=pcall(self.event_continue_cb,self);if not ok then P.skip_t=-SAFETY end
   end)
   -- not started after 15 seconds, as when the backend turns the start down, character select is shown after all; a start under way keeps the loading screen
@@ -100,18 +127,18 @@ return function(mod,on)
  end)
  -- the loading screen stays up through the skipped character select while it goes on by itself
  mod:hook_require("scripts/ui/constant_elements/elements/loading/constant_element_loading",function(Loading)
-  mod:hook(Loading,"_on_state_changed",function(func,self,new)
+  mod:hook(Loading,"_on_state_changed",function(func,self,new,...)
    local by=self._view_settings_by_state
    local keep=new=="StateMainMenu"and P.keep_t~=nil and os.clock()-P.keep_t<5
-   if not keep or not by or by.StateMainMenu then return func(self,new)end
+   if not keep or not by or by.StateMainMenu then return func(self,new,...)end
    local fake;for _,s in ipairs(by.StateLoading or {})do if s.view_name=="loading_view"then fake={s}end end
-   if not fake then return func(self,new)end
+   if not fake then return func(self,new,...)end
    P.loading=self;by.StateMainMenu=fake
-   local ok,err=pcall(func,self,new);by.StateMainMenu=nil
+   local ok,err=pcall(func,self,new,...);by.StateMainMenu=nil
    if not ok then error(err,0)end
   end)
  end)
  -- turned off mid-hold the end screen goes at once, its update hook kept on until it has
- function H.off()if holding()and SGS then P.release=true;pcall(mod.hook_enable,mod,SGS,"update")end end
+ function H.off()if (holding()or P.skip)and SGS then P.release=true;pcall(mod.hook_enable,mod,SGS,"update")end end
  return H
 end

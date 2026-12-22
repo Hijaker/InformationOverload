@@ -5,23 +5,23 @@ local B=mod:io_dofile(base.."board_briefing")
 local Overview=mod:io_dofile(base.."io_overview")
 local I=mod:io_dofile(base.."player_identity")
 local Name=mod:io_dofile(base.."display_name")
-local Faction=mod:io_dofile(base.."havoc_faction")
+local Faction,Private=mod:io_dofile(base.."havoc_faction"),mod:io_dofile(base.."private_games")
 local M={}
 -- the standing figure under each name: this week's best where it is known and above nought (yours, from the screen; the board does not
 -- share a teammate's), else the season's best the game's presence shares for everyone, marked with when
 M.SEASON="This Season"
 M.EVERY=.5
 local WHERE={hub="In The Mourningstar",mission="In A Mission"}
-local UNTRACKED="Your runs here were saved before downs were recorded."
+local UNTRACKED,IMPORTED="Your runs here were saved before downs were recorded.","Your runs here keep no record of what downed you."
 
 -- the counting: plain tables in, the model out, nothing read from the game
 -- what downs you on a map: the lead line and every cause with its kind, most first, as the Mission Board counts them
 local function downs(runs)
- local tracked,total=0,0
- for _,r in ipairs(runs)do if r.tracked then tracked=tracked+1;total=total+#(r.events or {})end end
+ local tracked,total,imported=0,0,false
+ for _,r in ipairs(runs)do imported=imported or r.imported;if r.tracked then tracked=tracked+1;total=total+#(r.events or {})end end
  local d={tracked=tracked,runs=#runs,head="",line="",all={},unknown=0}
  if #runs==0 then return d end
- if tracked==0 then d.line=UNTRACKED;return d end
+ if tracked==0 then d.line=imported and IMPORTED or UNTRACKED;return d end
  d.total=total
  local b=B.downs({runs=runs})
  if b.none then d.line=b.none else d.head,d.line,d.all,d.unknown=b.head,b.line,b.causes,b.unknown end
@@ -125,10 +125,10 @@ function M.history(tracker)
  local data=type(tracker)=="table"and tracker.data;if type(data)~="table"then return nil end
  local list=data.run_history or {}
  local key=tostring(data).."|"..tostring(data.run_sequence).."|"..tostring(data.history_policy_revision).."|"..#list
-  .."|"..tostring(mod.io_times_revision).."|"..tostring(data.friend_tracking_revision)
+  .."|"..tostring(mod.io_times_revision).."|"..tostring(data.friend_tracking_revision).."|"..tostring(Private.on())
  if hist and hist.key==key then return hist end
  local idx=B.index(tracker);local h={maps={},people=idx.people,tracker=tracker}
- for k,l in pairs(idx.maps)do local out={};for _,run in ipairs(l)do if run.context.mode=="havoc"then out[#out+1]=run end end;if #out>0 then h.maps[k]=out end end
+ for k,l in pairs(idx.maps)do local out={};for _,run in ipairs(l)do if Private.mode(run.context)=="havoc"then out[#out+1]=run end end;if #out>0 then h.maps[k]=out end end
  hist={key=key,h=h,people=idx.people,runs={}}
  return hist
 end
@@ -155,7 +155,7 @@ function M.runs(h,key,basis)
  local m=list and B.map(h.h,key,basis)
  if m then got.base=m.base
   for i,r in ipairs(m.runs)do local run=list[i]
-   got.runs[i]={date=r.date,rank=tonumber(run.context.difficulty),cls=r.cls,won=r.won,time=r.time,backend=r.backend,dmg=r.dmg,imported=r.imported,ranked=r.ranked,est=r.est,tracked=r.tracked,events=r.events,keys=keys(run,h.h.tracker.data)}end end
+   got.runs[i]={date=r.date,rank=tonumber(run.context.difficulty),cls=r.cls,won=r.won,time=r.time,backend=r.backend,dmg=r.dmg,imported=r.imported,ranked=r.ranked,est=r.est,tracked=r.tracked,events=r.events,lost_downs=r.lost_downs,lost_deaths=r.lost_deaths,keys=keys(run,h.h.tracker.data)}end end
  h.runs[id]=got;return got
 end
 -- the board leaves out the Emperor's Fading Light, which the rank brings as the game's own generator adds it: I from 16, II from 30

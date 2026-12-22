@@ -1,5 +1,5 @@
 -- BLO reducers and local replay helpers, composed into the shared Records table.
-return function(Records,copy,deep_copy,key)
+return function(Records,copy,_,key)
 function Records:blo_buckets(c)
     self.data.blo_global=self.data.blo_global or {}
     local patch=tostring(c.patch)
@@ -43,19 +43,9 @@ end
 local function replay_blo(m,c,n)m.replay_blo_contexts=m.replay_blo_contexts or {};local id=key(c,false).."|"..tostring(c.blo_variant);m.replay_blo_contexts[id]=copy(c);m.replay_blo_best=m.replay_blo_best or {};m.replay_blo_best[id]=math.max(m.replay_blo_best[id]or 0,n)end
 -- The chain this shot makes: another weapon or variant starts a new one.
 local function chain_after(self,c,success)local b=self.blo_context;local n=b and key(c,false)==key(b,false)and c.blo_variant==b.blo_variant and self.current.blo or 0;return success and n+1 or n end
--- Psykhanium trials have no mission, so each keeps a snapshot until the boundary saves it as a hidden match the hub replay rebuilds from.
-function Records:finish_blo_trial()
-    local t=self.blo_trial;self.blo_trial=nil
-    if t and t.data==self.data and Records.capture_discarded then local seq=self.data.run_sequence;Records.capture_discarded(self,t);if self.data.run_sequence~=seq then self.dirty=true end end
-end
 function Records:blo(c, success)
     if self.mission then replay_blo(self.mission,c,chain_after(self,c,success))end
     if not self:accept(c) then return false end
-    if not self.mission and not self.blo_weapon_only and c.difficulty=="psykhanium"and Records.capture_discarded then
-        local t=self.blo_trial
-        if not t or t.data~=self.data then t={blo_trial=true,full=true,context=copy(c),data=self.data,started_at=os and os.date and os.date("%Y-%m-%d %H:%M:%S"),data_before={blo_global=deep_copy(self.data.blo_global),blo_weapons=deep_copy(self.data.blo_weapons)}};self.blo_trial=t end
-        replay_blo(t,c,chain_after(self,c,success))
-    end
     if not self.blo_weapon_only and c.weapon then
         self.data.blo_weapons=self.data.blo_weapons or {}
         local patch=tostring(c.patch)
@@ -76,7 +66,7 @@ function Records:blo(c, success)
             self.selected_blo_context=selected
             local bucket=self:blo_buckets(selected)
             bucket.best=math.max(bucket.best,self.selected_blo_chain);self.dirty=true
-            local m=self.mission or self.blo_trial;if m then replay_blo(m,selected,self.selected_blo_chain)end
+            if self.mission then replay_blo(self.mission,selected,self.selected_blo_chain)end
         else self:finish_selected_blo(false) end
     end
     if self.blo_context and (key(c, false) ~= key(self.blo_context, false) or c.blo_variant ~= self.blo_context.blo_variant) then self:finish_blo(true) end

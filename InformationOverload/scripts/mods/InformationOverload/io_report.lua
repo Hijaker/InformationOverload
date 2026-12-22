@@ -1,6 +1,6 @@
 -- Settings › Help: a report of the last five matches, the game logs of the sessions they were played in and the player's note, players' names
 -- and ids taken out, made into a zip over frames and sent only once its popup is confirmed.
-local R={DISCORD="https://discord.com/channels/1048312349867646996/1568630492348031118",HOST="io.cogitator.tools",PORT=443,SECURE=true,PATH="/report",CAP=9*1048576,LOG_CAP=2*1048576,CATALOG_CAP=4*1048576,LOGS=5,MATCHES=5,SLICE=65536,BUDGET=.004}
+local R={DISCORD="https://discord.com/channels/1048312349867646996/1568630492348031118",WIKI="https://github.com/Hijaker/InformationOverload/wiki",HOST="io.cogitator.tools",PORT=443,SECURE=true,PATH="/report",CAP=9*1048576,LOG_CAP=2*1048576,CATALOG_CAP=4*1048576,LOGS=5,MATCHES=5,SLICE=65536,SCRUB=16384,BUDGET=.004}
 local floor=math.floor
 -- the game takes io and os.remove out of Lua's own libraries; the mod loader keeps the real ones in Mods.lua
 local function open(path,mode)local l=rawget(_G,"Mods")and Mods.lua;local f=l and l.io and l.io.open or rawget(_G,"io")and io.open;if f then return f(path,mode)end end
@@ -54,7 +54,13 @@ function R.newest_logs(names,n)
 end
 -- a log's launch time and a match's start time, each as one string that sorts by time
 local function log_key(name)local y,mo,d,h,mi,s=name:match("^console%-(%d%d%d%d)%-(%d%d)%-(%d%d)%-(%d%d)%.(%d%d)%.(%d%d)");return y and y..mo..d..h..mi..s end
-local function start_key(at)local y,mo,d,h,mi,s=tostring(at or ""):match("^(%d%d%d%d)%-(%d%d)%-(%d%d) (%d%d):(%d%d):(%d%d)");return y and y..mo..d..h..mi..s end
+-- the game names its logs by UTC and a match keeps its start by the PC's clock, so the start is turned to UTC before the two are compared;
+-- R.os is the clock used, the game's own unless a test sets one
+local function start_key(at)local y,mo,d,h,mi,s=tostring(at or ""):match("^(%d%d%d%d)%-(%d%d)%-(%d%d) (%d%d):(%d%d):(%d%d)");if not y then return nil end
+ local o=R.os or rawget(_G,"Mods")and Mods.lua and Mods.lua.os or rawget(_G,"os")
+ local ok,k=pcall(function()return o.date("!%Y%m%d%H%M%S",o.time({year=tonumber(y),month=tonumber(mo),day=tonumber(d),hour=tonumber(h),min=tonumber(mi),sec=tonumber(s)}))end)
+ return ok and type(k)=="string"and #k==14 and k or y..mo..d..h..mi..s
+end
 -- the logs of the sessions the matches were played in, each the newest launched before its match began, and the newest log, for the session
 -- open now; then the newest others, marked extra, until there are five; newest first
 function R.session_logs(names,starts)
@@ -75,6 +81,7 @@ function R.trim(bytes,size,cap)
 end
 local HEX8="%x%x%x%x%x%x%x%x"
 local UUID=HEX8.."%-%x%x%x%x%-%x%x%x%x%-%x%x%x%x%-"..HEX8.."%x%x%x%x"
+local HEX32=HEX8..HEX8..HEX8..HEX8
 local STEAM_DEC="7656"..string.rep("%d",13)
 local STEAM_HEX="0110000"..string.rep("%x",9)
 local function uuid(s)return type(s)=="string"and s:match("^"..UUID.."$")~=nil end
@@ -94,7 +101,7 @@ function R.people(run,out)
  end
  local function add(label,p,key)
   for _,f in ipairs({"name","steam_name","friend_name"})do local v=p[f];if type(v)=="string"and v~=""then out.names[v]=out.names[v]or label end end
-  local ids={p.account_id,key};for i=1,2 do local v=ids[i];if uuid(v)then out.accounts[v:lower()]=out.accounts[v:lower()]or label;byacc[v:lower()]=label end end
+  local ids={p.account_id,key};for i=1,2 do local v=ids[i];if uuid(v)then out.accounts[v:lower()]=label=="You"and label or out.accounts[v:lower()]or label;byacc[v:lower()]=label end end
   local s=p.steam_id;if s~=nil then s=tostring(s):lower();if s~=""then out.steams[s]=out.steams[s]or label end end
  end
  for _,e in ipairs(list)do local label;if e.p.personal==true then label="You"else label=known(e.p,e.k);if not label then n=n+1;label="Player"..n end end;add(label,e.p,e.k)end
@@ -102,21 +109,73 @@ function R.people(run,out)
   local label=byacc[tostring(k):lower()]or p.personal==true and "You"or known(p,k)
   if not label then n=n+1;label="Player"..n;byacc[tostring(k):lower()]=label end;add(label,p,k)end end
  if type(c.character_name)=="string"and c.character_name~=""then out.names[c.character_name]="You"end
+ -- a match of 4 to 7 October has no roster: its teammates are the keys of teammates, and on the first two days their account ids, without
+ -- dashes, those of team_accounts
+ if not next(type(c.operative_roster)=="table"and c.operative_roster or {})then
+  local function keys(t)local l={};for k in pairs(type(t)=="table"and t or {})do if type(k)=="string"and k~=""then l[#l+1]=k end end;table.sort(l);return l end
+  for _,name in ipairs(keys(c.teammates))do if not out.names[name]and not name:find("[BOT]",1,true)then n=n+1;out.names[name]="Player"..n end end
+  for _,k in ipairs(keys(c.team_accounts))do local v=k:lower():gsub("^(%x%x%x%x%x%x%x%x)(%x%x%x%x)(%x%x%x%x)(%x%x%x%x)(%x%x%x%x%x%x%x%x%x%x%x%x)$","%1-%2-%3-%4-%5")
+   if uuid(v)then out.undashed=true;if not out.accounts[v]then n=n+1;out.accounts[v]="Player"..n end end end
+ end
  out.count=n;return out
 end
+-- the names in the matches whose sessions the packed logs may hold, from the oldest log on and the match before it, and the player's own
+-- account ids in any match; the runs in skip are in people already
+function R.more_people(runs,oldest,people,skip,pause)
+ local last,last_key
+ for i,run in ipairs(runs)do local c=type(run)=="table"and type(run.context)=="table"and run.context
+  if c and not skip[run.id]then
+   for k,p in pairs(type(c.operative_roster)=="table"and c.operative_roster or {})do if type(p)=="table"and p.personal==true then
+    local v=uuid(p.account_id)and p.account_id or k;if uuid(v)then people.accounts[v:lower()]="You"end end end
+   local key=oldest and start_key(run.started_at)
+   if key and key>=oldest then R.people(run,people)elseif key and (not last_key or key>last_key)then last,last_key=run,key end
+  end
+  if pause and i%50==0 then pause()end
+ end
+ if last then R.people(last,people)end
+end
+-- the keys the game writes the player's own names and Xbox id under near the top of a log, as <<crashify-property>>steam_user_name = Name<</crashify-property>>
+local OWN={"steam_user_name","gdk_gamertag","xbs_gamertag","gdk_xuid"}
+-- the names a log gives the player that way, so they are known with no match saved and where the player has been renamed since
+function R.own(bytes,people)
+ for _,k in ipairs(OWN)do if bytes:find(k,1,true)then for v in bytes:gmatch(k.." = ([^\r\n]*)")do v=v:gsub("<</crashify%-property>>.*$","")
+  if v~=""then people.names[v]=people.names[v]or "You"end end end end
+end
+-- the names of the player and the party in the game now, whatever of them it can give
+function R.live(people)
+ local function put(v,label)if type(v)=="string"and v~=""then people.names[v]=people.names[v]or label end end
+ pcall(function()put(rawget(_G,"Steam").user_name(),"You")end)
+ pcall(function()put(Managers.player:local_player_safe(1):profile().name,"You")end)
+ pcall(function()for _,m in ipairs(Managers.party_immaterium:other_members())do
+  local ok,id=pcall(m.account_id,m);id=ok and uuid(id)and id:lower()or nil;local label=id and people.accounts[id]
+  if not label then people.count=(people.count or 0)+1;label="Player"..people.count;if id then people.accounts[id]=label end end
+  pcall(function()local p=m:profile();put(p and p.name,label)end);pcall(function()put(m:presence():account_name(),label)end)
+  pcall(function()if m:platform()=="steam"then put(rawget(_G,"Friends").name(m:platform_user_id()),label)end end)
+ end end)
+end
+local HOMES={};for i,p in ipairs({"home","var/home","run/media","media"})do HOMES[i]={p:match("%a+$"),"()([/\\]+"..p:gsub("/","[/\\]+").."[/\\]+)[^/\\%s\"'<>|%*%?:,;%)%]]+"}end
 -- one scrubber for a report, so every file names the same person and id the same way
-function R.scrubber(people,user)
+function R.scrubber(people)
  people=people or {names={},accounts={},steams={}}
  local ids,steams,nid,nst={}, {},0,0
  for k,v in pairs(people.accounts)do ids[k]=v.."-account"end;for k,v in pairs(people.steams)do steams[k]=v.."-steam"end
  local names={};for name,label in pairs(people.names)do names[#names+1]={name,label}end
  table.sort(names,function(a,b)if #a[1]~=#b[1]then return #a[1]>#b[1]end;return a[1]<b[1]end)
+ -- as a match writes them, and with a slash left as it is
+ for _,e in ipairs(names)do e[3]=esc(e[1]);if e[1]:find("/",1,true)then e[4]=e[3]:gsub("\\/","/")end end
+ local bare=people.undashed and {};if bare then for k,v in pairs(people.accounts)do bare[(k:gsub("-",""))]=v.."-account"end end
  local o={}
  function o.text(s,json)
+  -- a join ticket holds the account id encoded, so one goes whole, wherever it is written; and what the game calls the player goes by its key
+  s=s:gsub("%f[%w](e[y3][J0])([%w_%-]*%.([%w_%-]+)%.?[%w_%-]*)",function(a,_,b)if (a=="eyJ"or a=="e30")and #b>=10 then return "[ticket]"end end)
+  if not json then for _,k in ipairs(OWN)do if s:find(k,1,true)then s=s:gsub("("..k.." = )([^\r\n]*)",function(h,v)
+   local e=v:find("<</crashify-property>>",1,true)or #v+1;if e>1 then return h.."You"..v:sub(e)end end)end end end
   s=s:gsub("%f[%w]"..UUID.."%f[%W]",function(v)local k=v:lower();if not ids[k]then nid=nid+1;ids[k]="id-"..nid end;return ids[k]end)
+  if bare then s=s:gsub("%f[%w]"..HEX32.."%f[%W]",function(v)return bare[v:lower()]end)end
   local function steam(v)local k=v:lower();if not steams[k]then nst=nst+1;steams[k]="steam-"..nst end;return steams[k]end
   s=s:gsub("%f[%d]"..STEAM_DEC.."%f[%D]",steam):gsub("%f[%w]"..STEAM_HEX.."%f[%W]",steam)
-  for _,e in ipairs(names)do local name,label=e[1],e[2]
+  -- a plain find first, as a pass for each name over text without it is what takes the time
+  for _,e in ipairs(names)do local name,label=e[1],e[2];if s:find(json and e[3]or name,1,true)or json and e[4]and s:find(e[4],1,true)then
    -- a name that reads like one of the game's own words, such as zealot or kills, only where a name field holds it in a match, so its keys and
    -- classes keep their words
    local plain=json and name:match("^[%l%d_]+$")
@@ -125,8 +184,12 @@ function R.scrubber(people,user)
    -- inside longer text too, between word edges, for a name of three letters or more
    if #name>=3 and not plain then local n=json and esc(name)or name
     s=s:gsub((n:match("^%w")and "%f[%w]"or "")..lit(n)..(n:match("%w$")and "%f[%W]"or ""),(label:gsub("%%","%%%%")))end
-  end
-  if user and #user>0 then s=s:gsub("([Uu][Ss][Ee][Rr][Ss][/\\]+)"..lit(user),"%1user")end
+  end end
+  -- the folder after a drive's Users, whatever it is called: the name Windows gives may be in other bytes than the log's
+  s=s:gsub("(%a:[/\\]+[Uu][Ss][Ee][Rr][Ss][/\\]+)[^/\\\r\n\"<>|%*%?:]+","%1user")
+  -- and the Linux home folder, or a drive mounted for the player, that a game under Proton names, bare or on a Wine drive; not in a longer path
+  for _,h in ipairs(HOMES)do if s:find(h[1],1,true)then s=s:gsub(h[2],function(at,home)
+   if at==1 or not s:find("^[%w%._%-]",at-1)then return home.."user"end end)end end
   return s
  end
  return o
@@ -136,6 +199,7 @@ function R.describe(rep)
  local t={};local m,n=rep and rep.matches or 0,rep and rep.logs or 0
  if m>0 then t[#t+1]=m==1 and "your last match"or "your last "..m.." matches"end
  if n>0 then t[#t+1]=n==1 and "1 game log"or n.." game logs"end
+ if rep and rep.catalog then t[#t+1]="a list of your saved matches"end
  if rep and rep.note then t[#t+1]="your note"end
  t[#t+1]="info.txt"
  if #t==1 then return t[1]end;return table.concat(t,", ",1,#t-1).." and "..t[#t]
@@ -162,7 +226,7 @@ function R.said(code,body)
  return "The report server had a fault, try later."
 end
 -- WinHTTP and ShellExecute under I/O's own names, so other mods' declarations of the same calls do not clash
-function R.winhttp(ffi)
+function R.winhttp(ffi,keep)
  if not ffi then return nil end
  for _,d in ipairs({'void *io_http_open(const uint16_t *agent, uint32_t access, const uint16_t *proxy, const uint16_t *bypass, uint32_t flags) __asm__("WinHttpOpen");',
   'void *io_http_connect(void *session, const uint16_t *server, uint16_t port, uint32_t reserved) __asm__("WinHttpConnect");',
@@ -174,26 +238,59 @@ function R.winhttp(ffi)
   'int io_http_query(void *request, uint32_t level, const uint16_t *name, void *buffer, uint32_t *length, uint32_t *index) __asm__("WinHttpQueryHeaders");',
   'int io_http_available(void *request, uint32_t *bytes) __asm__("WinHttpQueryDataAvailable");',
   'int io_http_read(void *request, void *buffer, uint32_t length, uint32_t *read) __asm__("WinHttpReadData");',
-  'int io_http_close(void *h) __asm__("WinHttpCloseHandle");'})do pcall(ffi.cdef,d)end
+  'int io_http_close(void *h) __asm__("WinHttpCloseHandle");',
+  'void *io_http_callback(void *h, void *callback, uint32_t flags, uintptr_t reserved) __asm__("WinHttpSetStatusCallback");',
+  'void *io_module(const char *name) __asm__("GetModuleHandleA");','void *io_proc(void *module, const char *name) __asm__("GetProcAddress");'})do pcall(ffi.cdef,d)end
  local ok,L=pcall(ffi.load,"winhttp");if not ok or not L or not pcall(function()return L.io_http_open and L.io_http_write and L.io_http_close end)then return nil end
  local function wide(s)local b=ffi.new("uint16_t[?]",#s+1);for i=1,#s do b[i-1]=s:byte(i)end;return b end
  local h={}
+ -- Off the frame on Windows: WinHTTP works on its own threads once it has a callback, and Lua may not be called from them, so the callback
+ -- is a Windows function that ignores what it is handed, and each step is asked again a frame later until WinHTTP takes it. Under Wine,
+ -- where this is untried, and where any of it is missing, the calls wait in the frame as before
+ local idle
+ pcall(function()local K=ffi.load("kernel32");if L.io_http_callback and K.io_proc(K.io_module("ntdll.dll"),"wine_get_version")==nil then idle=K.io_proc(K.io_module("kernel32.dll"),"GetTickCount")end end)
+ if idle==nil or R.WINHTTP_WAITS then idle=nil end
+ -- what WinHTTP's threads may still write to is kept in keep until the next send, as they can outlast this table
+ keep=keep or R
  local function close(r)for _,k in ipairs({"request","connect","session"})do if r[k]~=nil then L.io_http_close(r[k]);r[k]=nil end end end
  h.close=close
+ -- asks until it is taken or the seconds run out, a frame between
+ local function taken(wait,secs,ask)local t=os.time();while not ask()do if not wait or os.time()-t>secs then return false end;wait()end;return true end
  -- opened and the headers sent with the body's length, short timeouts so a lost server holds the game only briefly
  function h.begin(o)
-  local r={};r.session=L.io_http_open(wide("InformationOverload"),0,nil,nil,0);if r.session==nil then return nil end
+  local r={};r.session=L.io_http_open(wide("InformationOverload"),0,nil,nil,idle and 0x10000000 or 0);if r.session==nil then return nil end
   L.io_http_timeouts(r.session,3000,3000,5000,8000)
+  if idle then if ffi.cast("intptr_t",L.io_http_callback(r.session,idle,0xFFFFFFFF,0))==-1 then close(r);return nil end;r.off=true;keep.held=r end
   r.connect=L.io_http_connect(r.session,wide(o.host),o.port,0);if r.connect==nil then close(r);return nil end
   r.request=L.io_http_request(r.connect,wide("POST"),wide(o.path),nil,nil,nil,o.secure and 0x00800000 or 0);if r.request==nil then close(r);return nil end
   if L.io_http_send(r.request,wide(o.headers),0xFFFFFFFF,nil,0,o.size,0)==0 then close(r);return nil end
   return r
  end
- function h.write(r,s,i,j)local p=ffi.cast("const char *",s)+(i-1);local n=j-i+1;local w=ffi.new("uint32_t[1]")
+ -- wait, where given, lets a frame pass
+ function h.write(r,s,i,j,wait)local p=ffi.cast("const char *",s)+(i-1);local n=j-i+1
+  -- taken whole once the connection and the slice before it are done
+  if r.off then r.body=s;return taken(wait,12,function()return L.io_http_write(r.request,p,n,nil)~=0 end)end
+  local w=ffi.new("uint32_t[1]")
   while n>0 do if L.io_http_write(r.request,p,n,w)==0 or w[0]==0 then return false end;p=p+w[0];n=n-w[0]end;return true end
- function h.finish(r)
-  if L.io_http_receive(r.request,nil)==0 then return nil end
+ function h.finish(r,wait)
   local code,len=ffi.new("uint32_t[1]"),ffi.new("uint32_t[1]",4)
+  if r.off then
+   if not taken(wait,12,function()return L.io_http_receive(r.request,nil)~=0 end)then return nil end
+   if not taken(wait,10,function()len[0]=4;return L.io_http_query(r.request,0x20000013,nil,code,len,nil)~=0 and code[0]>=100 end)then return nil end
+   r.body=nil
+   -- the reply is short text: read a part at a time into an empty buffer, each part in when the text has grown, until it is as long as
+   -- the server said or, with no length given, its object closes
+   local buf,size=ffi.new("char[4097]"),ffi.new("uint32_t[1]");r.buf=buf;len[0]=4
+   local want=L.io_http_query(r.request,0x20000005,nil,size,len,nil)~=0 and math.min(4096,tonumber(size[0]))or nil
+   local n=0
+   while n<4096 and not (want and n>=want)do
+    if not taken(wait,3,function()return L.io_http_read(r.request,buf+n,4096-n,nil)~=0 end)then break end
+    if not taken(wait,want and 3 or 1,function()return #ffi.string(buf)>n end)then break end
+    n=#ffi.string(buf);if not want and ffi.string(buf):find("}%s*$")then break end
+   end
+   return tonumber(code[0]),ffi.string(buf)
+  end
+  if L.io_http_receive(r.request,nil)==0 then return nil end
   if L.io_http_query(r.request,0x20000013,nil,code,len,nil)==0 then return nil end
   local parts,got,avail,buf=0,{},ffi.new("uint32_t[1]"),ffi.new("char[4096]")
   local read=ffi.new("uint32_t[1]")
@@ -262,27 +359,29 @@ function R.new(d)
  local function pause(force)if force or now()-t0>R.BUDGET then coroutine.yield()end end
  local function said(text)st.said=text;if d.notify then d.notify(text)end end
  local function a()return d.adapter()end
- -- the newest matches I/O saved, by their numbers in the catalog, read as they were saved; one that will not read or decode is passed over,
+ -- the newest matches I/O saved, the last in the catalog, which is in the order they were played, as an imported one's number is not; read as they were saved; one that will not read or decode is passed over,
  -- as the names in it could not be taken out, and an older one is taken in its place
  local function last_matches()
   local ad=a();local people,starts=nil,{}
   local list={};for _,desc in ipairs(d.catalog and d.catalog()or {})do if type(desc)=="table"and type(desc.file)=="string"and not desc.file:lower():match("^import/")then list[#list+1]=desc end end
-  table.sort(list,function(x,y)return (tonumber(x.id)or 0)>(tonumber(y.id)or 0)end)
-  local out={};for i=1,math.min(R.MATCHES+3,#list)do if #out>=R.MATCHES then break end;local bytes=ad.read(list[i].file)
+  local out={};for i=#list,math.max(1,#list-R.MATCHES-2),-1 do if #out>=R.MATCHES then break end;local bytes=ad.read(list[i].file)
    if bytes then local ok,v=pcall(ad.json.decode,bytes)
     if ok and type(v)=="table"and type(v.context)=="table"then people=R.people(v,people);starts[#starts+1]=v.started_at;out[#out+1]={bytes=bytes,desc=list[i],at=v.started_at}end;pause(true)end end
   return out,people,starts
  end
  local function make(note)
-  local ad=a();local user
-  local app=lua and lua.os and lua.os.getenv and lua.os.getenv("APPDATA");if type(app)=="string"then user=app:match("[Uu][Ss][Ee][Rr][Ss][/\\]([^/\\]+)")end
-  local found,people,starts=last_matches();pause(true)
+  local ad=a()
+  local found,people,starts=last_matches();pause(true);people=people or {names={},accounts={},steams={}}
   local logs,why=R.session_logs(ad.list_logs and ad.list_logs()or {},starts);pause(true)
-  local scrub=R.scrubber(people,user);local entries={}
+  local raw={};for i,name in ipairs(logs)do raw[i]={ad.read_log(name,R.LOG_CAP)};if raw[i][1]then R.own(raw[i][1],people)end;pause(true)end
+  local skip={};for _,m in ipairs(found)do if m.desc.id~=nil then skip[m.desc.id]=true end end
+  R.more_people(d.history and d.history()or {},logs[1]and log_key(logs[#logs]),people,skip,pause)
+  ;(d.live or R.live)(people)
+  local scrub=R.scrubber(people);local entries={}
   -- a part at a time, cut where no id or name can run across: at a line's end in a log, and before a quote that follows a comma in the match,
   -- which inside a string would be escaped
   local function scrubbed(bytes,json)local out,i,cut={},1,json and ',"'or "\n"
-   while i<=#bytes do local j=bytes:find(cut,i+R.SLICE,true)or #bytes;out[#out+1]=scrub.text(bytes:sub(i,j),json);i=j+1;pause()end;return table.concat(out)end
+   while i<=#bytes do local j=bytes:find(cut,i+R.SCRUB,true)or #bytes;out[#out+1]=scrub.text(bytes:sub(i,j),json);i=j+1;pause()end;return table.concat(out)end
   for _,m in ipairs(found)do entries[#entries+1]={name="matches/match-"..tostring(m.desc.id)..".json",data=scrubbed(m.bytes,true),match=m};m.bytes=nil;pause(true)end
   local broken=d.broken and d.broken();local catalog
   if broken then local raw=ad.read and ad.read("index.json")
@@ -290,7 +389,7 @@ function R.new(d)
    elseif raw then catalog="left out, "..#raw.." bytes"else catalog="not found"end;pause(true)
   end
   local trimmed={}
-  for _,name in ipairs(logs)do local bytes,size=ad.read_log(name,R.LOG_CAP)
+  for i,name in ipairs(logs)do local bytes,size=raw[i][1],raw[i][2];raw[i]=nil
    if bytes then local cut;bytes,cut=R.trim(bytes,size);if cut then trimmed[#trimmed+1]=R.log_entry(name)end
     entries[#entries+1]={name=R.log_entry(name),data=scrubbed(bytes),log=true,extra=why[name]=="extra"}end;pause(true)
   end
@@ -305,7 +404,8 @@ function R.new(d)
   info[#info+1]=note and "Note: note.txt"or "Note: none written."
   for _,f in ipairs(trimmed)do info[#info+1]="Kept the last 2 MB of "..f.."."end
   for _,f in ipairs(dropped)do info[#info+1]="Left out to fit 9 MB: "..f.."."end
-  info[#info+1]="Names, account ids and Steam ids are replaced. You is the player who made the report, Player1 on are teammates."
+  info[#info+1]=#found>0 and "Names, account ids and Steam ids are replaced. You is the player who made the report, Player1 on are teammates. The game logs may still name players who are in none of your saved matches."
+   or "Your own names, account ids and Steam ids are replaced. With no saved match to take other players' names from, the game logs may still hold some. You is the player who made the report."
   local list=mods();info[#info+1]="Enabled mods ("..#list.."):";for _,m in ipairs(list)do info[#info+1]=m end
   local said_note=note and scrub.text(note)
   if note then table.insert(entries,1,{name="note.txt",data=said_note.."\r\n"})end
@@ -314,7 +414,7 @@ function R.new(d)
   local name="IO-Report-"..os.date("%Y-%m-%d-%H%M")..".zip";local path="Reports/"..name
   local wrote;if ad.write_parts then wrote=ad.write_parts(path,bytes,pause,held)else wrote=ad.write(path,bytes)end
   if not wrote then st={stage="failed"};return said("Could not make the report.")end
-  st={stage="made",report={name=name,path=path,size=#bytes,logs=n,matches=#kept,note=note~=nil,note_text=said_note}};folder=true
+  st={stage="made",report={name=name,path=path,size=#bytes,logs=n,matches=#kept,note=note~=nil,note_text=said_note,catalog=catalog=="save/index.json"}};folder=true
   if d.notify then d.notify("Report made.")end
  end
  local function send()
@@ -335,20 +435,22 @@ function R.new(d)
     local function read(path)local f=open(path,"rb");if not f then return nil end;local s=f:read("*a");f:close();return s end
     if exit==0 then code=R.status_of(read(head));body=read(out)end
     remove(head);remove(out)
-    -- curl that sent nothing, the host not found or not reached or its own TLS refused, leaves the send to WinHTTP;
-    -- any other failure may have come after the server had the report, so it is not sent again
-    if exit==6 or exit==7 or exit==35 or exit==60 then p=nil end
+    -- curl that sent nothing, the host not found or not reached or its own TLS refused, leaves the send to WinHTTP; so does one that
+    -- stopped before it connected: an option an older curl does not know (2), an address it could not read (3), a zip it could not open (26).
+    -- Any other failure may have come after the server had the report, so it is not sent again
+    if exit==6 or exit==7 or exit==35 or exit==60 or exit==2 or exit==3 or exit==26 then p=nil end
    end
   end
   if not p then
    local bytes=ad.read(rep.path)
    if not bytes then st={stage="failed"};return said("The report is gone. Make a new one.")end
-   local http=d.http or R.winhttp(ffi);if not http then st.stage="made";return said("Could not reach the report server.")end
+   local http=d.http or R.winhttp(ffi,d.keep);if not http then st.stage="made";return said("Could not reach the report server.")end
    local h=http.begin({host=R.HOST,port=R.PORT,secure=R.SECURE,path=R.PATH,size=#bytes,headers=table.concat(headers,"\r\n")})
    if not h then st.stage="made";return said(R.said(nil))end
    conn={http,h};pause(true)
-   for i=1,#bytes,R.SLICE do if not http.write(h,bytes,i,math.min(#bytes,i+R.SLICE-1))then conn=nil;http.close(h);st.stage="made";return said(R.said(nil))end;pause(true)end
-   code,body=http.finish(h);conn=nil;http.close(h)
+   local function wait()pause(true)end
+   for i=1,#bytes,R.SLICE do if not http.write(h,bytes,i,math.min(#bytes,i+R.SLICE-1),wait)then conn=nil;http.close(h);st.stage="made";return said(R.said(nil))end;pause(true)end
+   code,body=http.finish(h,wait);conn=nil;http.close(h)
   end
   local text,ok=R.said(code,body);st.stage="made";st.sent=ok or nil
   -- a sent report's code goes to chat, to be copied or read back later, rather than the side notification; a failure is said there
@@ -376,6 +478,8 @@ function R.new(d)
  function api.folder()return folder or st.report~=nil end
  -- the I/O Discord, in the player's own browser
  function api.discord()local open=d.shell or R.shell(ffi);if not open then return false end;open(R.DISCORD,false,true);return true end
+ -- the I/O wiki, the player manual
+ function api.wiki()local open=d.shell or R.shell(ffi);if not open then return false end;open(R.WIKI,false,true);return true end
  function api.open()
   local ad=a();if not ad.path_of or not api.folder()then return false end
   local open=d.shell or R.shell(ffi);if not open then return false end

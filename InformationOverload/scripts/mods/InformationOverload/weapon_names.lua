@@ -37,12 +37,20 @@ local blitz_names={
     grenade_holy="loc_dauntless_ability_holy_grenade_name",
 }
 
-local Items=require("scripts/utilities/items")
-local Master=require("scripts/backend/master_items")
+-- without one of these files names go unknown, and the rest of I/O loads
+local function game(path)local ok,v=pcall(require,path);return ok and type(v)=="table"and v or {}end
+local Items=game("scripts/utilities/items")
+local Master=game("scripts/backend/master_items")
+local told
+-- a name the game's own functions fail to give is no name, told once: it costs no hit its damage
+local function named(fn,...)
+ local ok,v=pcall(fn,...);if ok then return v end
+ if not told then told=true;local mod=get_mod and get_mod("information_overload");if mod and mod.error then mod:error("I/O names: %s",tostring(v))end end
+end
 local function master_items()
  local backend=Managers and Managers.backend
  if not backend or not backend.interfaces or not backend.interfaces.master_data then return end
- return Master.get_cached()
+ return named(Master.get_cached)
 end
 local populated = false
 return function(id)
@@ -51,7 +59,7 @@ return function(id)
         if type(items) == "table" and next(items) then
             for _, item in pairs(items) do
                 if type(item) == "table"  then
-                    local label=Items.display_name(item)
+                    local label=named(Items.display_name,item)
                     if type(label) == "string" and label ~= "" and not label:find("<unlocalized",1,true) then
                         if item.weapon_template then names[item.weapon_template] = label end
                         if item.weapon_progression_template then names[item.weapon_progression_template] = label end
@@ -60,7 +68,7 @@ return function(id)
                     end
                 end
             end
-            populated = next(names) ~= nil
+            populated = next(names) ~= nil or told == true
         end
     end
     local key=blitz_names[id] or blitz_names[tostring(id):match("([^/]+)$")]

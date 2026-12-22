@@ -7,15 +7,29 @@ return function(observer,engine,maths,own,active,mod)
  local function eligible(self)
   if not active()or not engine.charge_wants()or self._player_unit~=own()then return false end
   local data=ScriptUnit.has_extension(own(),'unit_data_system')
-  return data and not data.is_resimulating and data:read_component('inventory').wielded_slot=='slot_secondary'
+  return data and data:read_component('inventory').wielded_slot=='slot_secondary'
+ end
+ -- a rollback replays the frames of a charge already being measured: they are passed over, and the charge carries on from the start they leave
+ local function replayed(self)
+  if self._player_unit~=own()then return false end
+  local data=ScriptUnit.has_extension(own(),'unit_data_system')
+  return data and data.is_resimulating or false
  end
  observer:after(Class,'reset',function(self)
+  if replayed(self)then local s=states[self];if s then s.start=self._action_module_charge_component.charge_start_time;s.max=nil end;return end
   states[self]=nil
   if eligible(self)then local c=self._action_module_charge_component;states[self]={start=c.charge_start_time,epoch=engine.activation_epoch()}end
  end)
  observer:wrap(Class,'fixed_update',function(func,self,dt,t,time_in_action,override,chained,...)
   local s=states[self]
-  local ok,go=pcall(function()return s and s.epoch==engine.activation_epoch()and eligible(self)end)
+  if not s then return func(self,dt,t,time_in_action,override,chained,...)end
+  local known,replay=pcall(replayed,self);if not known then report(replay)end
+  if known and replay then
+   local result=pack(func(self,dt,t,time_in_action,override,chained,...))
+   if chained then s.invalid=true else s.start=self._action_module_charge_component.charge_start_time end
+   return unpack(result,1,result.n)
+  end
+  local ok,go=pcall(function()return s.epoch==engine.activation_epoch()and eligible(self)end)
   if not ok then report(go)end
   if not ok or not go then states[self]=nil;return func(self,dt,t,time_in_action,override,chained,...)end
   local c=self._action_module_charge_component
@@ -33,5 +47,5 @@ return function(observer,engine,maths,own,active,mod)
   if not done then report(err)end
   return unpack(result,1,result.n)
  end)
- observer:after(Class,'finish',function(self)states[self]=nil end)
+ observer:after(Class,'finish',function(self)if not replayed(self)then states[self]=nil end end)
 end

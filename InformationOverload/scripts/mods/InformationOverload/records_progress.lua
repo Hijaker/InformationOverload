@@ -1,4 +1,3 @@
--- Existing progress/streak/overview reducers composed into Records.
 return function(Records,Private)
 local mode_of=Private.mode
 local mode_fields={undowned={event="knocked_down",label="Games without a down"},death_free={event="died",label="Games without a death"},unpounced={event="dog_pounced",label="Games without a pounce"},unnetted={event="trapper_netted",label="Games without a net"},uncharged={event="mutant_charged",label="Games without a Mutant catch"}}
@@ -27,7 +26,7 @@ function Records:complete_mode_streak(m,victory,class_scope)
     current.win= victory and (current.win or 0)+1 or 0;current.loss=not victory and (current.loss or 0)+1 or 0
     best.win=math.max(best.win or 0,current.win);best.loss=math.max(best.loss or 0,current.loss)
     for id,definition in pairs(mode_fields) do
-        if not (class_scope and m.legacy_controls and victory) then current[id]=victory and not (m.failed and m.failed[definition.event]) and (current[id] or 0)+1 or 0;best[id]=math.max(best[id] or 0,current[id]) end
+        if not (victory and (class_scope and m.legacy_controls or m.unknown and m.unknown[definition.event])) then current[id]=victory and not (m.failed and m.failed[definition.event]) and (current[id] or 0)+1 or 0;best[id]=math.max(best[id] or 0,current[id]) end
     end
     local vets=m.field_improvisation and m.field_improvisation.veterans
     if vets then
@@ -41,7 +40,7 @@ function Records:complete_mode_streak(m,victory,class_scope)
             record.field_improv_missing_total=(record.field_improv_missing_total or 0)+missing
         end
     end
-    if class_scope and m.context.class=="psyker" and not m.context.crystalline_will and m.exploded~=nil then
+    if class_scope and m.context.class=="psyker" and not m.context.crystalline_will and m.exploded~=nil and not (m.unknown and m.unknown.exploded) then
         current.personal_peril_safe=not m.exploded and (current.personal_peril_safe or 0)+1 or 0;best.personal_peril_safe=math.max(best.personal_peril_safe or 0,current.personal_peril_safe)
     end
     local psykers=m.team_psykers
@@ -76,7 +75,7 @@ function Records:class_event(id,damage,killed,clock,target,tags)
  local m=self.mission;if not m then return end
  m.class_events=m.class_events or {};local e=m.class_events[id] or {damage=0,kills=0,bursts={}};m.class_events[id]=e
  local burst=e.bursts[#e.bursts]
- if not burst or clock-(burst.at or 0)>1 then burst={at=clock,damage=0,kills=0};e.bursts[#e.bursts+1]=burst end
+ if not burst or clock<(burst.at or 0)or clock-(burst.at or 0)>1 then burst={at=clock,damage=0,kills=0};e.bursts[#e.bursts+1]=burst end
  local live=burst_targets[e];if not live or live.burst~=burst then live={burst=burst,units={}};burst_targets[e]=live end
  burst.at=clock;damage=math.max(0,damage);burst.damage=burst.damage+damage;e.damage=e.damage+damage
  if killed and (not target or not live.units[target]) then
@@ -165,7 +164,7 @@ function Records:record_class_overview(run)
  local s=self:class_overview(c.patch,mode_of(c),c.class);s.games=s.games+1;if run.victory then s.wins=s.wins+1 end
  -- an imported match counts in games and wins, and sets a best only while Imported Matches Count For Records is on; the best damage comes from the matches
  local ranked=not run.imported or Records.ranked~=nil and Records.ranked(run)
- if ranked and not run.victory then s.failed_clutches_game=math.max(s.failed_clutches_game or 0,run.clutches and run.clutches.attempts or 0)end
+ if ranked and not run.victory then s.failed_clutches_game=math.max(s.failed_clutches_game or 0,run.clutches and (run.clutches.failed_stands or math.max(0,(run.clutches.attempts or 0)-(run.clutches.episodes or 0))) or 0)end
  if ranked then s.kills=math.max(s.kills,run.kills or 0)
   for kind,n in pairs(run.kill_categories or {})do s.categories[kind]=math.max(s.categories[kind]or 0,n)end
  end

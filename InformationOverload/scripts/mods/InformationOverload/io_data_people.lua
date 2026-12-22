@@ -14,6 +14,7 @@ local Identity=mod:io_dofile(base.."player_identity")
 local Patch=mod:io_dofile(base.."game_patch")
 local Catalog=mod:io_dofile(base.."enemy_catalog")
 local Team=mod:io_dofile(base.."team_damage")
+local Name=mod:io_dofile(base.."display_name")
 local C,DASH=D.c,Overview.dash
 local P={dash=DASH,commas=Overview.commas,compact=Overview.compact,class_names=Overview.class_names,mode_names=Overview.mode_names,mode_of=Private.mode}
 function P.class_name(id)return Overview.class_name(id)end
@@ -23,7 +24,10 @@ P.plural=plural
 function P.times(n)return n==1 and "Once"or n==2 and "Twice"or n.." Times"end
 function P.day(ts)local y,m,d=tostring(ts or ""):match("^(%d%d%d%d)%-(%d%d)%-(%d%d)");return y and d.."/"..m.."/"..y or DASH end
 function P.dm(ts)local _,m,d=tostring(ts or ""):match("^(%d%d%d%d)%-(%d%d)%-(%d%d)");return m and d.."/"..m or DASH end
-function P.mss(s)s=math.max(0,math.floor(s or 0));return string.format("%d:%02d",math.floor(s/60),s%60)end
+P.mss=Times.clock
+-- Leave Abuse: what it means, and each operative's leaves as a count
+P.LEAVE_NOTE="Left the mission to escape a net, a fall or a death."
+function P.left_times(n)return "Left "..n..(n==1 and " Time"or " Times")end
 -- Character Select's record figures, kept short for that screen whatever Number Format says
 function P.short(n)n=math.floor(n+.5);if n>=999500 then return string.format("%.2fM",n/1e6)elseif n>=1e4 then return string.format("%.0fK",n/1e3)end;return Overview.commas(n)end
 -- one row per teammate: a row saved under their Steam id before account keys and one under their account since add up
@@ -61,6 +65,13 @@ function P.slider(view,cv,id,x,y,w,v,min,max,label,set)
  cv.z=5;cv:rect(kx,y+5,14,14,lit and C.gold_hi or C.gold)
  view:_hit("base",x-8,y-4,w+16,32,function()view.io_slide={id=id,key=key,x=x,w=w,min=min,max=max,v=v,set=set,fresh=true};return true end,nil,nil,nil,key)
 end
+-- the game's popup with a confirm and a Cancel: fn runs on confirm unless the mods were reloaded since, as that answer belongs to the old
+-- load; without the event manager nothing is asked and nothing done
+function P.confirm(title,body,label,fn)
+ if not (Managers.event and Managers.event.trigger)then return end
+ Managers.event:trigger("event_show_ui_popup",{title_text_unlocalized=title,description_text_unlocalized=body,
+  options={{text=label,no_localization=true,close_on_pressed=true,callback=function()if mod.io_current()then fn()end end},{text="Cancel",no_localization=true,close_on_pressed=true,hotkey="back"}}})
+end
 function P.button(view,cv,x,y,w,h,label,fn,opt)
  opt=opt or {};local k=view:_ctl(cv,"base",x,y,w,h,fn,{sel=opt.sel,dis=opt.dis,hv={bg=C.fill_s,edge=C.sel}})
  cv:text(label,x,y,w,h,16,opt.sel and C.gold_hi or opt.danger and C.bad or C.value,"center",nil,k)
@@ -83,7 +94,6 @@ function P.select(view,cv,popup,id,x,y,w,value,options,pick)
 end
 function P.open_run(view,id)return function()D.open_run(view,id)end end
 
-local function damage(run)return (Records.run_mission_damage(run))end
 local function mode_label(c)local l=Overview.diff_label(c):gsub(" Maelstrom$","");return c.mode=="expedition"and "Expedition "..l or c.mode=="mortis"and "Mortis Trial "..l or l end
 local function diff_rank(label)local n=label:match("^Havoc (%d+)$");if n then return -tonumber(n)end
  local exp=label:match("^Expedition (.+)$");if exp then return 100+diff_rank(exp)end
@@ -97,7 +107,7 @@ P.dossier_stats=STATS
 local function stat(run,k)
  if not Imported.ranked(run)then return nil end
  local r=run.records or {}
- if k=="mkills"then return run.kills elseif k=="mdmg"then return (Records.run_useful(run))elseif k=="mboss"then return run.kill_categories and (run.kill_categories.boss or 0)or nil
+ if k=="mkills"then return run.kills elseif k=="mdmg"then return (Records.run_useful(run))elseif k=="mboss"then return Imported.kind(run,"boss")
  elseif k=="single"then return r.single_hit elseif k=="dodges"then return r.dodges elseif k=="head"then return r.head_combined elseif k=="kir"then return r.kills end
 end
 local function holder(runs,k)local best;for _,run in ipairs(runs)do local v=stat(run,k);if type(v)=="number"and (not best or v>=best[1])then best={v,run}end end;return best end
@@ -107,26 +117,29 @@ local function wins_in_a_row(runs)
  return best,cur,span
 end
 local function lethality(tracker,runs)
- local E,order,with,two={},{},{},false
+ local E,order,with,two={},{},{},false;local ld,lk,imported=0,0,false
  -- causes are saved only when someone in the squad goes down, so a file without them is on file when its own counts show none of your downs
- for _,run in ipairs(runs)do local own=not run.lethality_events and run.incidents and run.incidents.personal or {}
-  if run.lethality_events or run.incidents and (own.downs or 0)+(own.deaths or 0)==0 then with[#with+1]=run.id
+ for _,run in ipairs(runs)do
+  if not Records.keeps_causes(run)then local a,b=Records.lost_causes(run);ld,lk,imported=ld+a,lk+b,imported or run.imported~=nil
+  else with[#with+1]=run.id
   for _,e in ipairs(run.lethality_events or {})do if e.personal and (e.outcome=="down"or e.outcome=="down_to_death"or e.outcome=="direct_death")then
-   local named,seen={},{};for _,s in ipairs(e.sources or {})do local l=s.label and Catalog.label(s.label);if l and l:lower()~="unknown cause"and not seen[l]then seen[l]=true;named[#named+1]=l end end
+   local named,seen={},{};for _,s in ipairs(e.sources or {})do local l=s.label and Catalog.current(s.enemy,s.label);if l and l:lower()~="unknown cause"and not seen[l]then seen[l]=true;named[#named+1]=l end end
    if #named==0 then named={"Unknown Cause"}end;if #named>1 then two=true end
    for _,l in ipairs(named)do local x=E[l];if not x then x={n=l,down=0,death=0,assist=0,runs={}};E[l]=x;order[#order+1]=x end
     if e.outcome=="down"then x.down=x.down+1 else x.death=x.death+1 end;if x.runs[#x.runs]~=run.id then x.runs[#x.runs+1]=run.id end
    end
    -- a specialist that held you while something else downed or killed you; a cause seen later can name the holder itself
-   for _,a in ipairs(e.assists or {})do local l=a.label and Catalog.label(a.label)
+   for _,a in ipairs(e.assists or {})do local l=a.label and Catalog.current(a.enemy,a.label)
     if l and not seen[l]then seen[l]=true;local x=E[l];if not x then x={n=l,down=0,death=0,assist=0,runs={}};E[l]=x;order[#order+1]=x end
      x.assist=x.assist+1;if x.runs[#x.runs]~=run.id then x.runs[#x.runs+1]=run.id end end
    end
   end end
  end end
- table.sort(order,function(a,b)local ua,ub=a.n=="Unknown Cause",b.n=="Unknown Cause";if ua~=ub then return ub end;if a.death~=b.death then return a.death>b.death end;if a.down~=b.down then return a.down>b.down end;if a.assist~=b.assist then return a.assist>b.assist end;return a.n<b.n end)
- return order,with,two
+ table.sort(order,function(a,b)local ua,ub=a.n=="Unknown Cause",b.n=="Unknown Cause";if ua~=ub then return ub end;if a.down+a.death~=b.down+b.death then return a.down+a.death>b.down+b.death end;if a.death~=b.death then return a.death>b.death end;if a.assist~=b.assist then return a.assist>b.assist end;return a.n<b.n end)
+ return order,with,two,ld+lk>0 and Records.lost_line(ld,lk)or nil,imported
 end
+local Loadouts
+local function named_template(n)Loadouts=Loadouts or mod:io_dofile(base.."operative_loadout");return Loadouts.template_of(n)end
 -- an operative's wins by difficulty, totals and weapons over some of their missions, oldest first, as the Dossier works them out over all of them
 function P.figures(ms)
  local f={first=ms[1],last=ms[#ms]}
@@ -138,15 +151,21 @@ function P.figures(ms)
  table.sort(wl,function(a,b)return diff_rank(a.label)<diff_rank(b.label)end);f.won=wl
  local tot={kills={n=0},dmg={n=0},bosses={n=0},downs={n=0},deaths={n=0}}
  local function add(k,v)if type(v)=="number"then local t=tot[k];t.v=(t.v or 0)+v;t.n=t.n+1 end end
- for _,run in ipairs(ms)do add("kills",run.kills);add("dmg",damage(run));add("bosses",run.kill_categories and (run.kill_categories.boss or 0)or nil)
-  if run.incidents then local own=Records.incident_counts(run).personal or {};add("downs",own.downs or 0);add("deaths",own.deaths or 0)end
+ for _,run in ipairs(ms)do add("kills",run.kills);local dmg,dealt=Records.run_mission_damage(run);add("dmg",dmg);if dealt and dmg>0 then tot.dmg.over=(tot.dmg.over or 0)+1 end;add("bosses",Imported.kind(run,"boss"))
+  if run.incidents then local own=Records.incident_counts(run).personal or {};add("downs",Records.incident_count(run,own,"downs"));add("deaths",Records.incident_count(run,own,"deaths"))end
  end
- f.tot=tot
- local W,wl2,with,nolo={},{},{},0
+ f.tot=tot;tot.dmg.note=Overview.overkill_note(tot.dmg.over,tot.dmg.n)
+ -- a weapon is its template, as its name changes with the game's language or a patch: a match that kept only the name takes the template another
+ -- of these kept with it, else the game's for that name; the newest name shows
+ local W,wl2,with,nolo,T={},{},{},0,{}
+ local function kept(lo,slot)local t=lo[slot.."_template"];return type(t)=="string"and t~=""and t or nil end
+ for _,run in ipairs(ms)do local lo=Sum.loadout(run);for _,slot in ipairs({"melee","ranged"})do local n,t=lo[slot],kept(lo,slot);if t and type(n)=="string"then T[slot..":"..n]=t end end end
  for _,run in ipairs(ms)do local lo=Sum.loadout(run)
   if lo and (lo.melee or lo.ranged)then with[#with+1]=run.id
-   for _,slot in ipairs({"melee","ranged"})do local n=lo[slot];if type(n)=="string"and n~=""then local key=slot..":"..n;local x=W[key]
-    if not x then x={n=n,slot=slot,runs={}};W[key]=x;wl2[#wl2+1]=x end;x.runs[#x.runs+1]=run.id end end
+   for _,slot in ipairs({"melee","ranged"})do local n=lo[slot];if type(n)=="string"and n~=""then
+    local named=slot..":"..n;local t=kept(lo,slot)or T[named];if t==nil then t=named_template(n)or false;T[named]=t end
+    local key=slot..":"..(t or n);local x=W[key]
+    if not x then x={slot=slot,template=t or nil,runs={}};W[key]=x;wl2[#wl2+1]=x end;x.n=n;x.runs[#x.runs+1]=run.id end end
   else nolo=nolo+1 end
  end
  table.sort(wl2,function(a,b)if #a.runs~=#b.runs then return #a.runs>#b.runs end;if a.slot~=b.slot then return a.slot=="melee"end;return a.n<b.n end)
@@ -155,6 +174,7 @@ function P.figures(ms)
 end
 -- a mission's difficulty as the Dossier names it, Maelstrom counted in with its own
 P.mode_label=mode_label
+P.incident_count=Records.incident_count
 function P.dossier(tracker)
  local all=Overview.runs(tracker);local chrono={};for i=#all,1,-1 do chrono[#chrono+1]=all[i]end
  local account={}
@@ -178,7 +198,7 @@ function P.dossier(tracker)
   local fig=P.figures(ms);ch.won=fig.won
   for i=N,1,-1 do local lo=Sum.loadout(ms[i])
    if lo and (lo.keystone or lo.blitz)then ch.keystone=lo.keystone;ch.blitz=lo.blitz;break end end
-  ch.tot=fig.tot;ch.enemies,ch.leth_runs,ch.leth_two=lethality(tracker,ms)
+  ch.tot=fig.tot;ch.enemies,ch.leth_runs,ch.leth_two,ch.leth_lost,ch.leth_imported=lethality(tracker,ms)
   ch.bests={}
   for _,mode in ipairs(Nav.modes())do local mm={};for _,run in ipairs(ms)do if Private.mode(run.context)==mode then mm[#mm+1]=run end end
    if #mm>0 then local row={n=#mm}
@@ -204,7 +224,7 @@ function P.dossier(tracker)
    end
   end
   local rank={time=0,won=1,lost=2}
-  table.sort(clears,function(a,b)if a.st~=b.st then return rank[a.st]<rank[b.st]end;if (a.s or 0)~=(b.s or 0)then return (a.s or 0)<(b.s or 0)end;return tostring(a.run.started_at)<tostring(b.run.started_at)end)
+  table.sort(clears,function(a,b)if a.st~=b.st then return rank[a.st]<rank[b.st]end;if a.st=="time"then if Times.faster(a.run,b.run)then return true elseif Times.faster(b.run,a.run)then return false end end;return tostring(a.run.started_at)<tostring(b.run.started_at)end)
   ch.clears=clears
  end
  local corder={};for i,c in ipairs(Nav.classes)do corder[c]=i end
@@ -212,8 +232,18 @@ function P.dossier(tracker)
  local newest;for _,ch in ipairs(list)do if not newest or ch.newest_ts>newest.newest_ts then newest=ch end end
  return {chars=list,newest=newest and newest.id}
 end
+-- The dossier is counted once and kept on mod, as io_dofile reruns this file for every page, until the history is replaced or the runs, the
+-- counting rules, the boss timing option, a mission's time or a saved match's damage figures change. The Dossier page reads it here, and a loading screen counts it ahead.
+function P.dossier_kept(tracker)
+ local d=tracker.data or {};local dcs=mod.io_doss or setmetatable({},{__mode="k"});mod.io_doss=dcs
+ local key=table.concat({tostring(d.run_sequence),tostring(d.history_policy_revision),tostring(d.friend_tracking_revision),tostring(mod.io_times_revision),tostring((mod.io_display_options and mod.io_display_options()or {}).boss_map_timing)},"|")
+ local dc=dcs[d]
+ if not dc or dc.key~=key then dc={key=key,data=P.dossier(tracker)};dcs[d]=dc end
+ return dc
+end
 
-local BOSS_ORDER={["Beast of Nurgle"]=1,["Chaos Spawn"]=2,["Plague Ogryn"]=3,["Pack Master"]=4,["Hammer-captain"]=5,["Sword-captain"]=6,["Melee-Twin"]=7,["Ranged-Twin"]=8,["Rodin Karnak, Prophet of Decay"]=9,["Daemonhost"]=10}
+local BOSS_ORDER={chaos_beast_of_nurgle=1,chaos_spawn=2,chaos_plague_ogryn=3,chaos_ogryn_houndmaster=4,hammer_captain=5,sword_captain=6,captain=6.5,renegade_captain=6.5,cultist_captain=6.5,
+ renegade_twin_captain_two=7,renegade_twin_captain=8,renegade_wizard=9,chaos_daemonhost=10,chaos_daemonhost_torment=10,chaos_mutator_daemonhost=10}
 local RITUAL=" %- Ritual stopped$"
 -- reads only: the tracker's running_tallies would make the patch and mode's tally for the next save to keep
 local function tally(tracker,patch,mode)return Nav.read(tracker.data,"running_tallies",patch or "Unknown patch",mode)or {}end
@@ -224,6 +254,31 @@ local function stores(tracker,name,cat,mode)
  for _,e in ipairs(tracker.data.history_patch_carries or {})do local cats=type(e.policy)=="table"and e.policy.categories or {};if cats[cat]~=false and map[e.new]then copied[e.old]=true end end
  local list={};for p,modes in pairs(map)do if type(modes)=="table"and modes[mode]then list[#list+1]={p=p,v=modes[mode],copied=copied[p]}end end
  table.sort(list,function(a,b)return older(a.p,b.p)end);return list
+end
+-- One patch's own counts. A stats group made from another starts as a copy of its tallies, and Games and Wins beside them count only the
+-- group's own matches: what the old group holds is taken off each count, as All Patches takes it off, and each best is kept as it is
+local COUNT_FIELDS={"games","wins","clutch_wins","full_clutch_wins","semi_clutch_wins"}
+local function less(n,old)return math.max(0,(tonumber(n)or 0)-(tonumber(old)or 0))end
+local function shallow(t)local o={};for k,v in pairs(t)do o[k]=v end;return o end
+local function own_tally(tracker,patch,mode)
+ local v=tally(tracker,patch,mode);local old=patch and Nav.copied_from(tracker,patch,"tallies");if not old then return v end
+ local o=tally(tracker,old,mode);local tl=shallow(v)
+ if v.psyker_total~=nil then tl.psyker_total=less(v.psyker_total,o.psyker_total)end
+ if v.psyker_detonating~=nil then tl.psyker_detonating=less(v.psyker_detonating,o.psyker_detonating)end
+ if v.repeats then tl.repeats={};for n,c in pairs(v.repeats)do tl.repeats[n]=less(c,(o.repeats or {})[n])end end
+ if v.leave_abuse then tl.leave_abuse={};for id,e in pairs(v.leave_abuse)do local q=(o.leave_abuse or {})[id]or {};local x=shallow(e)
+  x.count=less(e.count,q.count);x.failed=less(e.failed,q.failed);if e.bot_clutches then x.bot_clutches=less(e.bot_clutches,q.bot_clutches)end
+  if x.count>0 or x.failed>0 or (x.bot_clutches or 0)>0 then tl.leave_abuse[id]=x end end end
+ if v.allies then tl.allies={};for id,e in pairs(v.allies)do local q=(o.allies or {})[id]or {};local x=shallow(e)
+  for _,k in ipairs(COUNT_FIELDS)do if e[k]then x[k]=less(e[k],q[k])end end;if x.games~=0 then tl.allies[id]=x end end end
+ return tl
+end
+local function own_bosses(tracker,patch,mode)
+ local groups=tracker.data.boss_tallies or {};local key=patch or "Unknown patch";local entries=groups[key]and groups[key][mode]or {}
+ local old=patch and Nav.copied_from(tracker,patch,"tallies");local o=old and groups[old]and groups[old][mode]
+ if not o then return entries end
+ local out={};for id,e in pairs(entries)do local q=o[id]or {};local x=shallow(e);x.count=less(e.count,q.count);x.weakened=less(e.weakened,q.weakened);if x.count>0 then out[id]=x end end
+ return out
 end
 local CLUTCH_BESTS={{"clutch_episodes","clutch_record_class"},{"full_clutch_episodes","full_clutch_record_class"},{"semi_clutch_episodes","semi_clutch_record_class"},{"failed_clutches_game","failed_clutch_record_class"}}
 -- All Patches: counts add up over the patches, a best is the highest, kept with the oldest patch that reached it
@@ -244,16 +299,20 @@ local function all_tallies(tracker,mode)
 end
 function P.team(tracker,patch,mode,all)
  local t={bosses={},rituals={},clutches={},quiet=0,more=0,fun={},leave={},leave_total=0,bots={}}
- local groups=tracker.data.boss_tallies or {};local entries=groups[patch or "Unknown patch"]and groups[patch or "Unknown patch"][mode]or {}
+ local entries=own_bosses(tracker,patch,mode)
  if all then entries={};for _,s in ipairs(stores(tracker,"boss_tallies","tallies",mode))do if not s.copied then for id,e in pairs(s.v)do
   local x=entries[id]or {label=e.label,count=0,weakened=0};entries[id]=x;x.count=x.count+(e.count or 0);x.weakened=x.weakened+(e.weakened or 0)end end end end
- for _,e in pairs(entries)do local label=tostring(e.label or "Unknown Boss");local n=(e.count or 0)-(e.weakened or 0)
-  local v=tostring(n)..((e.weakened or 0)>0 and " · "..e.weakened.." Weakened"or "")
-  if label:find(RITUAL)then t.rituals[#t.rituals+1]={label:gsub(RITUAL,""),v}
-  else t.bosses[#t.bosses+1]={Catalog.label(label),v,BOSS_ORDER[label]or 99}end
+ -- breeds of one name are one row, as the event Daemonhost with the other
+ local named={}
+ for id,e in pairs(entries)do local label=tostring(e.label or "Unknown Boss");local ritual=label:find(RITUAL)~=nil
+  local name=(ritual or label:find("^Hexbound"))and label or Catalog.current(id,label);local x=named[name]or {n=0,weak=0,order=99,ritual=ritual};named[name]=x
+  x.n=x.n+(e.count or 0)-(e.weakened or 0);x.weak=x.weak+(e.weakened or 0);x.order=math.min(x.order,BOSS_ORDER[id]or 99)
+ end
+ for name,x in pairs(named)do local v=tostring(x.n)..(x.weak>0 and " · "..x.weak.." Weakened"or "")
+  if x.ritual then t.rituals[#t.rituals+1]={(name:gsub(RITUAL,"")),v}else t.bosses[#t.bosses+1]={name,v,x.order}end
  end
  table.sort(t.bosses,function(a,b)if a[3]~=b[3]then return a[3]<b[3]end;return a[1]<b[1]end)
- local tl=all and all_tallies(tracker,mode)or tally(tracker,patch,mode)
+ local tl=all and all_tallies(tracker,mode)or own_tally(tracker,patch,mode)
  local people=P.allies(tl.allies)
  local cn=Overview.class_name
  local function at(e,k)local p=all and e[k.."_patch"];return p and " · "..where(p)or ""end
@@ -262,13 +321,15 @@ function P.team(tracker,patch,mode,all)
   if (e.full_clutch_episodes or 0)>0 then rows[#rows+1]={"Most Full Clutches In One Win",e.full_clutch_episodes.." · "..cn(e.full_clutch_record_class)..at(e,"full_clutch_episodes")}end
   if (e.semi_clutch_episodes or 0)>0 then rows[#rows+1]={"Most Semi-Clutches In One Win",e.semi_clutch_episodes.." · "..cn(e.semi_clutch_record_class)..at(e,"semi_clutch_episodes")}end
   if (e.failed_clutches_game or 0)>0 then rows[#rows+1]={"Most Failed Clutches In One Loss",e.failed_clutches_game.." · "..cn(e.failed_clutch_record_class)..at(e,"failed_clutches_game")}end
-  t.clutches[#t.clutches+1]={name=(e.name or "Steam Name Unavailable")..(e.personal and " (You)"or ""),me=e.personal==true,wins=e.clutch_wins,rows=rows}
- else t.quiet=t.quiet+1 end end
+  t.clutches[#t.clutches+1]={name=(Name.shown(e.name)or "Steam Name Unavailable")..(e.personal and " (You)"or ""),me=e.personal==true,wins=e.clutch_wins,rows=rows}
+ elseif not e.personal then t.quiet=t.quiet+1 end end
  table.sort(t.clutches,function(a,b)if a.me~=b.me then return a.me end;if a.wins~=b.wins then return a.wins>b.wins end;return a.name<b.name end)
  while #t.clutches>10 do table.remove(t.clutches);t.more=t.more+1 end
  local fun=t.fun
  local fi=not all and Nav.read(tracker.data,"mode_streaks",patch or "Unknown patch",mode)or {}
  if all then local n=0;for _,s in ipairs(stores(tracker,"mode_streaks","streaks",mode))do if not s.copied then n=n+(s.v.field_improv_missing_total or 0)end end;fi={field_improv_missing_total=n}end
+ local old=not all and patch and Nav.copied_from(tracker,patch,"streaks")
+ if old then fi={field_improv_missing_total=less(fi.field_improv_missing_total,(Nav.read(tracker.data,"mode_streaks",old,mode)or {}).field_improv_missing_total)}end
  if (fi.field_improv_missing_total or 0)>0 then fun[#fun+1]={"Veterans Without Field Improvisation",tostring(fi.field_improv_missing_total)}end
  if (tonumber(tl.psyker_total)or 0)>0 then
   fun[#fun+1]={"Psykers Who Detonated",tostring(tl.psyker_detonating or 0)};fun[#fun+1]={"Psykers In Your Teams",tostring(tl.psyker_total)}
@@ -276,24 +337,24 @@ function P.team(tracker,patch,mode,all)
   local reps=tl.repeats or {};local ns={};for n,v in pairs(reps)do if (tonumber(v)or 0)>0 then ns[#ns+1]=tonumber(n)end end;table.sort(ns)
   for _,n in ipairs(ns)do local k=(tonumber(reps[tostring(n)])or 0)-(tonumber(reps[tostring(n+1)])or 0);if k>0 then fun[#fun+1]={"Psykers With "..n.." Detonations",tostring(k)}end end
  end
- local s=Nav.incident_outcome_summary(tracker,not all and patch or nil,mode)
+ local s=Nav.kept_incident_summary(tracker,not all and patch or nil,mode)
  -- on All Patches a record names the patch its mission was played on
  local byid;local function set_in(id)if not all or not id then return ""end
   if not byid then byid={};for _,run in ipairs(tracker.data.run_history or {})do if run.id~=nil then byid[run.id]=run end end end
   local run=byid[id];return run and run.context and " · "..where(run.context.patch)or ""end
  for _,f in ipairs({{"lethal_kicks","Downed After A Specialist Kick"},{"murders","Murders"},{"suicides","Suicides"}})do
   local team=s.best["team_"..f[1].."_mission"]
-  if (team or 0)>0 then fun[#fun+1]={f[2]..", Team",tostring(team)..set_in(s.record_runs["team_"..f[1].."_mission"]),s.record_runs["team_"..f[1].."_mission"]}
+  if (team or 0)>0 then fun[#fun+1]={f[2]..", Team, Most In One Mission",tostring(team)..set_in(s.record_runs["team_"..f[1].."_mission"]),s.record_runs["team_"..f[1].."_mission"]}
    local own,other=s.best["personal_"..f[1].."_mission"]or 0,s.best["teammate_"..f[1].."_mission"]or 0
    if math.max(own,other)>0 then local mine=own>=other;local id=mine and "personal_"..f[1].."_mission"or "teammate_"..f[1].."_mission";local src=s.sources[id]or {}
-    local who=mine and "You"or src.friend_name;fun[#fun+1]={f[2]..", Top Operative",math.max(own,other).." · "..cn(src.class)..(who and " ("..who..")"or "")..set_in(s.record_runs[id]),s.record_runs[id]}
+    local who=mine and "You"or Name.shown(src.friend_name);fun[#fun+1]={f[2]..", Top Operative, Most In One Mission",math.max(own,other).." · "..cn(src.class)..(who and " ("..who..")"or "")..set_in(s.record_runs[id]),s.record_runs[id]}
    end
   end
  end
- if mode=="havoc"then
-  local rows={};for _,e in pairs(tl.leave_abuse or {})do rows[#rows+1]=e end;table.sort(rows,function(a,b)return (a.name or "")<(b.name or "")end)
-  for _,e in ipairs(rows)do if (e.count or 0)>0 then t.leave_total=t.leave_total+e.count;t.leave[#t.leave+1]={e.name or "Steam Name Unavailable",e.count..((e.failed or 0)>0 and " · "..e.failed.." Failed"or "")}end
-   if (e.bot_clutches or 0)>0 then t.bots[#t.bots+1]={e.name or "Steam Name Unavailable",tostring(e.bot_clutches)}end end
+ -- only Havoc matches write these, private ones into the Private tally
+ do local rows={};for _,e in pairs(tl.leave_abuse or {})do rows[#rows+1]=e end;table.sort(rows,function(a,b)return (a.name or "")<(b.name or "")end)
+  for _,e in ipairs(rows)do if (e.count or 0)>0 then t.leave_total=t.leave_total+e.count;t.leave[#t.leave+1]={Name.shown(e.name)or "Steam Name Unavailable",P.left_times(e.count)..((e.failed or 0)>0 and " · "..e.failed.." Failed"or "")}end
+   if (e.bot_clutches or 0)>0 then t.bots[#t.bots+1]={Name.shown(e.name)or "Steam Name Unavailable",tostring(e.bot_clutches)}end end
  end
  t.named=Nav.show_leave_abuse();return t
 end
@@ -312,7 +373,11 @@ function P.friends(tracker,patch,mode,all)
   f.clutch[#f.clutch+1]={"Missions Won With A Clutch",tostring(s.clutch_wins or 0)}
   for _,k in ipairs({{"clutch_episodes","Most Clutches In One Win","clutch_record_class"},{"full_clutch_episodes","Most Full Clutches In One Win","full_clutch_record_class"},{"semi_clutch_episodes","Most Semi-Clutches In One Win","semi_clutch_record_class"},{"failed_clutches_game","Most Failed Clutches In One Loss","failed_clutch_record_class"}})do
    if (s[k[1]]or 0)>0 then local p=s[k[1].."_patch"];f.clutch[#f.clutch+1]={k[2],s[k[1]].." · "..cn(s[k[3]])..(p and " · "..where(p)or "")}end end
-  for _,e in pairs(s.enemies or {})do if (e.downs or 0)+(e.deaths or 0)>0 or (e.count or 0)>0 then f.enemies[#f.enemies+1]={n=Catalog.label(e.label or "Unknown Enemy"),down=e.downs,death=e.deaths,count=e.count or 0}end end
+  -- breeds of one name, as a mutator's Pox Hound is, are one enemy
+  local named={}
+  for eid,e in pairs(s.enemies or {})do if (e.downs or 0)+(e.deaths or 0)>0 or (e.count or 0)>0 then local n=Catalog.current(eid,e.label or "Unknown Enemy");local x=named[n]
+   if x then x.down=(x.down or 0)+(e.downs or 0);x.death=(x.death or 0)+(e.deaths or 0);x.count=x.count+(e.count or 0)
+   else x={n=n,down=e.downs,death=e.deaths,count=e.count or 0};named[n]=x;f.enemies[#f.enemies+1]=x end end end
   table.sort(f.enemies,function(a,b)if a.count~=b.count then return a.count>b.count end;return a.n<b.n end)
   out[#out+1]=f
  end
@@ -330,23 +395,29 @@ mod.io_saved_armour=mod.io_saved_armour or setmetatable({},{__mode="k"})
 local saved_hits=mod.io_saved_armour
 -- an unreadable match file counts as no hits, cached so it is not read again
 local function saved_armour(run)local a=saved_hits[run];if not a then local ok,h=pcall(armour_hits,run);a=ok and h or armour_hits(nil);saved_hits[run]=a end;return a end
--- the whole session where the counter kept it (all_*), else the last burst alone, as older saves have it
-local function dps(state)if not state or not state.first or not state.last then return end;local d=(state.all_span or 0)+state.last-state.first;local tot=state.all_total or state.total or 0;return {total=tot,hits=state.all_hits or state.hits or 0,dur=d,wh=d>0 and tot/d or nil}end
+-- the whole session where the counter kept it (all_*), else the last burst alone, as older saves have it. While Hitting is the rate over
+-- the bursts the counter timed (dps_counter.lua), the open one with them; a save from before bursts were timed divides by its bare gaps
+local function dps(state)if not state or not state.first or not state.last then return end;local tot=state.all_total or state.total or 0;local hits=state.all_hits or state.hits or 0
+ if state.burst_hits then local n,d,timed=state.burst_hits,state.timed_span or 0,state.timed_total or 0;if n>1 then d=d+(state.last-state.first)*n/(n-1);timed=timed+(state.burst_total or 0)end;return {total=tot,hits=hits,dur=d,wh=d>0 and timed/d or nil}end
+ local d=(state.all_span or 0)+state.last-state.first;return {total=tot,hits=hits,dur=d,wh=d>0 and tot/d or nil}end
 -- the first saved logs kept no loadout, only the melee weapon the session started with
 local function first_melee(c)if c.category=="melee"then return Labels.weapon(c.weapon)end end
 function P.bench_session(run,id,live)
  local lo=melee_of(run);local c=run.context or {};local arm=live and armour_hits(run)or saved_armour(run);local d=dps(run.psyk_dps)
  local single=run.records and run.records.single_hit
  return {id=id,live=live,run=run,weapon=lo.melee or first_melee(c)or "Unknown Weapon",blessings=lo.melee_blessings,perks=lo.melee_perks,op=c.character_name or "Unknown Operative",cls=c.class,
-  arm=arm,dps=d,dmg=d and d.total or arm.all.dmg,hits=d and d.hits or arm.all.n,best=single,dur=d and d.dur or 0,label=c.mission_display_name}
+  arm=arm,dps=d,dmg=arm.all.dmg,hits=arm.all.n,any=d and d.hits or arm.all.n,best=single,dur=d and d.dur or 0,label=c.mission_display_name}
 end
+-- While Hitting, the time it covers and the best hit, from the session's melee hits where its timeline kept them; the counter it saved
+-- also took in bleeds, shots and grenades, so it stands only for a session with no timeline
+function P.bench_melee(s,d)if d and d.count then s.dps=dps(d.count);s.dur=s.dps and s.dps.dur or 0;s.best=d.top end end
 -- the main file keeps the summary, counted over frames in the hub
 local function summary(data)if mod.io_psyk_summary then return mod.io_psyk_summary(data)end end
 -- Each session's mission figures are its own loadout's (s.own) or, when that loadout was never taken into a mission, its weapon's.
 function P.psyk(tracker)
  local session=mod.io_psykhanium and mod.io_psykhanium()
  local m=session and session.mission
- local out={saved={}}
+ local out={saved={},held={}}
  if m then
   local state=mod.io_collectors and mod.io_collectors.dps_snapshot and mod.io_collectors:dps_snapshot()
   local run={context=m.context,damage=m.damage,psyk_dps=state or m.psyk_dps,records=m.record_values}
@@ -354,12 +425,16 @@ function P.psyk(tracker)
  end
  local logs=mod.io_psykhanium_logs and mod.io_psykhanium_logs();local hist=logs and logs.data and logs.data.run_history or {}
  for i=#hist,1,-1 do local run=hist[i];if run.context then out.saved[#out.saved+1]=P.bench_session(run,"log"..tostring(run.id or i),false)end end
- local cur=out.live or out.saved[1]
+ for _,run in ipairs(mod.io_held_sessions or {})do local s=P.bench_session(run,run.id,false);s.held=true;out.held[#out.held+1]=s end
+ local cur=out.live or out.held[1]or out.saved[1]
  if cur then
   local sum,progress=summary(tracker and tracker.data)
-  if not sum then out.counting=progress and string.format("Counting your missions, %d of %d.",progress.done,progress.total)or "Your missions are counted next time you are in the hub."end
-  local all={cur};for _,s in ipairs(out.saved)do all[#all+1]=s end
-  for _,s in ipairs(all)do s.mis,s.own=Sum.pick(sum,s.weapon,s.blessings,s.perks)end
+  if not sum then out.counting=progress and string.format("Counting your missions, %d of %d.",progress.done,progress.total)or "Your missions are counted next time you are in the Mourningstar."end
+  local all={cur};for _,s in ipairs(out.held)do all[#all+1]=s end;for _,s in ipairs(out.saved)do all[#all+1]=s end
+  for _,s in ipairs(all)do s.mis,s.own=Sum.pick(sum,s.weapon,s.blessings,s.perks,melee_of(s.run))end
+  -- sessions of one weapon go by its newest name, as names change with the game's language
+  local names,called={},{};for _,s in ipairs(all)do local lo=melee_of(s.run);local t=lo.melee_template;if t and Labels.known(lo.melee)then names[t]=names[t]or lo.melee;called[lo.melee]=names[t]end end
+  for _,s in ipairs(all)do s.weapon=called[s.weapon]or s.weapon end
   out.same={runs=cur.mis and cur.mis.runs or 0,diffs=Sum.diffs(cur.mis),data=cur.mis,own=cur.own}
   local rows,rseen={},{}
   for _,s in ipairs(all)do if not rseen[s.weapon]then rseen[s.weapon]=true;rows[#rows+1]=s end end

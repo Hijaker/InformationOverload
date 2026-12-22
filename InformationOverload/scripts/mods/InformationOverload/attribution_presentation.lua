@@ -2,10 +2,15 @@
 local A={}
 local events={extra_throws='Throws with an extra grenade',purgator_hits='Observed Purgator flamer hits',ability_hits='Observed ability hits',claw_hits='Matching claw impacts',arc_hits='Observed arc hits',resource_kill='Eligible kills',multi_hit_trigger='Triggering third-enemy hits',lucky_crit='Guaranteed crit checks',lucky_checks='Lucky Bullet checks',ammo_returned='Barrage activations',field_absorbed='Observed field blocks',impact='Melee hits',ranged_impact='Ranged hits',incoming='Incoming hits',enemy_target='Hits on debuffed enemies',enemy_attacker='Hits from debuffed enemies',crit_check='Melee crit checks',crit_check_ranged='Ranged crit checks',block='Blocked attacks',uptime='Time active',trigger='Buff triggers',refresh='Buff refreshes',stacks_applied='Stacks added',ability_use='Ability uses',peril_gain='Peril generated',peril_quell='Peril passively quelled',peril_vent='Peril vented',stacks_gained='Empowered stacks gained',stacks_spent='Empowered blitzes used',explosion_hits='Observed Perils explosion hits',explosion_kills='Perils explosion kills on Elites'};local product_events={stacks_gained=true,stacks_spent=true,explosion_hits=true,explosion_kills=true,extra_throws=true,purgator_hits=true,ability_hits=true,claw_hits=true,arc_hits=true,resource_kill=true,multi_hit_trigger=true,lucky_crit=true,lucky_checks=true,ammo_returned=true,field_absorbed=true}
 -- stat names, Title Case, one entry each; the Psyker's (176) name the rows of 168-175
-local names={assist_speed_modifier='Assist Speed',attack_speed='Attack Speed',backstab_damage='Backstab Damage',block_cost_multiplier='Block Cost Reduction',chain_lightning_damage='Smite Damage',close_range_rending_multiplier='Close-Range Rending',damage_taken_percentage_absorbed_by_combat_ability_resource='Damage Absorbed By Faith',combat_ability_resource_cost_per_use_modifier='Ability Cooldown Cost Reduction',combat_ability_resource_regen_modifier='Ability Cooldown Regeneration',companion_damage_modifier='Cyber-Mastiff Damage',critical_strike_chance='Critical Chance',critical_strike_damage='Critical Damage',damage='Damage',damage_far='Long-Range Damage',damage_near='Close-Range Damage',damage_taken_by_chaos_ogryn_gunner_multiplier='Reaper Damage Reduction',damage_taken_modifier='Damage Taken',damage_taken_multiplier='Damage Reduction',damage_vs_bleeding='Damage Against Bleeding Enemies',damage_vs_burning='Damage Against Burning Enemies',damage_vs_electrocuted='Damage Against Electrocuted Enemies',damage_vs_elites='Damage Against Elites',damage_vs_healthy='Damage Against Healthy Enemies',damage_vs_medium_staggered='Damage Against Heavily Staggered Enemies',damage_vs_monsters='Damage Against Monstrosities',damage_vs_ogryn='Damage Against Ogryns',damage_vs_ogryn_and_monsters='Damage Against Ogryns And Monstrosities',damage_vs_specials='Damage Against Specialists',damage_vs_staggered='Damage Against Staggered Enemies',damage_vs_suppressed='Damage Against Suppressed Enemies',finesse_close_range_modifier='Close-Range Finesse',finesse_modifier_bonus='Finesse',first_target_melee_damage_modifier='First-Target Melee Damage',flanking_damage='Flanking Damage',force_staff_secondary_damage='Force Staff Secondary Damage',force_staff_single_target_damage='Force Staff Primary Damage',grenade_ability_resource_regen_modifier='Blitz Recharge Rate',impact_modifier='Impact',max_hit_mass_attack_modifier='Cleave',max_hit_mass_impact_modifier='Impact',max_melee_hit_mass_attack_modifier='Melee Cleave',melee_attack_speed='Melee Attack Speed',melee_critical_strike_chance='Melee Critical Chance',melee_critical_strike_damage='Melee Critical Damage',melee_damage='Melee Damage',melee_damage_taken_modifier='Melee Damage Taken',melee_damage_taken_multiplier='Melee Damage Reduction',melee_finesse_modifier_bonus='Melee Finesse',melee_fully_charged_damage='Fully Charged Heavy Damage',melee_heavy_damage='Heavy-Attack Damage',melee_heavy_power_level_modifier='Heavy-Attack Strength',melee_heavy_rending_multiplier='Heavy-Attack Rending',melee_impact_modifier='Melee Impact',melee_power_level_modifier='Melee Strength',melee_rending_multiplier='Melee Rending',melee_toughness_damage_taken_multiplier='Melee Toughness Damage Reduction',melee_weakspot_damage='Melee Weakspot Damage',monster_damage_taken_multiplier='Monstrosity Damage Reduction',movement_speed='Movement Speed',ogryn_damage_taken_multiplier='Ogryn Damage Reduction',power_level_modifier='Strength',psyker_throwing_knives_damage_multiplier='Assail Damage',ranged_attack_speed='Ranged Attack Speed',ranged_critical_strike_chance='Ranged Critical Chance',ranged_critical_strike_damage='Ranged Critical Damage',ranged_damage='Ranged Damage',ranged_damage_far='Long-Range Ranged Damage',ranged_damage_taken_multiplier='Ranged Damage Reduction',ranged_finesse_modifier_bonus='Ranged Finesse',ranged_impact_modifier='Ranged Impact',ranged_max_hit_mass_attack_modifier='Ranged Cleave',ranged_power_level_modifier='Ranged Strength',ranged_rending_multiplier='Ranged Rending',ranged_toughness_damage_taken_modifier='Ranged Toughness Damage Reduction',ranged_weakspot_damage='Ranged Weakspot Damage',reload_speed='Reload Speed',rending_multiplier='Rending',revive_speed_modifier='Revive Speed',smite_damage='Brain Burst Damage',stagger_duration_multiplier='Stagger Duration Modifier',stamina_cost_multiplier='Stamina Cost Reduction',stamina_regeneration_multiplier='Stamina Regeneration',toughness_damage_taken_modifier='Toughness Damage Reduction',toughness_damage_taken_multiplier='Toughness Damage Reduction',vent_warp_charge_multiplier='Quelling Speed',vent_warp_charge_speed='Quelling Speed',warp_attacks_rending_multiplier='Warp-Attack Rending',warp_charge_amount='Peril Generation Reduction',warp_charge_block_cost='Block Cost Paid In Peril',warp_charge_dissipation_multiplier='Passive Quelling',warp_damage='Warp Damage',weakspot_damage='Weakspot Damage',weakspot_power_level_modifier='Weakspot Strength',wield_speed='Swap Speed'}
+local names={assist_speed_modifier='Assist Speed',attack_speed='Attack Speed',backstab_damage='Backstab Damage',block_cost_multiplier='Block Cost Reduction',chain_lightning_damage='Smite Damage',close_range_rending_multiplier='Close-Range Rending',damage_taken_percentage_absorbed_by_combat_ability_resource='Damage Absorbed By Faith',combat_ability_resource_cost_per_use_modifier='Ability Cooldown Cost Reduction',combat_ability_resource_regen_modifier='Ability Cooldown Regeneration',companion_damage_modifier='Cyber-Mastiff Damage',captain_damage_taken_multiplier='Captain Damage Reduction',close_range_melee_damage_modifier='Close-Range Melee Damage',close_range_ranged_damage_modifier='Close-Range Ranged Damage',critical_strike_chance='Critical Chance',critical_strike_damage='Critical Damage',damage='Damage',damage_far='Long-Range Damage',damage_near='Close-Range Damage',damage_taken_by_chaos_ogryn_gunner_multiplier='Reaper Damage Reduction',damage_taken_modifier='Damage Taken',damage_taken_multiplier='Damage Reduction',damage_taken_vs_taunted='Taunted Enemy Damage Reduction',damage_vs_bleeding='Damage Against Bleeding Enemies',damage_vs_burning='Damage Against Burning Enemies',damage_vs_captains='Damage Against Captains',damage_vs_electrocuted='Damage Against Electrocuted Enemies',damage_vs_elites='Damage Against Elites',damage_vs_healthy='Damage Against Healthy Enemies',damage_vs_medium_staggered='Damage Against Heavily Staggered Enemies',damage_vs_monsters='Damage Against Monstrosities',damage_vs_ogryn='Damage Against Ogryns',damage_vs_ogryn_and_monsters='Damage Against Ogryns And Monstrosities',damage_vs_specials='Damage Against Specialists',damage_vs_staggered='Damage Against Staggered Enemies',damage_vs_suppressed='Damage Against Suppressed Enemies',finesse_close_range_modifier='Close-Range Finesse',finesse_modifier_bonus='Finesse',first_target_heavy_melee_damage_modifier='First-Target Heavy-Attack Damage',first_target_melee_damage_modifier='First-Target Melee Damage',flanking_damage='Flanking Damage',force_staff_secondary_damage='Force Staff Secondary Damage',force_staff_single_target_damage='Force Staff Primary Damage',grenade_ability_resource_regen_modifier='Blitz Recharge Rate',holy_grenade_condemning_damage='Grenade Damage Against Unyielding And Infested',holy_grenade_condemning_impact='Grenade Impact Against Unyielding And Infested',impact_modifier='Impact',max_hit_mass_attack_modifier='Cleave',max_hit_mass_impact_modifier='Impact',max_melee_hit_mass_attack_modifier='Melee Cleave',melee_attack_speed='Melee Attack Speed',melee_critical_strike_chance='Melee Critical Chance',melee_critical_strike_damage='Melee Critical Damage',melee_damage='Melee Damage',melee_damage_taken_modifier='Melee Damage Taken',melee_damage_taken_multiplier='Melee Damage Reduction',melee_finesse_modifier_bonus='Melee Finesse',melee_fully_charged_damage='Fully Charged Heavy Damage',melee_heavy_damage='Heavy-Attack Damage',melee_heavy_power_level_modifier='Heavy-Attack Strength',melee_heavy_rending_multiplier='Heavy-Attack Rending',melee_impact_modifier='Melee Impact',melee_power_level_modifier='Melee Strength',melee_rending_multiplier='Melee Rending',melee_toughness_damage_taken_multiplier='Melee Toughness Damage Reduction',melee_weakspot_damage='Melee Weakspot Damage',monster_damage_taken_multiplier='Monstrosity Damage Reduction',movement_speed='Movement Speed',ogryn_damage_taken_multiplier='Ogryn Damage Reduction',power_level_modifier='Strength',psyker_throwing_knives_damage_multiplier='Assail Damage',ranged_attack_speed='Ranged Attack Speed',ranged_critical_strike_chance='Ranged Critical Chance',ranged_critical_strike_damage='Ranged Critical Damage',ranged_critical_strike_rending_multiplier='Ranged Critical Rending',ranged_damage='Ranged Damage',ranged_damage_far='Long-Range Ranged Damage',ranged_damage_taken_multiplier='Ranged Damage Reduction',ranged_finesse_modifier_bonus='Ranged Finesse',ranged_impact_modifier='Ranged Impact',ranged_max_hit_mass_attack_modifier='Ranged Cleave',ranged_power_level_modifier='Ranged Strength',ranged_rending_multiplier='Ranged Rending',ranged_toughness_damage_taken_modifier='Ranged Toughness Damage Reduction',ranged_weakspot_damage='Ranged Weakspot Damage',reload_speed='Reload Speed',rending_multiplier='Rending',revive_speed_modifier='Revive Speed',smite_damage='Brain Burst Damage',stagger_duration_multiplier='Stagger Duration Modifier',stamina_cost_multiplier='Stamina Cost Reduction',stamina_regeneration_modifier='Stamina Regeneration',stamina_regeneration_multiplier='Stamina Regeneration',toughness_damage_taken_modifier='Toughness Damage Reduction',toughness_damage_taken_multiplier='Toughness Damage Reduction',vent_warp_charge_multiplier='Quelling Speed',vent_warp_charge_speed='Quelling Speed',warp_attacks_rending_multiplier='Warp-Attack Rending',warp_charge_amount='Peril Generation Reduction',warp_charge_block_cost='Blocks Paid In Peril',warp_charge_dissipation_multiplier='Passive Quelling',warp_damage='Warp Damage',weakspot_damage='Weakspot Damage',weakspot_power_level_modifier='Weakspot Strength',wield_speed='Swap Speed'}
+-- a Sister's abilities run on Faith and a Skitarius's on Capacitance, not on a cooldown
+local resource_stats={dauntless={combat_ability_resource_cost_per_use_modifier='Faith Cost Reduction',combat_ability_resource_regen_modifier='Faith Regeneration'},cryptic={combat_ability_resource_cost_per_use_modifier='Capacitance Cost Reduction',combat_ability_resource_regen_modifier='Capacitance Regeneration'}}
+local function name_of(key,id)local own=resource_stats[tostring(id):match('^%a+')];return own and own[key]or names[key]end
+-- stats whose name already says when they count, with no event after it
+local plain_scope={wield_speed=true,revive_speed_modifier=true,assist_speed_modifier=true,holy_grenade_condemning_damage=true,holy_grenade_condemning_impact=true}
 local ability_attacks={cryptic_chordclaw='Chordclaw'}
 local claw_ids={cryptic_chordclaw=true,cryptic_chordclaw_consecutive_bonus=true}
-local resource_names={weapon_charge_restored={'Weapon-special charges restored',''},peril_generated_restored={'Peril generated','%'},cooldown_restored={'Cooldown restored','s'},stimm_cooldown_restored={'Stimm cooldown restored','s'},blitz_charge_restored={'Blitz charges recovered',''},health_restored={'Health restored',' HP'},corruption_restored={'Corruption healed',''},peril_restored={'Peril quelled','%'},stamina_restored={'Stamina restored','%'},reserve_ammo_restored={'Reserve ammo recovered',' rounds'},magazine_ammo_restored={'Rounds loaded',' rounds'}}
+local resource_names={weapon_charge_restored={'Weapon-special charges restored',''},peril_generated_restored={'Peril generated','%'},cooldown_restored={'Cooldown restored','s'},faith_restored={'Faith restored',''},stimm_cooldown_restored={'Stimm cooldown restored','s'},blitz_charge_restored={'Blitz charges recovered',''},health_restored={'Health restored',' HP'},corruption_restored={'Corruption healed',''},peril_restored={'Peril quelled','%'},stamina_restored={'Stamina restored','%'},reserve_ammo_restored={'Reserve ammo recovered',' rounds'},magazine_ammo_restored={'Rounds loaded',' rounds'}}
 local function n(value,seconds)return string.format(seconds and '%.1f'or '%.0f',value or 0)end
 local function unsure(u,t)u,t=tonumber(u)or 0,tonumber(t)or 0;return u>0 and t>0 and (u/t*100<.1 and '; <0.1% uncertainty'or string.format('; %.1f%% uncertainty',u/t*100))or ''end
 local function uncertainty(r)return unsure(r.unreadable,r.total)end
@@ -13,7 +18,7 @@ local function summary(row)
  local total,unknown=tonumber(row.total)or 0,tonumber(row.unreadable)or 0
  local present=tonumber(row.present)or 0;local known=tonumber(row.known)or 0
  local event=events[row.event]or 'Hits';local scope=row.scope=='ally'and 'Team'or 'Player'
- local seconds=row.event=='uptime';local count=row.event=='trigger'or row.event=='refresh'or row.event=='stacks_applied'or row.event=='ability_use'or row.event=='stacks_gained'or row.event=='stacks_spent'or row.event=='explosion_hits'
+ local seconds=row.event=='uptime';local count=row.event=='trigger'or row.event=='refresh'or row.event=='stacks_applied'or row.event=='ability_use'or row.event=='stacks_gained'or row.event=='stacks_spent'or row.event=='explosion_hits'or row.event=='ability_hits'or row.event=='arc_hits'or row.event=='purgator_hits'
  local detail=scope..' · '..event
  local figure=count and n(present)or n(present,seconds)..' / '..n(total,seconds)..(seconds and ' s'or total>0 and string.format(' (%.1f%%)',present/total*100)or '')
  local line=scope..' · '..event..': '..(count and n(present)or n(present,seconds)..' of '..n(total,seconds)..(seconds and ' seconds'or ''))
@@ -24,7 +29,10 @@ local function summary(row)
  end
  -- Bio-Lodestone (7): its share of the gains, from its higher kill chance.
  if row.event=='stacks_gained'and row.gain_share then
-  if row.gain_mixed then line=line..'; with the elite-kill talent its share of these is not told apart from elite-kill gains'
+  if row.gain_share==0 then
+   detail=scope..' · Empowered stacks from its higher kill chance';figure='0.0'
+   line=scope..string.format(' · Empowered stacks gained with it taken: %d; none from this talent, as the game no longer raises the kill chance',present)
+  elseif row.gain_mixed then line=line..'; with the elite-kill talent its share of these is not told apart from elite-kill gains'
   else
    detail=scope..' · Empowered stacks from its higher kill chance';figure=string.format('%.1f',present*row.gain_share)
    line=scope..string.format(' · Empowered stacks gained with it taken: %d; about %.1f from its higher kill chance (%.0f%% of chance gains)',present,present*row.gain_share,row.gain_share*100)
@@ -34,8 +42,8 @@ local function summary(row)
  if row.observation=='linked_state'then line=line..'\nLinked buff state; does not isolate this modifier\'s extra contribution.'end
  if row.observation=='effect_profile'then line=line..'\nObserved effect profile; does not isolate extra targets created by this talent.'end
  local stats={};for stat,v in pairs(row.effects or {})do if names[stat]and (v.known or 0)>0 then
-  local average=v.sum/v.known*100;if stat:find('damage_taken',1,true)then average=-average end
-  stats[#stats+1]=names[stat]..string.format(': %+.2f%% average observed modifier',average)
+  local average=v.sum/v.known*100;if stat:find('damage_taken',1,true)then average=0-average end
+  stats[#stats+1]=name_of(stat,row.talent_id)..string.format(': %+.2f%% average observed modifier',average)
  end end;table.sort(stats)
  if #stats>0 then line=line..'\n'..table.concat(stats,'\n')end
  return detail,figure,line
@@ -68,9 +76,12 @@ local function rows(data,talent_id,blessing,slot,trait)
  table.sort(list,function(a,b)return a.key<b.key end);return list
 end
 -- Product metrics are selected per effect; raw trigger/stack diagnostics stay in the save.
+-- each bonus is measured against the same attack without it alone, so two bonuses that only reach an extra enemy together each show that enemy
+local SHARED_GAIN='; what taking this bonus alone away would lose, so bonuses that share a gain each show it'
 local function project(list,id)
  local out={}
- local function add(detail,figure,line)out[#out+1]={detail=detail,figure=figure,line=line or detail..': '..figure}end
+ -- main marks the row Coverage takes as the talent's share
+ local function add(detail,figure,line,main)out[#out+1]={detail=detail,figure=figure,line=line or detail..': '..figure,main=main}end
  local function average(label,r,scale)
   local value=(r.known or 0)>0 and string.format('%+.2f%%',r.value_sum/r.known*(scale or 100))or 'Not observed'
   add(label,value,label..': '..value..uncertainty(r))
@@ -142,56 +153,61 @@ local function project(list,id)
    add('Powered attacks',n(r.total));add('Targets reached',n(r.targets or 0))
   elseif r.event=='penetration_reach'then
    local baseline=r.baseline_targets or 0;local extra=(r.actual_targets or 0)-baseline
-   add('Additional targets from penetration',string.format('%d (+%.1f%%)',extra,baseline>0 and extra/baseline*100 or 0))
+   -- the share is over the shots the bonus could change, the only ones measured: a shot that ran out of nothing adds to neither side
+   local value=string.format('%d (+%.1f%% on shots it could change)',extra,baseline>0 and extra/baseline*100 or 0)
+   add('Additional targets from penetration',value,'Additional targets from penetration: '..value..SHARED_GAIN)
   elseif r.event=='cleave_reach'then
    local baseline=r.baseline_targets or 0;local extra=(r.actual_targets or 0)-baseline
-   local value=(r.total or 0)>0 and string.format('%d (+%.1f%%)',extra,baseline>0 and extra/baseline*100 or 0)or 'Not observed'
-   add('Additional targets from cleave',value)
+   local value=(r.total or 0)>0 and string.format('%d (+%.1f%% on swings it could change)',extra,baseline>0 and extra/baseline*100 or 0)or 'Not observed'
+   add('Additional targets from cleave',value,'Additional targets from cleave: '..value..((r.total or 0)>0 and SHARED_GAIN or ''))
   elseif r.event=='heat_saved'then
-   local value=(r.known or 0)>0 and string.format('%.2f%%',r.value_sum or 0)or 'Not observed'
-   add('Estimated heat saved (generation)',value,'Estimated heat saved (generation): '..value..uncertainty(r))
-  elseif r.constant_guarantee then
+   -- each shot's saving is a share of the heat bar, and the match adds them up: a total in heat bars, never a share of anything
+   local value=(r.known or 0)>0 and string.format('%.2f heat bars',(r.value_sum or 0)/100)or 'Not observed'
+   add('Estimated heat saved (generation)',value,'Estimated heat saved (generation): '..value..((r.known or 0)>0 and string.format(', %.1f percentage points of heat over the match',r.value_sum or 0)or '')..uncertainty(r))
+  elseif r.constant_guarantee and r.event=='guarantee_checks'then
    local label='Melee crit checks with this guarantee'
    add(label,string.format('%d / %d',r.present or 0,r.total or 0),label..string.format(': %d of %d',r.present or 0,r.total or 0)..uncertainty(r))
+  elseif r.impact_bonus=='coverage'and r.bonus_stat=='flanking_damage'and r.attack_type=='melee'then -- only a ranged hit can flank; older saves hold this row, always 0
   elseif r.impact_bonus=='coverage'then
    local label=(r.condition_label or 'Qualifying hits')..' ('..(r.attack_type or 'melee')..')'
    add(label,string.format('%d / %d',r.present or 0,r.total or 0),label..string.format(': %d of %d',r.present or 0,r.total or 0)..uncertainty(r))
   elseif r.impact_bonus=='suppressed_damage'or r.impact_bonus=='stagger_damage'then
    average('Average damage bonus ('..(r.attack_type or 'ranged')..' hits)',r)
-   share(r.impact_bonus=='stagger_damage'and 'Hits with stagger history'or 'Hits on suppressed enemies',r.qualifying_hits or 0,r.hits or 0,r.classification_unknown)
+   share(r.impact_bonus=='stagger_damage'and 'Hits with stagger history ('..(r.attack_type or 'ranged')..')'or 'Hits on suppressed enemies ('..(r.attack_type or 'ranged')..')',r.qualifying_hits or 0,r.hits or 0,r.classification_unknown)
   elseif r.impact_bonus=='melee_impact'then
    average('Average melee Impact bonus per hit',r)
   elseif r.impact_bonus=='distance'then
    average('Average distance-adjusted damage bonus ('..(r.attack_type or 'ranged')..' hits)',r)
-   add('Hits with bonus',string.format('%d / %d',r.present or 0,r.total or 0))
+   add('Hits with bonus ('..(r.attack_type or 'ranged')..')',string.format('%d / %d',r.present or 0,r.total or 0))
   elseif r.impact_bonus=='electrocuted'then
    average('Average damage bonus on '..(r.attack_type or 'melee')..' hits on electrocuted enemies',r)
-   share('Hits on electrocuted enemies',r.qualifying_hits or 0,r.hits or 0,r.classification_unknown)
+   share('Hits on electrocuted enemies ('..(r.attack_type or 'melee')..')',r.qualifying_hits or 0,r.hits or 0,r.classification_unknown)
   elseif r.impact_bonus then
    local weakspot=r.impact_bonus=='weakspot'
    average(weakspot and 'Average weakspot-damage bonus on '..(r.attack_type or 'melee')..' weakspot hits'or 'Average Finesse bonus on critical or weakspot '..(r.attack_type or 'melee')..' hits',r)
-   share(weakspot and 'Weakspot hits'or 'Critical or weakspot hits',r.qualifying_hits or 0,r.hits or 0,r.classification_unknown)
+   share((weakspot and 'Weakspot hits ('or 'Critical or weakspot hits (')..(r.attack_type or 'melee')..')',r.qualifying_hits or 0,r.hits or 0,r.classification_unknown)
   elseif r.ammo_return then
    local k=r.known or 0
    add('Ammo returned',k>0 and string.format('%.0f',r.value_sum)or 'Not observed',k>0 and string.format('Ammo returned: %.0f over %d activations (%.1f per activation)',r.value_sum,k,r.value_sum/k)..uncertainty(r)or 'Ammo returned: Not observed')
   elseif r.lucky_bonus then
    average('Average Lucky Bullet chance bonus per check',r)
    add('Checks with bonus',string.format('%d / %d',r.present or 0,r.total or 0))
-  elseif r.critical_damage then
+  elseif r.critical_damage and r.event=='critical_damage_bonus'then
    average('Average crit-damage bonus on critical hits',r)
    share(r.any_attack and 'Hits that were critical'or 'Ranged hits that were critical',r.critical_hits or 0,r.hits or 0,r.classification_unknown)
-  elseif r.crit_bonus then
+  -- an ability's use row carries its first component's flags, and a presence-only row has no value to average
+  elseif r.crit_bonus and r.observation~='presence_only'and (r.event=='crit_check'or r.event=='crit_check_ranged')then
    average('Average '..(r.event=='crit_check_ranged'and 'ranged'or 'melee')..' crit-chance bonus',r,1)
   -- Every row a connected binding writes carries connected_stat (Chordclaw's blitz rows too); only connected_bonus rows are stat averages.
   elseif r.event=='connected_bonus'and r.connected_stat then
    -- An ability's own attacks (Chordclaw Strike) are named; an older save counted every melee attack, so it keeps the general wording.
    average('Average '..(names[r.connected_stat]or r.connected_stat)..' per '..(r.ability_attacks and r.ability_attacks..' attack'or 'connected '..(r.attack_type or 'melee')..' attack'),r)
    -- Components of one modifier count the same attacks: the share shows once.
-   local share,figure=r.ability_attacks and r.ability_attacks..' attacks with bonus'or 'Attacks with bonus',string.format('%d / %d',r.present or 0,r.total or 0)
-   if not shares[share..figure]then shares[share..figure]=true;add(share,figure)end
+   local share,figure=(r.ability_attacks and r.ability_attacks..' attacks with bonus ('or 'Attacks with bonus (')..(r.attack_type or 'melee')..')',string.format('%d / %d',r.present or 0,r.total or 0)
+   if not shares[share..figure]then shares[share..figure]=true;add(share,figure,nil,r.attack_type=='melee/ranged'and 1 or nil)end
   elseif r.event=='connected_strength'or r.event=='connected_strength_ranged'then
    average(r.event=='connected_strength_ranged'and 'Average Strength per connected ranged attack'or 'Average Strength per connected melee attack',r)
-   add('Attacks with Strength bonus',string.format('%d / %d',r.present or 0,r.total or 0))
+   add('Attacks with Strength bonus ('..(r.event=='connected_strength_ranged'and 'ranged'or 'melee')..')',string.format('%d / %d',r.present or 0,r.total or 0))
   elseif r.event=='hit_counts'then
    local total=r.total or 0;local c=r.categories or {}
    add('Heavy melee hits',string.format('%d / %d',c.heavy or 0,total),string.format('Heavy melee hits while talent present (exposure, not damage added): %d of %d',c.heavy or 0,total))
@@ -217,14 +233,21 @@ local function project(list,id)
   end
  end
  list=remaining
+ local function activation(r)
+  local k=r.known or 0
+  if k>0 then
+   add('Average time active',string.format('%.1f s',(r.value_sum or 0)/k),(r.base_extend and string.format("Activations: %d; average time active %.1f s; average past base Rampage's own extension %+.1f s; extended in %d of %d",k,(r.value_sum or 0)/k,(r.extended_sum or 0)/k,r.present or 0,k)or string.format('Activations: %d; average time active %.1f s; average past the %.0f s base duration %+.1f s; extended in %d of %d',k,(r.value_sum or 0)/k,r.baseline or 0,(r.extended_sum or 0)/k,r.present or 0,k))..uncertainty(r))
+  else add('Average time active','Not observed')end
+ end
  local shredded=false;for _,entry in ipairs(list)do if shred(entry)then shredded=true end end
- for _,entry in ipairs(list)do if entry.row.event=='perfect_blocks'then add('Perfect blocks',n(entry.row.present))end end
+ for _,entry in ipairs(list)do if entry.row.event=='perfect_blocks'then add('Perfect blocks',n(entry.row.present),'Perfect blocks: '..n(entry.row.present)..uncertainty(entry.row))end end
  local handled=claw_ids[id]or id=='broker_ability_punk_rage'or id=='broker_passive_toxin_infected_enemies_take_increased_damage'or id=='broker_passive_dr_damage_tradeoff_on_stamina'or shredded
  if not handled then
   -- Saves from before the blitz fix hold Chordclaw's blitz rows once per component, as identical copies: each shows once.
   local blitz_seen={}
   for _,entry in ipairs(list)do local r=entry.row;local event=r.event;local label=events[event]or event
-   local resource=resource_names[event]
+   -- older versions saved a Sister's Faith as cooldown
+   local resource=event=='cooldown_restored'and tostring(r.talent_id):find('^dauntless_')and resource_names.faith_restored or resource_names[event]
    -- Matches saved before the rule layer was retired hold Quick and Deadly as rule rows, which the engine did not record then.
    if id=='broker_passive_close_range_damage_on_dodge'and not r.experimental then
     if event=='impact'or event=='ranged_impact'then
@@ -241,7 +264,8 @@ local function project(list,id)
     -- The mastiff's type bonuses (150) count its own hits, not the player's.
     local hits=(id=='adamant_companion_focus_elite'or id=='adamant_companion_focus_ranged')and 'Cyber-Mastiff hits'or direction..' hits'
     local label=scope..' · '..hits..' '..(direction=='Incoming'and 'from'or 'to')..(r.relevance=='armour'and ' matching armour'or ' matching enemies')
-    add(label,string.format('%d / %d',r.present or 0,r.total or 0),label..string.format(': %d of %d',r.present or 0,r.total or 0)..uncertainty(r))
+    -- every hit the talent applied to; hits dealt come before hits taken
+    add(label,string.format('%d / %d',r.present or 0,r.total or 0),label..string.format(': %d of %d',r.present or 0,r.total or 0)..uncertainty(r),direction=='Outgoing'and 2 or 1)
     if id=='ogryn_ogryn_killer'and r.relevance=='enemy'and r.enemy_types then
      local classified=0
      for _,category in ipairs({{'chaos_ogryn_bulwark','Bulwarks'},{'chaos_ogryn_executor','Crushers'},{'chaos_ogryn_houndmaster','Pack Masters'},{'chaos_plague_ogryn','Plague Ogryns'},{'chaos_ogryn_gunner','Reapers'},{'other','Other'}})do
@@ -275,13 +299,14 @@ local function project(list,id)
     local total,present=r.total or 0,r.present or 0
     add(label..' with this modifier active',string.format('%.1f%%',total>0 and present/total*100 or 0),label..string.format(' with this modifier active: %.1f of %.1f percentage points of Peril',present,total)..(total>0 and string.format(' (%.1f%%)',present/total*100)or '')..uncertainty(r))
     for key,v in pairs(r.effects or {})do if (v.present or 0)>0 then
-     local average=v.sum/v.present*100;if key=='vent_warp_charge_speed'then average=-average end
+     local average=v.sum/v.present*100;if key=='vent_warp_charge_speed'then average=0-average end
      local subject=key=='vent_warp_charge_speed'and 'Quell speed'or key=='warp_charge_dissipation_multiplier'and 'Passive quelling'or 'Peril generation'
      add('Average '..subject..' modifier while active',string.format('%+.1f%%',average))
     end end
    elseif event=='reload_time_saved'then
     local value=(r.known or 0)>0 and string.format('%.2f s',r.value_sum or 0)or 'Not observed'
     add('Estimated reload time saved',value,'Estimated reload time saved: '..value..uncertainty(r))
+   elseif resource and r.host_only and (r.known or 0)==0 then add(resource[1],'Host Only Data',resource[1]..': recorded only when you host; in an online match the server applies it out of sight')
    elseif resource then add(resource[1],string.format('%.1f%s',r.value_sum or 0,resource[2]))
    elseif event=='protected_incoming'then
     add('Health-relevant hits with protection',string.format('%d / %d',r.present or 0,r.total or 0),'Health-relevant hits with protection: '..string.format('%d of %d',r.present or 0,r.total or 0)..uncertainty(r))
@@ -302,11 +327,7 @@ local function project(list,id)
    -- A combat ability's own counters (Chordclaw Strike) carry its name, never Blitz; older saves are named from the talent.
    elseif event=='blitz_damage'then blitz_seen[event]=true;local own=r.ability_attacks or ability_attacks[id];add(own and 'Reported '..own..' damage'or 'Reported Blitz damage',n(r.value_sum))
    elseif event=='blitz_hits'or event=='blitz_kills'then blitz_seen[event]=true;local own=r.ability_attacks or ability_attacks[id];add(own and own..(event=='blitz_hits'and ' hits'or ' kills')or (event=='blitz_hits'and 'Blitz hit events'or 'Blitz kills'),n(r.present))
-   elseif event=='activation_time'then
-    local k=r.known or 0
-    if k>0 then
-     add('Average time active',string.format('%.1f s',(r.value_sum or 0)/k),(r.base_extend and string.format("Activations: %d; average time active %.1f s; average past base Rampage's own extension %+.1f s; extended in %d of %d",k,(r.value_sum or 0)/k,(r.extended_sum or 0)/k,r.present or 0,k)or string.format('Activations: %d; average time active %.1f s; average past the %.0f s base duration %+.1f s; extended in %d of %d',k,(r.value_sum or 0)/k,r.baseline or 0,(r.extended_sum or 0)/k,r.present or 0,k))..uncertainty(r))
-    else add('Average time active','Not observed')end
+   elseif event=='activation_time'then activation(r)
    elseif event=='extra_duration_hits'then add('Attacks in added duration',string.format('%d / %d',r.present or 0,r.total or 0))
    elseif event=='window_incoming'then add('Hits taken while active',string.format('%d / %d',r.present or 0,r.total or 0),'Hits taken while active: '..string.format('%d of %d',r.present or 0,r.total or 0)..uncertainty(r))
    elseif event=='extra_duration_time'and r.window_uptime then add('Time with buff active',string.format('%.1f%%',(r.total or 0)>0 and (r.present or 0)/r.total*100 or 0),string.format('Time with buff active: %.1f s of %.1f s',r.present or 0,r.total or 0)..uncertainty(r))
@@ -316,7 +337,10 @@ local function project(list,id)
    elseif not r.observation and next(r.effects or {})then
     for key,v in pairs(r.effects)do if names[key]and (v.known or 0)>0 then
      if event=='uptime'then
-      if (v.present or 0)>0 and v.present<v.known then add(key=='damage'and 'Buff uptime'or names[key]..' uptime',string.format('%.1f%%',v.present/v.known*100))end
+      -- a buff that never came up reads 0%, apart from one not measured; one up the whole time is left out, as a fixed buff always is
+      -- a long-range bonus's seconds from before its uptime was read right say 0% whatever was up, so a match with any has no line
+      local misread=(key=='damage_far'or key=='ranged_damage_far')and (r.far_known or 0)<v.known-1e-3
+      if (v.present or 0)<v.known and not misread then add(key=='damage'and 'Buff uptime'or name_of(key,id)..' uptime',string.format('%.1f%%',v.present/v.known*100))end
       -- Movement speed (182): the average over the whole match, moving or not, then the stack figures for a buff that stacks.
       if key=='movement_speed'then
        local average=v.sum/v.known*100
@@ -327,16 +351,19 @@ local function project(list,id)
         if r.longest_max then add('Longest at max stacks',string.format('%.1f s',r.longest_max),'Longest unbroken time at the buff\'s maximum of '..r.max_stacks..' stacks: '..string.format('%.1f s',r.longest_max))end
        end
       end
+     elseif key=='warp_charge_block_cost'then
+      local paid=v.present or r.present or 0;add(names[key],string.format('%d / %d',paid,v.known),names[key]..string.format(': %d of %d',paid,v.known)..uncertainty(r))
      elseif not (event=='enemy_attacker'and key=='rending_multiplier')and key~='reload_speed'and not key:find('critical_strike_chance',1,true)then
       local average=v.sum/v.known*100
-      if key:find('damage_taken',1,true)and not key:find('absorbed',1,true)or key:find('cost',1,true)or key=='warp_charge_amount'then average=-average end
-      local subject=event=='enemy_target'and key=='rending_multiplier'and 'Brittleness'or key=='damage'and 'damage bonus'or names[key]
+      if key:find('damage_taken',1,true)and not key:find('absorbed',1,true)or key:find('cost',1,true)or key=='warp_charge_amount'then average=0-average end
+      local subject=event=='enemy_target'and key=='rending_multiplier'and 'Brittleness'or key=='damage'and 'damage bonus'or name_of(key,id)
       local scope=(event=='enemy_target'or event=='enemy_attacker')and (r.scope=='ally'and 'Team · 'or 'Player · ')or ''
-      local metric=scope..'Average '..subject..' ('..label:lower()..')'
+      local metric=scope..'Average '..subject..(plain_scope[key]and ''or ' ('..label:lower()..')')
       add(metric,string.format('%+.2f%%',average),metric..string.format(': %+.2f%%',average)..uncertainty(r))
      end
     end end
-   elseif r.observation=='presence_only'then local d,f,line=summary(r);add(d,f,line..'; buff presence only, its value is not read')
+   -- a presence-only buff's raw trigger, refresh and stack events are diagnostics, as every other buff's are, and a client never sees the triggers
+   elseif r.observation=='presence_only'then if event~='trigger'and event~='refresh'and event~='stacks_applied'then local d,f,line=summary(r);add(d,f,line..'; buff presence only, its value is not read')end
    -- Profile metrics are product rows; the engine marks every row experimental (139), so only raw diagnostics stay hidden.
    elseif not r.observation and (event=='ability_use'or product_events[event]or not r.experimental and event~='trigger'and event~='refresh'and event~='stacks_applied')then
     local d,f,line=summary(r);add(d,f,line)
@@ -347,13 +374,15 @@ local function project(list,id)
  end
  for _,entry in ipairs(list)do local r=entry.row;local event=r.event
   if id=='broker_ability_punk_rage'then
-   if event=='uptime'and (r.known or 0)>0 then
+   if event=='ability_use'then local d,f,line=summary(r);add(d,f,line)
+   elseif event=='activation_time'then activation(r)
+   elseif event=='uptime'and (r.known or 0)>0 then
     add('Rampage uptime',string.format('%.1f%%',(r.present or 0)/r.known*100),string.format('Rampage uptime: %.1f / %.1f seconds (%.1f%%)',r.present or 0,r.known,(r.present or 0)/r.known*100)..uncertainty(r))
    elseif event=='impact'then
     stat(r,'melee_power_level_modifier','Average melee Strength');stat(r,'melee_attack_speed','Average melee attack speed');stat(r,'max_hit_mass_attack_modifier','Average cleave bonus')
    elseif event=='incoming'then
     local v=r.effects and r.effects.damage_taken_multiplier
-    if v and (v.known or 0)>0 then add('Average DR on incoming hits',string.format('%.2f%%',-v.sum/v.known*100),'Rampage average damage reduction on incoming hits: '..string.format('%.2f%%',-v.sum/v.known*100)..uncertainty(r))end
+    if v and (v.known or 0)>0 then add('Average damage reduction on incoming hits',string.format('%.2f%%',0-v.sum/v.known*100),'Rampage average damage reduction on incoming hits: '..string.format('%.2f%%',0-v.sum/v.known*100)..uncertainty(r))end
    end
   elseif id=='broker_passive_toxin_infected_enemies_take_increased_damage'then
    if event=='enemy_target'then
@@ -365,8 +394,8 @@ local function project(list,id)
    elseif event=='incoming'and (r.known or 0)>0 then
     local v=r.effects and r.effects.damage_taken_multiplier
     -- percentage_points rows are rule rows in matches saved before the rule layer was retired
-    local average=r.unit=='percentage_points'and (r.value_sum or 0)/r.known or v and v.known>0 and -v.sum/v.known*100
-    if average then add('Average DR on incoming hits',string.format('%.2f%%',average),'Average damage reduction on incoming hits: '..string.format('%.2f%%',average)..uncertainty(r))end
+    local average=r.unit=='percentage_points'and (r.value_sum or 0)/r.known or v and v.known>0 and 0-v.sum/v.known*100
+    if average then add('Average damage reduction on incoming hits',string.format('%.2f%%',average),'Average damage reduction on incoming hits: '..string.format('%.2f%%',average)..uncertainty(r))end
    end
   elseif id=='cryptic_chordclaw'then
   elseif id=='cryptic_chordclaw_consecutive_bonus'then
@@ -416,7 +445,7 @@ function A.report(data,tree)
  for _,t in ipairs(tree and tree.nodes and {tree}or tree or {})do for _,node in ipairs(t.nodes or {})do
   if excluded[node.talent]then report.ignored[node.name]=true end
   for _,entry in ipairs(project(rows(data,node.talent),node.talent))do
-   report.rows[#report.rows+1]={node=node.name,detail=entry.detail,figure=entry.figure,extra=entry.line}
+   report.rows[#report.rows+1]={node=node.name,detail=entry.detail,figure=entry.figure,extra=entry.line,main=entry.main}
   end
  end end
  return report
@@ -480,7 +509,7 @@ function A.qd_line(v)
  end
  return table.concat(out,"\n")
 end
--- the Stimm Lab is on or off as one, so its picked nodes' lines add up into one block: percents summed, counts the largest; nil with nothing measured on it
+-- the Stimm Lab is on or off as one, so its picked nodes' lines add up into one block: percents summed, an uptime and a count the largest; nil with nothing measured on it
 function A.stimm_sum(rows,ids)
  local sum,order={},{}
  for _,x in ipairs(rows or {})do if ids[x.node]then
@@ -488,14 +517,17 @@ function A.stimm_sum(rows,ids)
   if at then local label=line:sub(1,at-1);local v=trim((line:sub(at+2):match("^[^;]*")))
    if not sum[label]then sum[label]={raw=v};order[#order+1]=label end
    local e=sum[label];local pm=v:match("^([+-]?%d+%.?%d*)%%$");local a,sep,b=v:match("^(%d+) (%S+) (%d+)$")
-   if pm then e.pct=(e.pct or 0)+tonumber(pm)
-   elseif a and (sep=="/"or sep=="of")then e.a=max(e.a or 0,tonumber(a));e.b=max(e.b or 0,tonumber(b));e.sep=sep end
+   if pm and label:find(" uptime$")then e.up=max(e.up or 0,tonumber(pm))
+   elseif pm then e.pct=(e.pct or 0)+tonumber(pm)
+   elseif a and (sep=="/"or sep=="of")then a,b=tonumber(a),tonumber(b)
+    if not e.a or a>e.a or a==e.a and b>e.b then e.a,e.b,e.sep=a,b,sep end
+   end
   end
  end end
  if #order==0 then return end
  local lines={}
  for _,label in ipairs(order)do local e=sum[label]
-  local v=e.pct and (e.pct>=0 and "+"or "")..string.format("%.2f%%",e.pct)or e.a and e.a.." "..e.sep.." "..e.b or e.raw
+  local v=e.pct and (e.pct>=0 and "+"or "")..string.format("%.2f%%",e.pct)or e.up and string.format("%.1f%%",e.up)or e.a and e.a.." "..e.sep.." "..e.b or e.raw
   lines[#lines+1]={label=label,pct=e.pct,a=e.a,b=e.b,value=v,line=label..": "..v}
  end
  return lines
@@ -503,6 +535,8 @@ end
 -- the Spreadsheet's rows: items={{name=,kind=,node=,stimm=,rs={rows}}}, then each blessing line its own row, blessings={{slot=,name=,lines=}}
 local function result(p)
  local f=frac_pct(p.fig);if f then return f end;if p.pct then return p.pct end
+ -- a count with its percent after it sorts by the percent: "5234 (61.2%)", "12 (+4.0% on swings it could change)"
+ local after=p.fig:match("^%s*[%d.,]+%s*%(([+-]?%d+%.?%d*)%%");if after then return tonumber(after)end
  return tonumber(p.fig:gsub(",",""):match("^%s*([+-]?%d+%.?%d*)")or p.fig:gsub(",",""):match("^%s*([+-]?%.%d+)"))
 end
 local function group(p)
@@ -547,14 +581,14 @@ local function stimm_stat(l)
  return (trim(s:sub(1,cut-1)):gsub("%f[%w]%w",string.upper))
 end
 local function bonus_text(v)return (v>0 and "+"or "")..string.format("%.2f%%",v)end
--- Coverage: a talent's first count out of a total (not seconds) and its first signed or average percent, the Stimm Lab's from its summed block
+-- Coverage: a talent's main count out of a total, or with none marked its first (not seconds), and its first signed or average percent, the Stimm Lab's from its summed block
 function A.coverage(items,stimm)
  local share,bonus={},{}
  for _,it in ipairs(items or {})do if not it.stimm then
-  local a,b
+  local a,b;local rank=0
   for _,x in ipairs(it.rs or {})do local fig=tostring(x.figure or "")
    local n,d,rest=out_of(fig)
-   if not a and n and (rest==""or rest:match("^ %(([%d.]+)%%%)$"))then a={n,d}end
+   if n and (not a or (x.main or 0)>rank)and (rest==""or rest:match("^ %(([%d.]+)%%%)$"))then a={n,d};rank=x.main or 0 end
    local p=fig:match("^([+-]?%d+%.?%d*)%%$");local avg=fig:match("^([+-]?%d+%.?%d*)%% average$")
    if not b and (p and p:match("^[+-]")or avg)then b=tonumber(p or avg)end
   end
@@ -562,7 +596,7 @@ function A.coverage(items,stimm)
   if b then bonus[#bonus+1]={key=it.node,node=it.node,name=it.name,v=b,text=bonus_text(b)}end
  end end
  if stimm then
-  local sh;for _,l in ipairs(stimm.lines)do if l.a and l.label:lower()=="attacks with bonus"then sh=sh or l end end
+  local sh;for _,l in ipairs(stimm.lines)do if l.a and l.label:lower():find("^attacks with bonus")then sh=sh or l end end
   if not sh then for _,l in ipairs(stimm.lines)do if l.a then sh=sh or l end end end
   if sh then share[#share+1]={key="stimm",node=stimm.node,name="Stimm Lab",v=(sh.b or 0)>0 and sh.a/sh.b or 0,text=A.fig_pct(sh.a.." / "..sh.b),count=sh.a.." / "..sh.b,extra=sh.line}end
   local pcts={};for _,l in ipairs(stimm.lines)do if l.pct then pcts[#pcts+1]=l end end

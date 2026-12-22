@@ -83,6 +83,9 @@ function T.install(mod,api,invoke)
 -- the server sends the last wave completed with each boon, so one taken mid-wave keeps the wave it was earned on
  function T.boon(id,wave)
   local name=surviving()and lookup("buff_templates",id);if not name or IGNORE[name]then return end
+  return T.file(name,wave)
+ end
+ function T.file(name,wave)
   local t=trial();if not t then return end
   local current,done=progress(t);t.boons[#t.boons+1]={wave=tonumber(wave)or current and current>0 and current or done or 0,name=name}
  end
@@ -91,6 +94,21 @@ function T.install(mod,api,invoke)
 -- a host gets none of those RPCs for its own player: the boon, the family and the island come from the server's own calls
  local function hosting(m,player)local players=Managers.player
   return type(m._is_hosting_client)=="function"and m:_is_hosting_client()and players and player~=nil and player==players:local_player_safe(1)end
+-- a boon picked from the three offered is given with no notice of its own, so the offer is kept until the pick; picking a family is told apart
+ local offer
+ function T.offered(ids,family,wave)
+  offer=nil;if family or type(ids)~="table"or not surviving()then return end
+  local names={};for i,id in ipairs(ids)do names[i]=lookup("buff_templates",id)or false end;offer={names=names,wave=wave}
+ end
+ function T.hosted_offer(m,player,choice)
+  if type(choice)~="table"or type(choice.options)~="table"or not hosting(m,player)then return end
+  offer=nil;if choice.is_buff_family_choice or not surviving()then return end
+  local g=m._game_mode;offer={names=choice.options,wave=g and type(g.get_last_wave_completed)=="function"and g:get_last_wave_completed()or 0}
+ end
+ function T.picked(index)
+  local o=offer;offer=nil;local name=o and o.names[index]
+  if type(name)=="string"and not IGNORE[name]and surviving()then T.file(name,o.wave)end
+ end
  function T.hosted_boon(m,player,name)local ids=NetworkLookup and NetworkLookup.buff_templates;if not ids or not hosting(m,player)then return end
   local g=m._game_mode;T.boon(ids[name],g and type(g.get_last_wave_completed)=="function"and g:get_last_wave_completed()or 0)end
  function T.hosted_family(m,player,family)local ids=NetworkLookup and NetworkLookup.hordes_build_families;if ids and hosting(m,player)then T.family(ids[family])end end
@@ -111,6 +129,10 @@ function T.install(mod,api,invoke)
   if type(M.rpc_client_mission_buffs_buff_received)=="function"then mod:hook_safe(M,"rpc_client_mission_buffs_buff_received",function(_,_,id,wave)invoke(T.boon,id,wave)end)end
   if type(M.rpc_client_mission_buffs_family_received)=="function"then mod:hook_safe(M,"rpc_client_mission_buffs_family_received",function(_,_,id)invoke(T.family,id)end)end
   if type(M.notify_buff_given_to_player)=="function"then mod:hook_safe(M,"notify_buff_given_to_player",function(m,player,name)invoke(T.hosted_boon,m,player,name)end)end
+  if type(M.rpc_client_mission_buffs_buff_choices_received)=="function"then mod:hook_safe(M,"rpc_client_mission_buffs_buff_choices_received",function(_,_,ids,family,wave)invoke(T.offered,ids,family,wave)end)end
+  if type(M.send_choice_options_to_player)=="function"then mod:hook_safe(M,"send_choice_options_to_player",function(m,player,choice)invoke(T.hosted_offer,m,player,choice)end)end
+  -- read before the game's own call, which on a host brings the next offer
+  if type(M._notify_server_buff_choice)=="function"then mod:hook(M,"_notify_server_buff_choice",function(func,m,index,...)invoke(T.picked,index);return func(m,index,...)end)end
   if type(M._notify_buff_family_given_to_player)=="function"then mod:hook_safe(M,"_notify_buff_family_given_to_player",function(m,player,family)invoke(T.hosted_family,m,player,family)end)end
  end)
  mod:hook_require("scripts/managers/game_mode/game_modes/game_mode_survival",function(G)

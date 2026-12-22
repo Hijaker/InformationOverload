@@ -49,6 +49,7 @@ strength['weapon_trait_bespoke_combataxe_p3_power_bonus_scaled_on_stamina']='wea
 strength['weapon_trait_bespoke_crowbar_p1_power_bonus_scaled_on_stamina']='weapon_trait_bespoke_crowbar_p1_power_bonus_scaled_on_stamina'
 strength['weapon_trait_bespoke_forcesword_2h_p1_warp_charge_power_bonus']='weapon_trait_bespoke_forcesword_2h_p1_warp_charge_power_bonus'
 strength['weapon_trait_bespoke_forcesword_p1_warp_charge_power_bonus']='weapon_trait_bespoke_forcesword_p1_warp_charge_power_bonus'
+strength['weapon_trait_bespoke_maul_2h_p1_power_bonus_scaled_on_stamina']='weapon_trait_bespoke_maul_2h_p1_power_bonus_scaled_on_stamina'
 strength['weapon_trait_bespoke_ogryn_hammer_2h_p1_power_bonus_scaled_on_stamina']='weapon_trait_bespoke_ogryn_hammer_2h_p1_power_bonus_scaled_on_stamina'
 strength['weapon_trait_bespoke_ogryn_pickaxe_2h_p1_power_bonus_scaled_on_stamina']='weapon_trait_bespoke_ogryn_pickaxe_2h_p1_power_bonus_scaled_on_stamina'
 strength['weapon_trait_bespoke_powermaul_p2_power_bonus_scaled_on_stamina']='weapon_trait_bespoke_powermaul_p2_power_bonus_scaled_on_stamina'
@@ -91,7 +92,7 @@ strength['weapon_trait_bespoke_ogryn_combatblade_p1_increased_power_on_weapon_sp
 strength['weapon_trait_bespoke_ogryn_pickaxe_2h_p1_increase_power_on_weapon_special_hit']='weapon_trait_bespoke_ogryn_pickaxe_2h_p1_increase_power_on_weapon_special_hit_child'
 strength['weapon_trait_bespoke_powermaul_p1_block_has_chance_to_stun']='block_has_chance_to_stun_child'
 strength['weapon_trait_bespoke_powermaul_p2_block_has_chance_to_stun']='block_has_chance_to_stun_child'
-strength['weapon_trait_bespoke_powermaul_p3_block_has_chance_to_stun']='block_has_chance_to_stun_child'
+strength['weapon_trait_bespoke_powermaul_p3_block_has_chance_to_stun']='powermaul_p3_block_has_chance_to_stun_child'
 strength['weapon_trait_bespoke_powermaul_shield_p1_block_has_chance_to_stun']='block_has_chance_to_stun_child'
 strength['weapon_trait_bespoke_powersword_2h_p1_power_bonus_scaled_on_heat']='weapon_trait_bespoke_powersword_2h_p1_power_bonus_scaled_on_heat'
 strength['weapon_trait_bespoke_powersword_p2_power_bonus_scaled_on_heat']='weapon_trait_bespoke_powersword_p2_power_bonus_scaled_on_heat'
@@ -144,7 +145,7 @@ for _,id in ipairs({'weapon_trait_bespoke_lasgun_p2_faster_charge_on_chained_sec
  overrides[id]=exact({id},{owned_stats={charge_up_time=true},charge_bonus=true})
 end
 overrides.weapon_trait_bespoke_powersword_p1_extended_activation_duration_on_chained_attacks=exact({'weapon_trait_bespoke_powersword_p1_extended_activation_duration_on_chained_attacks'},{owned_stats={weapon_special_max_activations=true},activation_bonus=true})
-overrides.weapon_trait_bespoke_powersword_p3_refund_charge_on_weapon_special_weakspot_kill=exact({'weapon_trait_bespoke_powersword_p3_refund_charge_on_weapon_special_weakspot_kill'},{owned_stats={},resource='weapon_charge',proc_resource=true})
+overrides.weapon_trait_bespoke_powersword_p3_refund_charge_on_weapon_special_weakspot_kill=exact({'weapon_trait_bespoke_powersword_p3_refund_charge_on_weapon_special_weakspot_kill'},{owned_stats={},resource='weapon_charge',proc_resource=true,server_only=true})
 overrides.weapon_trait_bespoke_forcesword_2h_p1_wind_slash_crits=exact({'weapon_trait_bespoke_forcesword_2h_p1_wind_slash_crits'},{owned_stats={},wind_slash=true})
 overrides.weapon_trait_bespoke_lasgun_p1_first_shot_ammo_cost_reduction=exact({'weapon_trait_bespoke_lasgun_p1_first_shot_ammo_cost_reduction'},{owned_stats={},ammo_saved=true})
 for _,weapon in ipairs({'powersword_p1','powersword_p3'})do
@@ -230,7 +231,8 @@ local further_strength={
  ['weapon_trait_bespoke_bolter_p1_stacking_power_bonus_on_staggering_enemies']={root='weapon_trait_bespoke_bolter_p1_stacking_power_bonus_on_staggering_enemies_child',channel='ranged'},
  ['weapon_trait_bespoke_galvanic_rifle_p1_chained_weakspot_hits_increases_power']={root='weapon_trait_bespoke_galvanic_rifle_p1_chained_weakspot_hits_increases_power_child',channel='ranged'},
  ['weapon_trait_bespoke_galvanic_rifle_p1_power_bonus_on_first_shot']={root='weapon_trait_bespoke_galvanic_rifle_p1_power_bonus_on_first_shot',channel='ranged'},
- ['weapon_trait_bespoke_lasgun_p1_power_bonus_on_first_shot']={root='weapon_trait_bespoke_lasgun_p1_power_bonus_on_first_shot',channel='ranged'},
+ ['weapon_trait_bespoke_lasgun_p1_power_bonus_on_first_shot']={root='weapon_trait_bespoke_autogun_p3_power_bonus_on_first_shot',channel='ranged'},
+ ['weapon_trait_bespoke_meltagun_p1_consecutive_hits_increases_ranged_power']={root='weapon_trait_bespoke_meltagun_p1_consecutive_hits_increases_ranged_power_child',channel='ranged'},
  ['weapon_trait_bespoke_ogryn_heavystubber_p1_consecutive_hits_increases_ranged_power']={root='weapon_trait_bespoke_ogryn_heavystubber_p1_consecutive_hits_increases_ranged_power_child',channel='ranged'},
  ['weapon_trait_bespoke_ogryn_heavystubber_p2_consecutive_hits_increases_ranged_power']={root='weapon_trait_bespoke_ogryn_heavystubber_p2_consecutive_hits_increases_ranged_power_child',channel='ranged'},
  ['weapon_trait_bespoke_ogryn_heavystubber_p2_power_bonus_on_first_shot']={root='weapon_trait_bespoke_ogryn_heavystubber_p2_power_bonus_on_first_shot',channel='ranged'},
@@ -289,16 +291,16 @@ for id,root in pairs(finesse_bonus)do
 end
 -- Fixed hit conditions report relevance; no repeated constant percentage or native buff polling.
 local hit_conditions={
- ['weapon_trait_bespoke_autogun_p1_allow_flanking_and_increased_damage_when_flanking']={root='weapon_trait_bespoke_autogun_p1_allow_flanking_and_increased_damage_when_flanking',stat='flanking_damage',condition='flanking',label='Flanking hits'},
+ ['weapon_trait_bespoke_autogun_p1_allow_flanking_and_increased_damage_when_flanking']={root='weapon_trait_bespoke_autogun_p1_allow_flanking_and_increased_damage_when_flanking',stat='flanking_damage',condition='flanking',label='Flanking hits',attack_type='ranged'},
  ['weapon_trait_bespoke_autogun_p3_crit_weakspot_finesse']={root='weapon_trait_bespoke_autogun_p3_crit_weakspot_finesse',stat='critical_strike_weakspot_damage',condition='critical_weakspot',label='Critical weakspot hits'},
- ['weapon_trait_bespoke_autopistol_p1_allow_flanking_and_increased_damage_when_flanking']={root='weapon_trait_bespoke_autopistol_p1_allow_flanking_and_increased_damage_when_flanking',stat='flanking_damage',condition='flanking',label='Flanking hits'},
+ ['weapon_trait_bespoke_autopistol_p1_allow_flanking_and_increased_damage_when_flanking']={root='weapon_trait_bespoke_autopistol_p1_allow_flanking_and_increased_damage_when_flanking',stat='flanking_damage',condition='flanking',label='Flanking hits',attack_type='ranged'},
  ['weapon_trait_bespoke_boltpistol_p1_crit_weakspot_finesse']={root='weapon_trait_bespoke_boltpistol_p1_crit_weakspot_finesse',stat='critical_strike_weakspot_damage',condition='critical_weakspot',label='Critical weakspot hits'},
  ['weapon_trait_bespoke_combatknife_p1_increased_weakspot_damage_against_bleeding']={root='weapon_trait_bespoke_combatknife_p1_increased_weakspot_damage_against_bleeding',stat='melee_weakspot_damage_vs_bleeding',condition='weakspot_bleeding',label='Weakspot hits on bleeding enemies',attack_type='melee'},
- ['weapon_trait_bespoke_dual_autopistols_p1_allow_flanking_and_increased_damage_when_flanking']={root='weapon_trait_bespoke_dual_autopistols_p1_allow_flanking_and_increased_damage_when_flanking',stat='flanking_damage',condition='flanking',label='Flanking hits'},
+ ['weapon_trait_bespoke_dual_autopistols_p1_allow_flanking_and_increased_damage_when_flanking']={root='weapon_trait_bespoke_dual_autopistols_p1_allow_flanking_and_increased_damage_when_flanking',stat='flanking_damage',condition='flanking',label='Flanking hits',attack_type='ranged'},
  ['weapon_trait_bespoke_dual_shivs_p1_increased_weakspot_damage_against_bleeding']={root='weapon_trait_bespoke_dual_shivs_p1_increased_weakspot_damage_against_bleeding',stat='melee_weakspot_damage_vs_bleeding',condition='weakspot_bleeding',label='Weakspot hits on bleeding enemies',attack_type='melee'},
  ['weapon_trait_bespoke_galvanic_rifle_p1_crit_weakspot_finesse']={root='weapon_trait_bespoke_galvanic_rifle_p1_crit_weakspot_finesse',stat='critical_strike_weakspot_damage',condition='critical_weakspot',label='Critical weakspot hits'},
  ['weapon_trait_bespoke_lasgun_p1_crit_weakspot_finesse']={root='weapon_trait_bespoke_lasgun_p1_crit_weakspot_finesse',stat='critical_strike_weakspot_damage',condition='critical_weakspot',label='Critical weakspot hits'},
- ['weapon_trait_bespoke_laspistol_p1_allow_flanking_and_increased_damage_when_flanking']={root='weapon_trait_bespoke_laspistol_p1_allow_flanking_and_increased_damage_when_flanking',stat='flanking_damage',condition='flanking',label='Flanking hits'},
+ ['weapon_trait_bespoke_laspistol_p1_allow_flanking_and_increased_damage_when_flanking']={root='weapon_trait_bespoke_laspistol_p1_allow_flanking_and_increased_damage_when_flanking',stat='flanking_damage',condition='flanking',label='Flanking hits',attack_type='ranged'},
  ['weapon_trait_bespoke_ogryn_heavystubber_p2_crit_weakspot_finesse']={root='weapon_trait_bespoke_ogryn_heavystubber_p2_crit_weakspot_finesse',stat='critical_strike_weakspot_damage',condition='critical_weakspot',label='Critical weakspot hits'},
  ['weapon_trait_bespoke_powermaul_p1_damage_bonus_vs_electrocuted']={root='weapon_trait_bespoke_powermaul_p1_damage_bonus_vs_electrocuted',stat='damage_vs_electrocuted',condition='electrocuted',label='Hits on electrocuted enemies'},
  ['weapon_trait_bespoke_powermaul_p2_damage_bonus_vs_electrocuted']={root='weapon_trait_bespoke_powermaul_p2_damage_bonus_vs_electrocuted',stat='damage_vs_electrocuted',condition='electrocuted',label='Hits on electrocuted enemies'},
@@ -365,6 +367,7 @@ crit_bonus['weapon_trait_bespoke_shotgun_p1_crit_chance_on_hitting_multiple_with
 crit_bonus['weapon_trait_bespoke_shotgun_p2_crit_chance_on_hitting_multiple_with_one_shot']='weapon_trait_bespoke_shotgun_p2_crit_chance_on_hitting_multiple_with_one_shot_child'
 crit_bonus['weapon_trait_bespoke_shotgun_p3_crit_chance_on_hitting_multiple_with_one_shot']='weapon_trait_bespoke_shotgun_p3_crit_chance_on_hitting_multiple_with_one_shot_child'
 crit_bonus['weapon_trait_bespoke_shotgun_p4_crit_chance_on_hitting_multiple_with_one_shot']='weapon_trait_bespoke_shotgun_p4_crit_chance_on_hitting_multiple_with_one_shot_child'
+crit_bonus['weapon_trait_bespoke_shotpistol_shield_p1_crit_chance_based_on_ammo_left']='weapon_trait_bespoke_shotpistol_shield_p1_crit_chance_based_on_ammo_left'
 crit_bonus['weapon_trait_bespoke_shotpistol_shield_p1_crit_chance_on_hitting_multiple_with_one_shot']='weapon_trait_bespoke_shotpistol_shield_p1_crit_chance_on_hitting_multiple_with_one_shot_child'
 crit_bonus['weapon_trait_bespoke_stubrevolver_p1_crit_chance_based_on_aim_time']='weapon_trait_bespoke_stubrevolver_p1_crit_chance_based_on_aim_time'
 crit_bonus['weapon_trait_bespoke_stubrevolver_p1_crit_chance_based_on_ammo_left']='weapon_trait_bespoke_stubrevolver_p1_crit_chance_based_on_ammo_left'
@@ -391,7 +394,7 @@ local special_crits={
  weapon_trait_bespoke_combataxe_p2_guaranteed_melee_crit_after_crit_weakspot_kill='weapon_trait_bespoke_combataxe_p2_guaranteed_melee_crit_after_crit_weakspot_kill_effect_percentage',
 }
 for id,root in pairs(special_crits)do overrides[id]=exact({root},{owned_stats={melee_critical_strike_chance=true},crit_bonus=true,crit_any_melee=true})end
-for _,weapon in ipairs({'chainsword_p1','chainsword_2h_p1','forcesword_p1'})do
+for _,weapon in ipairs({'chainsword_p1','chainsword_2h_p1','chainsword_2h_p2','forcesword_p1','forcesword_2h_p1'})do
  local id='weapon_trait_bespoke_'..weapon..'_guaranteed_melee_crit_on_activated_kill';local root=id..'_effect'
  overrides[id]=exact({root},{constant_guarantee=true,crit_any_melee=true})
 end
@@ -414,6 +417,8 @@ local rules={
  cryptic_push_stagger_stamina={status='deferred',reason='Push impact: no push event is captured yet; practical stagger outcomes wait on the cleave/stagger pass (93).'},
  cryptic_servo_skull_inject_ally={status='deferred',reason='Ally delivery: the Medicae skull revives and buffs the injected ally; waits on a client-visible source for ally support.'},
  cryptic_overload_keystone_toughness_stamina={status='excluded',reason='Maintainer decision (93): server-only value a client can never read; excluded. Server-only: the Overload trigger restores toughness and stamina on the server; toughness recovery is excluded, stamina waits on a client-visible source.'},
+ cryptic_precision_stance={status='excluded',reason='Its spread and recoil have no event; the kill recharge is the class\'s own and the damage is Calculated Priority\'s (70, 67).'},
+ cryptic_precision_stance_toughness_suppression={status='excluded',reason='Pure toughness recovery and suppression clearing (70).'},
  cryptic_increased_passive_cooldown_regen={status='loadout_context',reason='Constant passive combat-ability regeneration rate; no event to attribute.'},
  psyker_empowered_ability_on_elite_kills={status='loadout_context',reason='Report stack levels under Empowered Psionics.'},
  zealot_quickness_passive_dodge_stacks={status='loadout_context',reason='Report stack levels under Momentum.'},
@@ -569,7 +574,9 @@ for _,id in ipairs({
  'weapon_trait_bespoke_powersword_p3_targets_receive_rending_debuff_on_weapon_special_attacks',
  'weapon_trait_bespoke_forcesword_p1_stacking_rending_on_weakspot',
  'weapon_trait_bespoke_lasgun_p2_targets_receive_rending_debuff_on_charged_shots',
+ 'weapon_trait_bespoke_combatsword_p4_targets_receive_holy_dot_and_rending_debuff_on_weakspot_hit', -- its other named buff, Blessed Blade, is the weapon special's
 })do overrides[id]=enemy_stacks({'rending_debuff'})end
+overrides['weapon_trait_bespoke_combatsword_shield_p1_melee_power_bonus_on_shield_attack']={status='deferred',reason='Server-only proc value: is_active is set in the sweep procs of a server_only_proc_buff, so a client reads 0; the linked Blessed Shield buff is the weapon special\'s.'}
 overrides['weapon_trait_bespoke_flamer_p1_burned_targets_receive_rending_debuff']=enemy_stacks({'rending_burn_debuff'})
 overrides['weapon_trait_bespoke_forcestaff_p2_burned_targets_receive_rending_debuff']={status='deferred',reason='Force-staff measurement remains outside this release.'}
 overrides['weapon_trait_bespoke_ogryn_thumper_p2_targets_receive_rending_debuff']={status='deferred',reason='Delayed explosion weapon remains outside this measurement release.'}
@@ -651,6 +658,8 @@ bind({
  weapon_trait_bespoke_phosphor_pistol_p1_increases_power_while_aiming='',
  weapon_trait_bespoke_galvanic_rifle_p1_increases_power_while_aiming='',
 },function()return {owned_stats={power_level_modifier=true},connected_strength=true,strength_attack_type='ranged'} end)
+-- Explosive Offensive reads its tooltip's hit count from Disruptive's buff, which is not its own.
+overrides.weapon_trait_bespoke_ogryn_gauntlet_p1_power_bonus_after_weapon_special_multiple=exact({'weapon_trait_bespoke_ogryn_gauntlet_p1_power_bonus_after_weapon_special_multiple'})
 overrides['weapon_trait_bespoke_ogryn_gauntlet_p1_windup_increases_power']={status='deferred',reason='Grenadier Gauntlet measurements remain deferred.'}
 -- Deflector consumes the shared block event, with exact source-slot ownership.
 bind({
@@ -670,8 +679,10 @@ bind({
  weapon_trait_bespoke_arc_rifle_p1_ammo_from_reserve_on_crit='',
  weapon_trait_bespoke_ogryn_heavystubber_p1_ammo_from_reserve_on_crit='',
 },function()return {owned_stats={},resource='magazine_ammo',proc_resource=true} end)
-overrides['weapon_trait_bespoke_forcesword_p1_chained_hits_vents_warpcharge']=exact({'weapon_trait_bespoke_forcesword_p1_chained_hits_vents_warpcharge'},{owned_stats={},resource='peril',proc_resource=true})
-overrides['weapon_trait_bespoke_forcesword_2h_p1_vent_warp_charge_on_multiple_hits']=exact({'weapon_trait_bespoke_forcesword_2h_p1_vent_warp_charge_on_multiple_hits'},{owned_stats={},resource='peril',proc_resource=true,resource_update=true})
+-- server_only: the proc is not predicted and not forced to be, so the game runs it on the server alone and a client never sees its value;
+-- off the host its row reads Host Only Data (attribution_engine.lua G.host_only)
+overrides['weapon_trait_bespoke_forcesword_p1_chained_hits_vents_warpcharge']=exact({'weapon_trait_bespoke_forcesword_p1_chained_hits_vents_warpcharge'},{owned_stats={},resource='peril',proc_resource=true,server_only=true})
+overrides['weapon_trait_bespoke_forcesword_2h_p1_vent_warp_charge_on_multiple_hits']=exact({'weapon_trait_bespoke_forcesword_2h_p1_vent_warp_charge_on_multiple_hits'},{owned_stats={},resource='peril',proc_resource=true,resource_update=true,server_only=true})
 -- Everlasting Flame uses the same native reserve-to-clip proc as Charmed Reload.
 overrides['weapon_trait_bespoke_flamer_p1_ammo_from_reserve_on_crit']=exact({'weapon_trait_bespoke_flamer_p1_ammo_from_reserve_on_crit'},{owned_stats={},resource='magazine_ammo',proc_resource=true})
 
@@ -772,24 +783,26 @@ overrides.cryptic_chordclaw=exact({'cryptic_chordclaw'},{owned_stats={melee_dama
  {id='rending',connected_stat='melee_rending_multiplier',stats={melee_rending_multiplier=true}},
 }})
 -- Hive Scum own bonuses: the stat-carrying template only, on the connected sampler.
+-- The Cartel Special Stimm's own buff and the copy the wearer's Stimm Supply applies.
+local stimm_buffs={'syringe_broker_buff','syringe_broker_buff_stimm_field'}
 local hive_scum_connected={
  broker_coherency_melee_damage={'broker_coherency_melee_damage','melee_damage','melee'},
  broker_passive_crit_grants_damage={'broker_passive_crit_grants_damage','melee_damage','melee'},
  broker_passive_damage_after_toxined_enemies={'broker_passive_damage_after_toxined_enemies','damage','both'},
  broker_passive_ramping_backstabs={'broker_ramping_backstabs_stat_buff','melee_power_level_modifier','melee'},
  broker_passive_stamina_grants_atk_speed={'broker_passive_stamina_grants_atk_speed','melee_attack_speed','melee'},
- -- Stimm modifiers: the engine credits each its own tier of the wearer's own syringe_broker_buff.
- broker_stimm_combat_1={'syringe_broker_buff','power_level_modifier','both'},
- broker_stimm_combat_2={'syringe_broker_buff','power_level_modifier','both'},
- broker_stimm_combat_3={'syringe_broker_buff','power_level_modifier','both'},
- broker_stimm_celerity_5a={'syringe_broker_buff','attack_speed','both'},
+ -- Stimm modifiers: the engine credits each its own tier of the wearer's own stimm.
+ broker_stimm_combat_1={stimm_buffs,'power_level_modifier','both'},
+ broker_stimm_combat_2={stimm_buffs,'power_level_modifier','both'},
+ broker_stimm_combat_3={stimm_buffs,'power_level_modifier','both'},
+ broker_stimm_celerity_5a={stimm_buffs,'attack_speed','both'},
 }
 for id,spec in pairs(hive_scum_connected)do
- overrides[id]=exact({spec[1]},{owned_stats={[spec[2]]=true},connected_strength=true,connected_stat=spec[2],strength_attack_type=spec[3]})
+ overrides[id]=exact(type(spec[1])=='table'and spec[1]or{spec[1]},{owned_stats={[spec[2]]=true},connected_strength=true,connected_stat=spec[2],strength_attack_type=spec[3]})
 end
 -- Mixed stimm modifiers: Strength on the connected sampler plus their second stat, each its own tier of the wearer's own stimm.
 local function stimm_mixed(stat,second)
- local rule=exact({'syringe_broker_buff'},{owned_stats={power_level_modifier=true,[stat]=true},connected_strength=true,connected_stat='power_level_modifier',strength_attack_type='both',components={{id='strength',stats={power_level_modifier=true}},second}})
+ local rule=exact(stimm_buffs,{owned_stats={power_level_modifier=true,[stat]=true},connected_strength=true,connected_stat='power_level_modifier',strength_attack_type='both',components={{id='strength',stats={power_level_modifier=true}},second}})
  second.stats={[stat]=true}
  if stat=='finesse_modifier_bonus'then second.impact_bonus={kind='finesse',stat=stat}end
  return rule
@@ -801,16 +814,16 @@ overrides.broker_stimm_combat_5b=stimm_mixed('rending_multiplier',{id='rending',
 overrides.broker_stimm_combat_4c=stimm_mixed('critical_strike_chance',{id='crit_chance',crit_bonus=true})
 overrides.broker_stimm_combat_5c=stimm_mixed('critical_strike_chance',{id='crit_chance',crit_bonus=true})
 -- Barrage I-IV: incoming damage reduction, each its own tier of the wearer's own stimm. The toughness restore and replenishment are toughness recovery and are not bound.
-for i=1,4 do overrides['broker_stimm_durability_'..i]=exact({'syringe_broker_buff'},{owned_stats={damage_taken_multiplier=true}})end
+for i=1,4 do overrides['broker_stimm_durability_'..i]=exact(stimm_buffs,{owned_stats={damage_taken_multiplier=true}})end
 -- Spur I-IV: attack speed on connected attacks, Spur I/II swap speed on swap actions, each its own tier of the wearer's own stimm.
 -- stamina_cost_multiplier (Spur II-IV) is not bound: maintainer decision (93), stamina cost is excluded.
 for i=1,4 do
- local rule=exact({'syringe_broker_buff'},{owned_stats={attack_speed=true},connected_strength=true,connected_stat='attack_speed',strength_attack_type='both'})
+ local rule=exact(stimm_buffs,{owned_stats={attack_speed=true},connected_strength=true,connected_stat='attack_speed',strength_attack_type='both'})
  if i<=2 then rule.owned_stats.wield_speed=true;rule.components={{id='attack_speed',stats={attack_speed=true}},{id='swap',connected_strength=false,stats={wield_speed=true}}}end
  overrides['broker_stimm_celerity_'..i]=rule
 end
 -- Kalma I-V: ability cooldown regeneration uptime, each its own tier of the wearer's own stimm. Hypex/Klay: uptime of the 1 s buff their kill proc adds, matched by from_talent.
-for _,x in ipairs({'1','2','3','4','5a'})do overrides['broker_stimm_concentration_'..x]=exact({'syringe_broker_buff'},{owned_stats={combat_ability_resource_regen_modifier=true}})end
+for _,x in ipairs({'1','2','3','4','5a'})do overrides['broker_stimm_concentration_'..x]=exact(stimm_buffs,{owned_stats={combat_ability_resource_regen_modifier=true}})end
 overrides.broker_stimm_concentration_5b=exact({'broker_syringe_melee_cooldown_buff'},{owned_stats={combat_ability_resource_regen_modifier=true}})
 overrides.broker_stimm_concentration_5c=exact({'broker_syringe_ranged_cooldown_buff'},{owned_stats={combat_ability_resource_regen_modifier=true}})
 -- The Sweet Spot: weakspot impact bonus, as cryptic_weakspot_damage.
@@ -863,7 +876,7 @@ for _,id in ipairs({'broker_blitz_flash_grenade_improved','broker_blitz_missile_
 overrides.broker_ability_stimm_field_sub_1=exact({'syringe_broker_buff_stimm_field','syringe_power_boost_buff_stimm_field','syringe_speed_boost_buff_stimm_field','syringe_ability_boost_buff_stimm_field','syringe_heal_corruption_buff_stimm_field'},{window={baseline=0,linger=true}})
 -- Sticky Hands (105): swap speed on swaps; its hipfire/brace recoil and spread are unmeasured. Reflex: reload speed of its own tier of the wearer's own stimm; recoil unmeasured.
 overrides.broker_passive_reduce_swap_time=exact({'broker_passive_reduce_swap_time'},{owned_stats={wield_speed=true}})
-overrides.broker_stimm_celerity_5b=exact({'syringe_broker_buff'},{owned_stats={reload_speed=true}})
+overrides.broker_stimm_celerity_5b=exact(stimm_buffs,{owned_stats={reload_speed=true}})
 -- Battering Strikes (106): its kill stacks' melee hit mass on the finite-cleave reach reducer (41). Battering Momentum (139): its next-attack buff, attack and Impact shares both left out of the reference.
 overrides.broker_passive_melee_cleave_on_melee_kill=exact({'broker_passive_melee_cleave_on_melee_kill_buff'},{owned_stats={max_melee_hit_mass_attack_modifier=true},cleave_bonus=true})
 overrides.broker_passive_cleave_on_cleave=exact({'broker_passive_cleave_on_cleave_buff'},{owned_stats={max_hit_mass_attack_modifier=true,max_hit_mass_impact_modifier=true},cleave_bonus=true})
@@ -1022,10 +1035,10 @@ overrides.veteran_dodging_grants_stamina={status='excluded',reason='Server-only 
 overrides.veteran_replenish_grenades=exact({'veteran_grenade_replenishment'},{owned_stats={},resource='blitz_charge'})
 overrides.veteran_no_ammo_consumption_on_lasweapon_crit=exact({'veteran_no_ammo_consumption_on_lasweapon_crit'},{owned_stats={},ammo_saved='crit'})
 overrides.veteran_combat_ability_extra_charge={status='loadout_context',reason='Overwatch: a fixed extra combat-ability charge and a fixed +33% cooldown; no event to attribute.'}
--- Veteran support (133): Leave No One Behind's static revive and assist speed on the wearer's own successful revives and assists; its movement speed and stun
+-- Veteran support (133): Leave No One Behind's static revive speed on the wearer's own successful revives and assists; the game reads its assist speed nowhere; its movement speed and stun
 -- immunity are unmeasured, and the DR it gives the revived ally is the ally's. Voice of Command (stagger), Only In Death Does Duty End (ally revives) and
 -- Field Improvisation (deployable delivery) wait on inputs, as Loyal Protector (110) and the Medicae skull (78).
-overrides.veteran_movement_speed_towards_downed=exact({'veteran_increased_move_speed_when_moving_towards_disabled_allies'},{owned_stats={revive_speed_modifier=true,assist_speed_modifier=true}})
+overrides.veteran_movement_speed_towards_downed=exact({'veteran_increased_move_speed_when_moving_towards_disabled_allies'},{owned_stats={revive_speed_modifier=true}})
 overrides.veteran_combat_ability_stagger_nearby_enemies={status='deferred',reason='Voice of Command: the shout\'s stagger is crowd control; deferred until the cleave/stagger pass (93). Its toughness restore is out of scope.'}
 overrides.veteran_combat_ability_revive_nearby_allies={status='deferred',reason='Only In Death Does Duty End: the shout revives downed allies in its radius on the server; ally delivery waits on a client-visible source for ally support (as the Medicae skull, 78). Its cost and radius changes are fixed.'}
 overrides.veteran_better_deployables={status='deferred',reason='Field Improvisation: the medi-pack healing speed, toughness and corruption cleanse and the ammo-crate grenades are delivered by the deployable to whoever uses it; waits on a client-visible source for deployable support. The feature that records which Veterans carry it is separate.'}
@@ -1062,6 +1075,10 @@ local arbites_connected={
 }
 for id,spec in pairs(arbites_connected)do
  overrides[id]=exact({spec[1]},{owned_stats={[spec[2]]=true},connected_strength=true,connected_stat=spec[2],strength_attack_type=spec[3]})
+end
+-- movement speed (182) is read on the uptime tick, which a connected binding is left out of
+for _,id in ipairs({'adamant_elite_special_kills_offensive_boost','adamant_pinning_dog_bonus_moving_towards'})do
+ overrides[id].components={{id='damage',stats={damage=true}},{id='movement',stats={movement_speed=true},connected_strength=false}}
 end
 overrides.adamant_crit_chance_on_kill=exact({'adamant_crit_chance_on_kill_effect'},{owned_stats={critical_strike_chance=true},crit_bonus=true})
 overrides.adamant_terminus_warrant_improved_combined=exact({'adamant_terminus_warrant_upgrade_stat_buff'},{owned_stats={melee_attack_speed=true,ranged_attack_speed=true,critical_strike_chance=true},connected_strength=true,components={
@@ -1118,13 +1135,13 @@ overrides.adamant_drone_buff_talent=exact({'adamant_drone_talent_buff'},{transie
  {id='revive_speed',connected_strength=false,stats={revive_speed_modifier=true}},
 }})
 -- Arbites blocks (153), as Unbreakable (118): Retaliatory Force's perfect-block buff (+15% damage and attack speed, 8 s) on connected attacks, and perfect
--- blocks over blocks; its fixed block cost is context. Adamant Will: time with its own buff active, and perfect blocks; stun immunity and blocking all
+-- blocks over blocks; its fixed block cost is context. Adamant Will: time with its own buff or its 3 s linger active, and perfect blocks; stun immunity and blocking all
 -- attacks are keywords with no event of their own.
 overrides.adamant_perfect_block_damage_boost=exact({'adamant_perfect_block_damage_boost_buff'},{owned_stats={damage=true,attack_speed=true},connected_strength=true,strength_attack_type='both',perfect_blocks=true,components={
  {id='damage',connected_stat='damage',stats={damage=true}},
  {id='attack_speed',connected_stat='attack_speed',stats={attack_speed=true}},
 }})
-overrides.adamant_forceful_stun_immune_and_block_all=exact({'adamant_forceful_stun_immune'},{window={baseline=0,uptime=true},perfect_blocks=true})
+overrides.adamant_forceful_stun_immune_and_block_all=exact({'adamant_forceful_stun_immune','adamant_forceful_stun_immune_duration'},{window={baseline=0,uptime=true},perfect_blocks=true})
 -- Arbites impact (154): Concussive as presence of its own count-as-staggered debuff on outgoing hits, whoever applied it (23); the stagger it enables is not
 -- claimed. Break the Line's post-charge buff, as Competitive Urge (135): damage on connected attacks, impact presence; the lunge carrier is not bound.
 -- The Emperor's Fist since 159: first targets of melee attacks from the hit's target index; its state is set in a non-predicted proc.
@@ -1374,11 +1391,11 @@ overrides.psyker_combat_ability_stance=exact({'psyker_overcharge_stance','psyker
 }})
 overrides.psyker_block_costs_warp_charge=exact({'psyker_block_costs_warp_charge'},{owned_stats={warp_charge_block_cost=true}})
 -- Psyker granted (174, maintainer 30 Nov 2026). Kinetic Flayer: its Brain Burst counts as regular Brain Burst uses, by the blitz family (roster blitz_ids).
--- Psykinetic Grip: its three blitz stats on hits of their own blitz (effect rules). Peril generated, passively quelled and vented are events weighted by the Peril
+-- Psykinetic Grip: a fixed +20%, not measured. Peril generated, passively quelled and vented are events weighted by the Peril
 -- moved (attribution_resources.lua): Battle Meditation, Becalming Eruption, By Crack of Bone, Empyric Resolve, Inner Tranquility on Peril generated; Warp Ghost on
 -- passive quelling; Solidity on venting; Reality Anchor on both while overcharged. The quells on kill (Battle Meditation, By Crack of Bone) are server-only procs.
 -- Empowered Psionics: empowered stacks gained and spent, from the synced stack count; Bio-Lodestone: stacks gained.
-overrides.psyker_increased_blitz_damage=exact({'psyker_increased_blitz_damage'},{owned_stats={smite_damage=true,chain_lightning_damage=true,psyker_throwing_knives_damage_multiplier=true}})
+overrides.psyker_increased_blitz_damage={status='loadout_context',reason='A fixed +20% to Blitz damage; not measured (174).'}
 local peril_gain={psyker_chance_to_vent_on_kill='psyker_chance_to_vent_on_kill',psyker_shout_reduces_warp_charge_generation='psyker_shout_warp_generation_reduction',psyker_melee_weaving='psyker_melee_weaving',
  psyker_warp_glass_cannon='psyker_warp_glass_cannon',psyker_reduced_warp_charge_cost_and_venting_speed='psyker_reduced_warp_charge_cost_and_venting_speed'}
 for id,t in pairs(peril_gain)do overrides[id]=exact({t},{owned_stats={warp_charge_amount=true}}) end
@@ -1389,13 +1406,15 @@ local empowered={'psyker_empowered_grenades_passive_visual_buff','psyker_empower
 overrides.psyker_empowered_ability=exact(empowered,{owned_stats={},stack_changes='both'})
 -- Bio-Lodestone (7): only raises the kill chance from 10% to 15% (psyker_buff_templates.lua:2386, talent_settings_psyker.lua:312, :377), so a third of
 -- the chance gains are its. Elite kills always gain with Empowered Psionics' elite-kill talent and do not roll, so with it the share is not told apart.
-overrides.psyker_empowered_grenades_passive_improved=exact(empowered,{owned_stats={},stack_changes='gained',gain_share={chance=.15,base=.1,mixed='psyker_empowered_ability_on_elite_kills'}})
+-- The higher chance is rolled by the template's own on_hit; the 7 Dec 2026 patch took that away, and its share is 0 while the game has none.
+overrides.psyker_empowered_grenades_passive_improved=exact(empowered,{owned_stats={},stack_changes='gained',gain_share={chance=.15,base=.1,template='psyker_empowered_grenades_passive_improved',event='on_hit',mixed='psyker_empowered_ability_on_elite_kills'}})
 -- Psyker last (175): Warp Splitting's cleave lerped on Peril for the finite-cleave reducer (as Against the Odds, 156). Crystalline Will by its own Perils explosion
 -- profile, hits and kills with the elite share (an elite kill spares the corruption); its corruption is out of scope (01). Ethereal Shards is a fixed Assail pierce.
 overrides.psyker_cleave_from_peril=exact({'psyker_cleave_from_peril'},{owned_stats={max_hit_mass_attack_modifier=true},cleave_bonus=true})
 overrides.psyker_alternative_peril_explosion=none({metric='crystalline_will'})
 overrides.psyker_throwing_knives_piercing={status='loadout_context',reason='Ethereal Shards: a fixed extra Assail pierce (psyker_smite_max_hit_mass_attack_modifier and _impact_modifier +0.5); no hit marks which target the extra pierce reached. Assail\'s own hits per throw (172) show its reach.'}
 -- Stagger state is server-only (177). Each binding above is kept as `dormant`; deleting this block restores them.
+-- One with no rule of its own is deferred in the roster, by its stats (effect rules' stagger_state).
 local stagger_server_only='Stagger state is server-only: minion blackboards exist only on the server, so a client\'s damage call passes stagger count, triggered staggers and stagger impact as 0 and the condition reads false online (177).'
 for _,id in ipairs({
  'weapon_trait_bespoke_lasgun_p2_stagger_count_bonus_damage','weapon_trait_bespoke_arc_rifle_p1_stagger_count_bonus_damage','weapon_trait_bespoke_ogryn_heavystubber_p2_stagger_count_bonus_damage','weapon_trait_bespoke_autogun_p3_stagger_count_bonus_damage',
@@ -1413,14 +1432,39 @@ overrides['dauntless_ability_buff_drone_suppression']={status='deferred',reason=
 overrides['dauntless_ability_buff_drone_holy']={status='deferred',reason='Sanctification applied by the Auto-Broadcaster; client-side source of the stacks is not established (180).'}
 overrides['dauntless_ability_buff_drone_brittleness']={status='deferred',reason='Brittleness applied by the Auto-Broadcaster; client-side source of the stacks is not established (180).'}
 overrides['dauntless_ability_whip_focused_attacks']={status='deferred',reason='Whip damage and Stagger profile with Bleed application; no client-side input established (180).'}
+overrides['dauntless_ability_whip_allies']={status='deferred',reason='Attack speed and stamina regeneration go to allies the whip reaches, never the caster; ally delivery is not measured (180).'}
 -- Unshakeable Faith reads the prayer only to find it; the prayer's damage reduction is Shield of Aversion's, so this binds its own buff alone.
-overrides.dauntless_ability_prayer_bubble=exact({'dauntless_ability_prayer_bubble'},{owned_stats={}})
+overrides.dauntless_ability_prayer_bubble=exact({'dauntless_ability_prayer_bubble'},{owned_stats={},server_only='faith'})
+overrides.dauntless_passive_block_unblockables_with_ability_resource={status='loadout_context',reason='My Faith is Unbreakable: a fixed Faith and block cost for unblockable attacks and a fixed cap on the damage of one hit, always on; no event of its own.'}
+-- both give their Faith back in a server_only_proc_buff
+for _,id in ipairs({'dauntless_passive_resist_death','dauntless_passive_unkillable_revive'})do overrides[id]={server_only='faith'}end
 -- Auto-Chastise (181): its sub-nodes share the keystone's buffs, so each keeps only the stat it adds and the keystone all of them.
 -- Toughness on kills and the 20-stack cap with an empty ability slot are not stats, so those two nodes have no figures.
 overrides.dauntless_keystone_auto_chastise_abilities={owned_stats={combat_ability_resource_cost_per_use_modifier=true,grenade_ability_resource_cost_per_use_modifier=true}}
 overrides.dauntless_keystone_auto_chastise_rending={owned_stats={melee_rending_multiplier=true}}
 overrides.dauntless_keystone_auto_chastise_faith_gen={owned_stats={combat_ability_resource_regen_modifier=true}}
-overrides.dauntless_keystone_auto_chastise_damage_taken_faith={owned_stats={damage_taken_percentage_absorbed_by_combat_ability_resource=true}}
+-- the keystone's own buff holds a fixed 25% of the same stat, so this node reads the stack buff alone
+overrides.dauntless_keystone_auto_chastise_damage_taken_faith=exact({'dauntless_keystone_auto_chastise_stack'},{owned_stats={damage_taken_percentage_absorbed_by_combat_ability_resource=true}})
+overrides.dauntless_keystone_auto_chastise_toughness={status='excluded',reason='Pure toughness recovery (181).'}
+overrides.dauntless_keystone_auto_chastise_no_abilities={status='excluded',reason='Raises the stack cap; adds no stat of its own (181).'}
+-- God Emperor's Beacon: two nodes only change what its push applies; the third adds damage against burning enemies, on its own buff and per stack.
+overrides.dauntless_keystone_radiance_burn={status='excluded',reason='Pure Burn application (181).'}
+overrides.dauntless_keystone_radiance_holy={status='excluded',reason='Pure Sanctification application (181).'}
+overrides.dauntless_keystone_radiance_damage_vs_burn_holy={owned_stats={damage_vs_burning=true}}
+-- Sainted Reliquae: a mode's buff has no duration and comes and goes with the mode, so its live state is read. The second buff of each is the empowered mode's.
+overrides.dauntless_keystone_spell_slinger=exact({'dauntless_keystone_spell_slinger_attack_mode','dauntless_keystone_spell_slinger_attack_mode_empower_increase','dauntless_keystone_spell_slinger_defense_mode','dauntless_keystone_spell_slinger_defense_mode_empower_increase'},{owned_stats={power_level_modifier=true,toughness_damage_taken_multiplier=true,stamina_regeneration_modifier=true}})
+overrides.dauntless_keystone_spell_slinger.transient=overrides.dauntless_keystone_spell_slinger.only_templates
+overrides.dauntless_keystone_spell_slinger_improved_attack_mode=exact({'dauntless_keystone_spell_slinger_attack_mode_gives_damage_against_monsters','dauntless_keystone_spell_slinger_defense_mode_gives_monster_damage_reduction'})
+overrides.dauntless_keystone_spell_slinger_improved_attack_mode.transient=overrides.dauntless_keystone_spell_slinger_improved_attack_mode.only_templates
+-- Another Sister in coherency hands out the same buffs; the game marks the wearer's own mode, on or lingering, with a buff only she gets.
+overrides.dauntless_keystone_spell_slinger_tranquility_mode=exact({'dauntless_keystone_spell_slinger_tranquility_mode'});for id,modes in pairs({dauntless_keystone_spell_slinger_tranquility_mode={tranquility={''}},dauntless_keystone_spell_slinger={attack={'','_empower_increase'},defense={'','_empower_increase'}},
+ dauntless_keystone_spell_slinger_improved_attack_mode={attack={'_gives_damage_against_monsters'},defense={'_gives_monster_damage_reduction'}}})do
+ local own={};overrides[id].own_marks=own
+ for mode,buffs in pairs(modes)do local base='dauntless_keystone_spell_slinger_'..mode..'_mode'
+  local marks={[base..'_icon_dummy']=true,[base..'_lingering_display_dummy']=true};for _,suffix in ipairs(buffs)do own[base..suffix]=marks end
+ end
+end
+overrides.dauntless_keystone_spell_slinger.needs_talent={dauntless_keystone_spell_slinger_attack_mode_empower_increase='dauntless_keystone_spell_slinger_empowered_modes',dauntless_keystone_spell_slinger_defense_mode_empower_increase='dauntless_keystone_spell_slinger_empowered_modes'}
 -- Between the Eyes, Hit & Run, Rev it Up, Roaring Advance, Focused Channelling, Telescopic Sight and Bug Out are left out; Falter and Fan the Flames wait.
 for _,id in ipairs({'weapon_trait_bespoke_autogun_p3_suppression_negation_on_weakspot','weapon_trait_bespoke_galvanic_rifle_p1_suppression_negation_on_weakspot','weapon_trait_bespoke_lasgun_p1_suppression_negation_on_weakspot','weapon_trait_bespoke_laspistol_p1_suppression_negation_on_weakspot','weapon_trait_bespoke_needlepistol_p1_suppression_negation_on_weakspot','weapon_trait_bespoke_ogryn_heavystubber_p2_suppression_negation_on_weakspot','weapon_trait_bespoke_autogun_p1_count_as_dodge_vs_ranged_on_close_kill','weapon_trait_bespoke_autogun_p2_count_as_dodge_vs_ranged_on_close_kill','weapon_trait_bespoke_chainsword_p1_movement_speed_on_activated_hit','weapon_trait_bespoke_dual_stubpistols_p1_count_as_dodge_vs_ranged_on_close_kill','weapon_trait_bespoke_lasgun_p3_count_as_dodge_vs_ranged_on_close_kill','weapon_trait_bespoke_shotgun_p1_count_as_dodge_vs_ranged_on_close_kill','weapon_trait_bespoke_shotgun_p2_count_as_dodge_vs_ranged_on_close_kill','weapon_trait_bespoke_chainaxe_p1_movement_speed_on_activation','weapon_trait_bespoke_chainsword_2h_p1_movement_speed_on_activation','weapon_trait_bespoke_chainsword_p1_movement_speed_on_activation','weapon_trait_bespoke_arc_rifle_p1_movement_speed_on_continous_fire','weapon_trait_bespoke_autogun_p2_movement_speed_on_continous_fire','weapon_trait_bespoke_ogryn_heavystubber_p1_movement_speed_on_continous_fire','weapon_trait_bespoke_forcestaff_p1_uninterruptable_while_charging','weapon_trait_bespoke_forcestaff_p2_uninterruptable_while_charging','weapon_trait_bespoke_forcestaff_p3_uninterruptable_while_charging','weapon_trait_bespoke_forcestaff_p4_uninterruptable_while_charging','weapon_trait_bespoke_lasgun_p1_increased_zoom','weapon_trait_bespoke_autogun_p1_improved_sprint_dodge','weapon_trait_bespoke_shotgun_p3_count_as_dodge_vs_ranged_on_close_kill','weapon_trait_bespoke_shotgun_p4_count_as_dodge_vs_ranged_on_close_kill','weapon_trait_bespoke_ogryn_heavystubber_p2_movement_speed_on_continous_fire'})do overrides[id]={status='excluded',reason='Movement, dodge, zoom or channelling effect; nothing attribution measures.'}end
 for _,id in ipairs({'weapon_trait_bespoke_autogun_p3_negate_stagger_reduction_on_weakspot','weapon_trait_bespoke_lasgun_p1_negate_stagger_reduction_on_weakspot','weapon_trait_bespoke_lasgun_p2_negate_stagger_reduction_on_weakspot','weapon_trait_bespoke_powermaul_p1_negate_stagger_reduction_on_weakspot','weapon_trait_bespoke_powermaul_p2_negate_stagger_reduction_on_weakspot','weapon_trait_bespoke_flamer_p1_negate_stagger_reduction_with_primary_on_burning','weapon_trait_bespoke_crossbow_p1_negate_stagger_reduction_on_weakspot','weapon_trait_bespoke_flamer_pistol_p1_negate_stagger_reduction_with_primary_on_burning','weapon_trait_bespoke_maul_2h_p1_negate_stagger_reduction_on_burning'})do overrides[id]={status='deferred',reason='Stagger-reduction negation: waits on the cleave/stagger pass.'}end

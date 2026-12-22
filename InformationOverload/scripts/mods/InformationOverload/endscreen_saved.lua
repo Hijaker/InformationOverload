@@ -3,7 +3,7 @@
 local mod=get_mod("information_overload")
 local base="InformationOverload/scripts/mods/InformationOverload/"
 local X={}
--- one card a match, kept while the match is, and made again when the history or the timing and overkill options change
+-- one card a match, kept while the match is, and made again when the history or the timing option changes
 local made=setmetatable({},{__mode="k"})
 local function dofile(name)return mod:io_dofile(base..name)end
 local Used,Card
@@ -18,7 +18,7 @@ end
 function X.model(tracker,run)
  local o=mod.io_display_options and mod.io_display_options()or {};local basis=o.boss_map_timing and "boss"or "victory"
  local data=tracker.data or {}
- local key=table.concat({basis,tostring(o.includes_overkill==true),tostring(data.run_sequence),tostring(data.history_policy_revision),tostring(data.friend_tracking_revision),tostring(data),tostring(mod.io_times_revision)},"|")
+ local key=table.concat({basis,tostring(data.run_sequence),tostring(data.history_policy_revision),tostring(data.friend_tracking_revision),tostring(data),tostring(mod.io_times_revision)},"|")
  local hit=made[run];if hit and hit.key==key then return hit.M end
  if not Used then Used={Debrief=dofile("endscreen_debrief"),S=dofile("scoreboard"),Team=dofile("team_damage"),Times=dofile("mission_times"),Model=dofile("endscreen_card_model")}end
  local Debrief,S,Team,Times,Model=Used.Debrief,Used.S,Used.Team,Used.Times,Used.Model
@@ -28,13 +28,14 @@ function X.model(tracker,run)
  local D=Debrief.model(past,run,run,basis)
  local team,party=Team.from_run(run),run.party_records
  local counts=type(tracker.incident_counts)=="function"and tracker.incident_counts(run)or {}
- local sb=S.model({m=run,tracker=past,team=team,party=party,basis=basis,overkill=o.includes_overkill==true,cache={},final=true,exclude=run.id,backend=backend,saved=true},S.deps(mod,function()return counts end))
- local M=Model.model(past,{m=run},run,D,sb and sb.squad or {},team,party,secs,counts)
+ local sb=S.model({m=run,tracker=past,team=team,party=party,basis=basis,cache={},final=true,exclude=run.id,backend=backend,saved=true},S.deps(mod,function()return counts end))
+ local M=Model.model(past,{m=run},run,D,sb and sb.squad or {},team,party,secs or Times.card_length(run),counts,secs==nil)
  M.no_portrait=true
  made[run]={key=key,M=M};return M
 end
 -- Boss Damage's average reads one match file a call, so the page asks to be drawn again while this gives false
 function X.boss_step(M)return (Used.Model.boss_average(M,1))end
+function X.icons_redraw(view)Used.Model.icons_redraw(view)end
 -- the card laid out for the operative picked, Minute By Minute and the average it is set against as Settings has them; and its ground and edge without the end screen's bar words
 function X.layout(M,sel,measure)
  Card=Card or dofile("endscreen_card")

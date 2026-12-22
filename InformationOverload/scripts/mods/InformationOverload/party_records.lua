@@ -52,6 +52,8 @@ end
 local function peak(bucket,key,n,e)
  if not bucket[key]or n>bucket[key].value then bucket[key]={value=n,weapon=e.weapon,enemy=e.enemy,armour=e.armour,category=e.category,hits=e.hits,targets=e.targets,group_basis=e.group_basis}end
 end
+-- a cleave is two or more enemies: a swing at one was saved as one before, and counts as none
+function P.lone(key,e)return key=="melee_cleave"and type(e)=="table"and e.targets==1 end
 -- each operative's biggest hits; their best on every enemy, armour and weapon is not kept, as nothing shows it
 local function record(p,key,n,e)peak(p.best,key,n,e)end
 function P.hit(s,e)
@@ -60,7 +62,18 @@ function P.hit(s,e)
  if e.category~="melee"and e.category~="ranged"and e.category~="explosion"then return end
 
  -- an explosion is its own biggest hit, not a single-target one
- if e.category=="explosion"then record(p,"explosive_single_hit",e.damage,e)else record(p,"single_hit",e.damage,e)end
+ if e.category=="explosion"then record(p,"explosive_single_hit",e.damage,e)else
+  -- one attack can report an enemy more than once, as a shotgun shell does for each body part it struck: its hit is them all. shot is the
+  -- player's own attack, or a teammate's swing of a blade that saws; a teammate's shell is known by its reports coming at one moment
+  local n,shot=e.damage,e.shot or e.shell and e.clock
+  if shot and e.target then
+   s.shots=s.shots or {};local g=s.shots[e.actor]
+   if not g then g={by=setmetatable({},{__mode="k"})};s.shots[e.actor]=g end
+   if g.shot~=shot or g.weapon~=e.weapon then g.shot=shot;g.weapon=e.weapon;for k in pairs(g.by)do g.by[k]=nil end end
+   n=n+(g.by[e.target]or 0);g.by[e.target]=n
+  end
+  record(p,"single_hit",n,e)
+ end
  if e.category=="melee"then
 
   if not e.group then return end
@@ -69,7 +82,11 @@ function P.hit(s,e)
   if e.clock and g.first_clock and e.clock-g.first_clock>.4 then return end
 
   g.total=g.total+e.damage;g.hits=g.hits+1;if e.target and not g.seen[e.target]then g.targets=g.targets+1;g.seen[e.target]=true end
-  if e.enemy then g.names[e.enemy]=true end;local names={};for name in pairs(g.names)do names[#names+1]=name end;table.sort(names)
+  if e.enemy then g.names[e.enemy]=true end
+  if g.targets<2 then return end
+  -- the swing's enemies are joined only when it takes the record
+  local kept=p.best.melee_cleave;if P.lone("melee_cleave",kept)then kept=nil;p.best.melee_cleave=nil end;if kept and not (g.total>kept.value)then return end
+  local names={};for name in pairs(g.names)do names[#names+1]=name end;table.sort(names)
   local item={weapon=e.weapon,category="melee",enemy=table.concat(names,", "),hits=g.hits,targets=g.targets,group_basis="replicated_action"}
   peak(p.best,"melee_cleave",g.total,item)
  end
@@ -85,7 +102,7 @@ function P.export(s)
  for id,p in pairs(data.members or {})do if p.enemy_kills then counts.members[id]={personal=p.personal,class=p.class,enemy_kills=p.enemy_kills};p.enemy_kills=nil end end
  return data,counts
 end
-local function maxima(a,b)for key,e in pairs(b or {})do if not a[key]or e.value>a[key].value then a[key]=copy(e)end end end
+local function maxima(a,b)for key,e in pairs(b or {})do local lone,was=P.lone(key,e),P.lone(key,a[key]);if not a[key]or was and not lone or lone==was and e.value>a[key].value then a[key]=copy(e)end end end
 function P.merge(a,b)
  local result=copy(a or {version=2,fixed_roles=true,members={}})
  for _,p in pairs(result.members or {})do if p.rows or p.by_enemy then p.enemy_kills=P.kills(p,a);p.rows,p.by_enemy=nil,nil end end;result.enemies=nil

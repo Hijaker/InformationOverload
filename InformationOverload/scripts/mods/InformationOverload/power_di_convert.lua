@@ -1,7 +1,7 @@
 -- A finished Power DI mission as an I/O match. Power DI keeps the game's own reports (attack results, spawns, player states, interactions),
 -- so they go through I/O's own reducers in the order Power DI stored them: the squad tally, party kills, kill credit, downs and pickups.
 -- What Power DI never saw (attack grouping, hit zones, the server's clear time, account ids) is left out; a win's clear time is only estimated.
--- It never saw a captain's weapon either, so a captain stays out of the boss kills, as live I/O leaves out one whose weapon it cannot read,
+-- It never saw a captain's weapon either, so one is a plain Captain,
 -- and it kept no melee dodge, so dodges are left unset and the Support page shows a dash.
 local mod=get_mod("information_overload")
 local base="InformationOverload/scripts/mods/InformationOverload/"
@@ -12,6 +12,7 @@ local Catalog=mod:io_dofile(base.."enemy_catalog")
 local Times=mod:io_dofile(base.."mission_times")
 local BossIdentity=mod:io_dofile(base.."boss_identity")
 local Names=mod:io_dofile(base.."import_names")
+local Blitz,Executions=mod:io_dofile(base.."blitz_sources"),mod:io_dofile(base.."hyper_critical")
 local Records=mod:io_dofile(base.."records")
 local Convert={}
 
@@ -44,26 +45,39 @@ end
 local DOT={bleeding="Bleed",burning="Burn",phosphor_burning="Burn",warpfire="Soulblaze",toxin_variant_1="Toxin",toxin_variant_2="Toxin",toxin_variant_3="Toxin",dauntless_holy_damage="Sanctification"}
 local STATE_EVENT={knocked_down="knocked_down",pounced="dog_pounced",netted="trapper_netted",mutant_charged="mutant_charged",dead="died",hogtied="died"}
 local INCIDENT={knocked_down="downs",dog_pounced="pounces",trapper_netted="nets",mutant_charged="mutant_charges",died="deaths",pickup="pickups",suicides="suicides",murders="murders"}
-local STANDING={walking=true,jumping=true,dodging=true,sliding=true,sprinting=true,idle=true}
 local UP={walking=true,jumping=true,falling=true,dodging=true,sliding=true,sprinting=true,idle=true}
 local DOWNED={knocked_down=true,dead=true,hogtied=true}
 local BLAST={barrel_explosion=true,barrel_explosion_close=true,fire_barrel_explosion=true,fire_barrel_explosion_close=true,
  poxwalker_explosion=true,poxwalker_explosion_close=true,poxwalker_explosion_mild=true,poxwalker_explosion_close_mild=true}
 local BARREL={barrel_explosion=true,barrel_explosion_close=true,fire_barrel_explosion=true,fire_barrel_explosion_close=true,liquid_area_fire_burning_barrel=true}
-local UNOWNED={grenadier_liquid_fire_burning="fire",renegade_flamer_liquid_fire_burning="fire",cultist_flamer_liquid_fire_burning="fire",liquid_area_fire_burning="fire",
- burning="fire",horde_flame_impact="fire",flamer_implosion="fire",cultist_grenadier_gas="gas",toxic_gas="gas",toxic_gas_mutator="gas",
- toxin_variant_3="renegade_wizard",renegade_wizard_z_catapult="renegade_wizard",netted_tick="renegade_netgunner"}
-local HAZARD={fire={enemy="fire",label="Fire"},gas={enemy="toxic_gas",label="Toxic Gas"}}
+local Hazards=mod:io_dofile(base.."hazard_sources")
+local HAZARD={fire={enemy="fire",label="Fire"},gas={enemy="toxic_gas",label="Toxic Gas"},lightning={enemy="lightning",label="Lightning"}}
 local SAVES={revive="revives",pull_up="saves",remove_net="saves",rescue="saves"}
 local CAPTAINS=BossIdentity.captains
 -- the enemies that pin a player and the state each puts them in, from the game's behaviour trees; a net is no pin a kill saves from
-local PINNER={chaos_hound="pounced",chaos_hound_mutator="pounced",chaos_armored_hound="pounced",cultist_mutant="mutant_charged",chaos_spawn="grabbed",
+local PINNER={chaos_hound="pounced",chaos_hound_mutator="pounced",chaos_armored_hound="pounced",cultist_mutant="mutant_charged",cultist_mutant_mutator="mutant_charged",chaos_spawn="grabbed",
  chaos_beast_of_nurgle="consumed",chaos_daemonhost="warp_grabbed",chaos_daemonhost_torment="warp_grabbed",chaos_mutator_daemonhost="warp_grabbed"}
 local PINNED={pounced=true,mutant_charged=true,grabbed=true,consumed=true,warp_grabbed=true}
+-- the enemies that hold a player, an assist when someone goes down or dies in their grip
+local HOLDERS={pounced="chaos_hound",netted="renegade_netgunner",mutant_charged="cultist_mutant"}
+local function daemonhost(name)return type(name)=="string"and name:find("daemonhost",1,true)~=nil end
 local function group_of(b)return Catalog.group(b)end
 local function kind_of(b)local g=Catalog.group(b);return g=="normal"and "horde"or g end
 local function ms(t)return type(t)=="number"and math.floor(t*1000+.5)or nil end
 local function list(v)return type(v)=="table"and v or {}end
+-- the classes with a blitz whose uses are not its charges spent: a Psyker's Brain Burst and Smite spend none and a Hive Scum's launcher spends
+-- them by the shot, so theirs is counted only where the talents name one that spends a charge a use. A Sister's Acts of Faith, in either slot,
+-- spend one shared pool and no charges, so neither her blitzes nor her abilities can be counted
+local BY_CHARGE={dauntless={},psyker={psyker_grenade_throwing_knives=true},broker={broker_blitz_flash_grenade=true,broker_blitz_flash_grenade_improved=true,broker_blitz_tox_grenade=true}}
+local NOT_BY_CHARGE={psyker_grenade_chain_lightning=true,broker_blitz_missile_launcher=true}
+local function blitz_by_charge(class,talents,captured)
+ local list_=BY_CHARGE[class];if not list_ then return true end
+ local found=false
+ local function see(id)if NOT_BY_CHARGE[id]then found=nil elseif found==false and list_[id]then found=true end end
+ for id,v in pairs(list(talents))do if type(v)=="table"then v=v.tier end;if v and v~=0 then see(id)end end
+ for _,t in ipairs(list(captured))do see(t.id)end
+ return found==true
+end
 -- a profile's class, from the archetype table or its name
 local function arch(a)return type(a)=="table"and type(a.name)=="string"and a.name or type(a)=="string"and a or nil end
 -- a datasource's rows in order, one that is no table skipped, so a malformed row costs itself and not the mission
@@ -105,7 +119,7 @@ local function loadout(profile,Loadouts)
  return out
 end
 
--- opts: patch_fallback, the patch for a mission whose game version is unreadable; danger, the challenge and resistance Power DI's list holds
+-- opts: patch_group, a function giving the patch group a game version goes under, nil where the player has none for it; patch_fallback, the patch for a mission whose game version is unreadable; danger, the challenge and resistance Power DI's list holds
 -- for the session; pause, called every thousand rows, outside any pcall
 function Convert.run(data,opts,pause)
  opts=opts or {}
@@ -154,12 +168,13 @@ function Convert.run(data,opts,pause)
  -- a save whose mission_data never arrived takes the pair from Power DI's list, which keeps the same session's info
  local listed=type(opts.danger)=="table"and opts.danger or {}
  local challenge=tonumber(md.challenge)or tonumber(listed.challenge)or tonumber(info.difficulty)
+ local function monster(name)local b=Breeds[name];return name~="chaos_mutator_daemonhost"and (BossIdentity.monsters[name]or type(b)=="table"and type(b.tags)=="table"and b.tags.monster)and true or false end
  local strongest={}
  for _,s in pairs(spawns)do step()
-  if type(s)=="table"and s.unit_template_name=="minion"and BossIdentity.monsters[s.unit_name]and type(s.max_health)=="number"and s.max_health>(strongest[s.unit_name]or 0)then strongest[s.unit_name]=s.max_health end
+  if type(s)=="table"and s.unit_template_name=="minion"and monster(s.unit_name)and type(s.max_health)=="number"and s.max_health>(strongest[s.unit_name]or 0)then strongest[s.unit_name]=s.max_health end
  end
  local function weakened(s,b)
-  if not (s and b and BossIdentity.monsters[b.name])or b.ignore_weakened_boss_name or type(s.max_health)~="number"then return false end
+  if not (s and b and monster(b.name))or b.ignore_weakened_boss_name or type(s.max_health)~="number"then return false end
   local steps=type(health)=="table"and health[b.name];local full=type(steps)=="table"and challenge and steps[math.min(#steps,math.max(1,challenge))]
   return s.max_health<.7*math.max(type(full)=="number"and full or 0,strongest[b.name]or 0)
  end
@@ -196,7 +211,9 @@ function Convert.run(data,opts,pause)
   if key:find("^havoc%-")then havoc=true end
  end end
  local difficulty=havoc and (rank or "havoc-rank-unverified")or danger_name(challenge,tonumber(md.resistance)or tonumber(listed.resistance))or tostring(info.difficulty or "unknown-difficulty")
- local patch=type(info.game_version)=="string"and info.game_version:match("^(%d+%.%d+%.%d+)")or opts.patch_fallback
+ -- the match goes under the patch group the player's own matches of that game version went under, where opts.patch_group knows one
+ local game_version=type(info.game_version)=="string"and info.game_version:match("^(%d+%.%d+%.%d+)")or nil
+ local patch=game_version and (type(opts.patch_group)=="function"and opts.patch_group(game_version)or game_version)or opts.patch_fallback
  if type(patch)~="string"then return nil,"no patch"end
  local mods,maelstrom=modifiers(chosen)
 
@@ -225,9 +242,9 @@ function Convert.run(data,opts,pause)
  if not own_loadout.melee_template and own_loadout.ranged_template then context.category="ranged"end
  step()
 
- local run={started_at=started_at,victory=victory,full=full,resumed=rejoined or nil,segments=rejoined and #away+1 or nil,
+ local run={started_at=started_at,started_unix=math.floor(info.start_time),victory=victory,full=full,resumed=rejoined or nil,segments=rejoined and #away+1 or nil,
   run_kind=rejoined and "rejoined"or full and "full"or (havoc and "partial_unknown"or "late_join"),
-  imported={from="power_di",session=info.session_id,version=info.power_di_version},
+  imported={from="power_di",session=info.session_id,version=info.power_di_version},game_version=game_version,
   kills=0,exploded=false,failed={},players_left=0,context=context,
   incidents={personal={},team={},members={}}}
  if from_start then run.timing_origin=INTRO end
@@ -247,14 +264,14 @@ function Convert.run(data,opts,pause)
  local party=Party.new();for id,p in pairs(context.operative_roster)do Party.register(party,id,p.class,p.personal)end
  local seeded,credited,last_attack,boss_credit={},{},{},{}
  local damage={dot_version=1}
- local function add_damage(group,armour,amount,budget)
+ local function add_damage(group,armour,amount,budget,tick)
   for _,key in ipairs({"all",armour})do local s=group[key]or {total=0,useful=0,overkill=0,hits=0};group[key]=s
-   s.total=s.total+amount;s.hits=s.hits+1
+   s.total=s.total+amount;if not tick then s.hits=s.hits+1 end
    if type(budget)=="number"and budget>0 then local u=math.min(amount,budget);s.useful=s.useful+u;s.overkill=s.overkill+amount-u end end
  end
  local boss_kills,boss_operatives,boss_blow={},{},{}
  local function boss_id(b,profile)
-  if CAPTAINS[b.name]then return nil end
+  if CAPTAINS[b.name]then return "captain"end
   return (BossIdentity.hexbound(b.name,profile))or b.name
  end
  local function boss_label(id)
@@ -265,14 +282,61 @@ function Convert.run(data,opts,pause)
   local e=boss_kills[id]or {label=boss_label(id),count=0};boss_kills[id]=e;e.personal=(e.personal or 0)+1
   if weak then e.personal_weakened=(e.personal_weakened or 0)+1 end
  end
+ -- the server leaves the enemy out of some killing reports: one is settled, as live I/O settles it, on an enemy that died with the same
+ -- profile in the second before and has no report of its own. An enemy whose killing report named it waits for nothing
+ local named,deaths={},{}
+ -- a hit on the Karnak Twins is reported as the kill whenever it is past the health they have left, though the cap on one hit can leave them
+ -- standing: the kill is the report by which the squad's capped damage had taken all their health, or, where that never adds up, the last,
+ -- and then only of a Twin whose death was seen or that nothing hurt after it. blows[unit] is that report, or false
+ local blows,taken={},{}
+ for _,e in rows(ds.AttackReportManager)do step();local u=e.attacked_unit_uuid;if e.attack_result=="died"and u~=nil and not named[u]then named[u]=true end
+  local s,b=enemy(u);local cap=s and b and b.clamp_health_percent_damage
+  if cap and taken[u]~=true then local most,amount=s.max_health,e.damage;local died=e.attack_result=="died"
+   if e.attack_result~="toughness_absorbed"and type(most)=="number"and type(amount)=="number"and amount==amount and amount>0 then taken[u]=(taken[u]or 0)+math.min(amount,most*cap)
+    blows[u]=died and e or false;if died and taken[u]>=most-.5 then taken[u]=true end end
+  end
+ end
+ if next(blows)then local last={}
+  for _,e in rows(ds.MinionDeathManager)do step();if e.unit_uuid~=nil and blows[e.unit_uuid]==false then last[e.unit_uuid]=true end end
+  if next(last)then for _,e in rows(ds.AttackReportManager)do step();if e.attack_result=="died"and last[e.attacked_unit_uuid]then blows[e.attacked_unit_uuid]=e end end end
+ end
+ do local seen={}
+  for _,e in rows(ds.MinionDeathManager)do step()
+   local u=e.unit_uuid;local s,b=enemy(u)
+   if s and b and not seen[u]and type(e.time)=="number"then seen[u]=true
+    local profile=not named[u]and e.damage_profile_name or nil
+    if profile~=nil then local by=deaths[profile]or {};deaths[profile]=by;local sec=math.floor(e.time);by[sec]=by[sec]or {}
+     by[sec][#by[sec]+1]={unit=u,at=e.time,s=s,b=b} end
+   end
+  end
+ end
+ -- the enemy with the most health left that the damage could have taken, else the one with the least; none where a boss is one of several
+ local function settle(profile,amount,t)
+  local by=profile~=nil and type(t)=="number"and deaths[profile];if not by then return nil end
+  local fit,over={n=0},{n=0}
+  for sec=math.floor(t)-1,math.floor(t)do for _,d in ipairs(by[sec]or {})do
+   if not d.used and d.at<=t and t-d.at<=1 then
+    local hp=not d.b.clamp_health_percent_damage and (team.health[d.unit]or d.s.max_health);hp=type(hp)=="number"and hp or 0
+    local g=hp<=amount+.5 and fit or over;g.n=g.n+1;g.boss=g.boss or kind_of(d.b)=="boss"
+    if not g.pick or g==fit and hp>g.hp or g==over and hp<g.hp then g.pick,g.hp=d,hp end
+   end
+  end end
+  local g=fit.pick and fit or over
+  if not g.pick or g.boss and g.n>1 then return nil end
+  g.pick.used=true;return g.pick.unit
+ end
+ local asked={}
  for _,e in rows(ds.AttackReportManager)do step()
   local target,attacker=e.attacked_unit_uuid,e.attacking_unit_uuid
   local result,amount,attack,profile=e.attack_result,e.damage,e.attack_type,e.damage_profile_name
   local at=ms(e.time)
+  local settled=target==nil and result=="died"and type(amount)=="number"and amount>0 and amount<math.huge and settle(profile,amount,e.time)or nil
+  target=settled or target
   local _,ab=enemy(attacker)
   if ab and (attack=="melee"or attack=="ranged")and kind_of(ab)~="boss"then last_attack[attacker]=attack end
   local s,b,unknown=enemy(target)
   local unit=s and target or nil
+  if result=="died"and unit and not settled and blows[unit]~=nil and blows[unit]~=e then result="damaged"end
   local id,class,personal=member(attacker)
   local group,sort_kind,fixed_kind,subgroup;if result=="died"and b then group=group_of(b);sort_kind,fixed_kind,subgroup=Grouping.kill_kinds(b.name,group,b.ranged,last_attack[unit])end
   -- the player's own kill credit: every kill reported, damage or not, once a target
@@ -289,6 +353,14 @@ function Convert.run(data,opts,pause)
    if b and result=="toughness_absorbed"then armour="void_shield"end
    if unit and not seeded[unit]then seeded[unit]=true;Team.seed(team,unit,nil,s.max_health)end
    local category=DOT[profile]or attack or "unknown"
+   -- a grenade's fire pool is its thrower's blitz, counted where the grenade's blast is, as live; without the talent it is a fire trap's
+   local pool=attack==nil and id and Blitz.pools[profile];pool=pool and list(profiles[attacker].talents)[pool.talent]~=nil
+   if pool then category="explosion"end
+   -- an execution is reported as a hit for all the enemy's health: a kill, and nobody's biggest hit or weapon damage, as live
+   asked.name,asked.profile,asked.category=profile,profile,category
+   local executed=e.attack_result=="died"and (profile=="killing_blow"or Executions.signature(asked,"died",attack,e.is_critical_strike))
+   -- a Brain Burst picks its own hit zone: it is no weakspot hit and no critical hit
+   local aimed=unit~=nil and Blitz.profiles[profile]~="brain_burst"
    local kind=b and kind_of(b)
    if id then
     if result=="died"then
@@ -299,20 +371,27 @@ function Convert.run(data,opts,pause)
        enemy=b.name,label=label(b.name),group=group,subgroup=subgroup})and not personal then Team.kill(team,id,at)end
      end
     end
-    Party.hit(party,{actor=id,class=class,personal=personal,target=unit,damage=amount,category=category,armour=armour,enemy=b and label(b.name)or "Unknown Enemy"})
+    if not executed then Party.hit(party,{actor=id,class=class,personal=personal,target=unit,damage=amount,category=pool and "pool"or Team.category(asked)=="companion"and "companion"or category,armour=armour,enemy=b and label(b.name)or "Unknown Enemy"})end
    end
    local r=Team.hit(team,{target=unit,actor=id,class=class,personal=personal,boss=kind=="boss",kind=kind,profile=profile or "unknown",
     enemy=b and label(b.name)or "Unknown Enemy",armour=armour,category=category,damage=amount,result=result,maximum=s and s.max_health,
-    weakspot=unit~=nil and e.hit_weakspot==true,critical=unit~=nil and e.is_critical_strike==true,at=at})
+    weakspot=aimed and e.hit_weakspot==true,critical=aimed and e.is_critical_strike==true,at=at,health_cap=b and b.clamp_health_percent_damage})
    -- the player's own hits as their weapon tally keeps them, reported damage against the health the squad tally had left
-   if personal and armour~="void_shield"then
-    local budget=r and r.health_before
+   if personal and not executed and armour~="void_shield"then
+    -- the player's own weapon figures still read a settled kill as a report with no enemy, as live
+    local budget=not settled and r and r.health_before
+    if settled then armour="unknown"end
     local dot=DOT[profile];local groups={"total",dot and "dot"or attack=="melee"and "melee"or "ranged"}
     if dot then groups[#groups+1]="dot_"..dot:lower()end
     for _,g in ipairs(groups)do damage[g]=damage[g]or {};add_damage(damage[g],armour,amount,budget)end
-    if not dot and (attack=="melee"or attack=="ranged")then
-     damage.weapons=damage.weapons or {};local w=damage.weapons[attack]or {};damage.weapons[attack]=w;w.unknown=w.unknown or {}
-     add_damage(w.unknown,armour,amount,budget)
+    -- Brain Burst and Smite go under their own names, any other blitz under no weapon, and held lightning's ticks are no hits, as live
+    local blitz=Blitz.profiles[profile];local own=(profile=="psyker_smite_kill"or blitz=="smite")and blitz
+    if own or not dot and (attack=="melee"or attack=="ranged")then
+     damage.weapons=damage.weapons or {}
+     if own or not blitz then local slot,mode=own or attack,own and "regular"or "unknown"
+      local w=damage.weapons[slot]or {};damage.weapons[slot]=w;w[mode]=w[mode]or {}
+      add_damage(w[mode],armour,amount,budget,Blitz.ticks[profile])
+     end
     end
    end
   end
@@ -358,8 +437,8 @@ function Convert.run(data,opts,pause)
  for i,e in rows(ds.MinionDeathManager)do step();if type(e.time)=="number"and pinner(e.unit_uuid)then events[#events+1]={e.time,3,i,e}end end
  table.sort(events,function(a,b)if a[1]~=b[1]then return a[1]<b[1]end;if a[2]~=b[2]then return a[2]<b[2]end;return a[3]<b[3]end)
  local stats=run.incidents
- local states,transitions,sources,env,fatal_hits,helpers,picked={},{},{},{},{},{},{}
- local lethality,active={},{}
+ local states,transitions,sources,env,fatal_hits,helpers,picked,assumed,was_down={},{},{},{},{},{},{},{},{}
+ local lethality,active,warp_grabs,pins={},{},{},{}
  local ff_pairs,pickup_pairs,pickup_states,support={},{},{},{}
  local clock=0
  local function incident(event,personal,id,class)
@@ -386,19 +465,37 @@ function Convert.run(data,opts,pause)
   local en=env[id];if en and (en.counted or en.deadline>=clock)then en.counted=true;out[#out+1]={enemy=en.enemy,label=en.label,group="environment"}end
   if #out==0 then out={{enemy="unknown_cause",label="Unknown Cause",group="unknown"}}end
   lethality_state(id,class,personal,state or "knocked_down",out,false,ms(clock))
+  -- a Daemonhost that downed, killed or Warp Grabbed them takes it alone; an enemy holding them as they went is an assist
+  local e=lethality[active[id]]
+  local sole=state=="dead"and warp_grabs[id]or daemonhost(out[1].enemy)and out[1].enemy
+  if sole then e.sources={{enemy=sole,label=label(sole),group="boss"}};e.assists=nil;return end
+  local held=transitions[id];local holder=held and clock-held.at<=2 and HOLDERS[held.previous]and (held.holder or HOLDERS[held.previous])
+  if not holder then return end
+  local name=label(holder)
+  for _,x in ipairs(e.sources)do if x.enemy==holder or x.label==name then return end end
+  for _,x in ipairs(e.assists or {})do if x.enemy==holder then return end end
+  e.assists=e.assists or {};e.assists[#e.assists+1]={enemy=holder,label=name,group="special"}
+ end
+ -- the kind of enemy seen hitting them as it held them, nil where none or two kinds were
+ local function holder_of(id,state)
+  local p=pins[id];if not (p and p.state==state)then return nil end
+  local kind;for unit in pairs(p.units)do local n=spawns[unit].unit_name;if kind and kind~=n then return nil end;kind=n end;return kind
  end
  local function just_down(id)
   local t,st=transitions[id],states[id]
   return t and clock-t.at<=.25 and t.previous~="dead"and (st=="knocked_down"or st=="dead")and st or nil
  end
+ local blitz_unknown,faith={},{}
+ for u,p in pairs(profiles)do local id,class=member(u);if id then local l=context.operative_loadouts[id]
+  if not blitz_by_charge(class,p.talents,l and l.talents)then blitz_unknown[id]=true end;if class=="dauntless"then faith[id]=true end end end
  local function supporter(id)
-  local r=support[id];if not r then r={revives=0,saves=0,blocked=0,coherency=0,tracked=0,blitzes=0,abilities=0};support[id]=r end
+  local r=support[id];if not r then r={revives=0,saves=0,blocked=0,coherency=0,tracked=0,blitzes=not blitz_unknown[id]and 0 or nil,abilities=not faith[id]and 0 or nil};support[id]=r end
   return r
  end
- local function bump(u,field)local id=member(u);if id then local r=supporter(id);r[field]=r[field]+1 end end
+ local function bump(u,field)local id=member(u);if id then local r=supporter(id);if r[field]then r[field]=r[field]+1 end end end
  -- a kill of the enemy pinning a teammate, while it pins or just after, is a save for the killer, as live I/O counts it. The enemy is the one
  -- of the pinning kind seen hitting that teammate as the pin began or during it, or any of that kind where none was seen.
- local pins,hits,saved,fallen,blind={},{},{},{},{}
+ local hits,saved,fallen,blind={},{},{},{}
  local function pin_of(unit)
   local state=pinner(unit);if not state or saved[unit]then return end
   local guess,gid
@@ -415,10 +512,13 @@ function Convert.run(data,opts,pause)
   p.done=true;saved[unit]=true
   if attacker and member(attacker)~=vid then bump(attacker,"saves")end
  end
- -- a blast a player set off that downs or kills: their own is a suicide, a teammate's that kills is a murder
+ -- a blast a player set off whose own hit downs or kills, seen within a second of it: their own is a suicide, a teammate's that kills is a
+ -- murder, however long the bleed-out takes
  local blasts={}
  local function blast_outcome(victim,state)
-  local b=blasts[victim];if not b or b.counted or b.deadline<clock then return end
+  local b=blasts[victim];if not b or b.counted or not b.caused and b.deadline<clock then return end
+  if b.fatal and DOWNED[state]and clock-b.at<=1 then b.caused=true end
+  if not b.caused then return end
   local outcome=b.self and DOWNED[state]and "suicides"or not b.self and (state=="dead"or state=="hogtied")and "murders"
   if not outcome then return end
   b.counted=true;incident(outcome,b.personal,not b.personal and b.id or nil,b.class)
@@ -439,15 +539,23 @@ function Convert.run(data,opts,pause)
     local landed=result=="toughness_absorbed"or result=="toughness_absorbed_melee"or result=="toughness_broken"
     local fall=name:find("fall",1,true)or name:find("kill_volume",1,true)or name=="default"and not id and fatal
     if result=="blocked"then bump(e.attacked_unit_uuid,"blocked")end
+    -- a death in mid-air taken for a fall, until the killing hit's report comes a moment later
+    if fatal and not fall then fatal_hits[victim]=clock
+     local a=assumed[victim];assumed[victim]=nil
+     if a and clock-a.at<=.25 and env[victim]==a.source then env[victim]=nil;local e=active[victim]and lethality[active[victim]]
+      if e then for i=#e.sources,1,-1 do if e.sources[i].enemy=="falls"then table.remove(e.sources,i)end end;if #e.sources==0 then e.sources[1]={enemy="unknown_cause",label="Unknown Cause",group="unknown"}end end
+     end
+    elseif fall then assumed[victim]=nil end
     if b and (type(amount)=="number"and amount>0 or fatal or landed)then
      if fatal then fatal_hits[victim]=clock end
+     if daemonhost(b.name)and name=="daemonhost_grab"then warp_grabs[victim]=b.name end
      local previous=sources[victim]
      if not (previous and previous.counted)then
-      if CAPTAINS[b.name]then sources[victim]=nil
-      else
-       local group=group_of(b);local saved={enemy=b.name,label=label(b.name),group=group,horde_type=b.ranged and "ranged"or "melee",deadline=clock+10}
+      do
+       local who=CAPTAINS[b.name]and "captain"or b.name
+       local group=group_of(b);local saved={enemy=who,label=label(who),group=group,horde_type=b.ranged and "ranged"or "melee",deadline=clock+10}
        if group~="boss"and group~="elite"then saved.attack_type=(e.attack_type=="melee"or e.attack_type=="ranged")and e.attack_type or nil end
-       saved.subgroup=Grouping.classify(b.name,group,b.ranged,saved.attack_type)
+       saved.subgroup=Grouping.classify(who,group,b.ranged,saved.attack_type)
        saved.attack_inferred=group=="normal"and (b.name=="cultist_assault"or b.name=="renegade_assault"or b.name=="renegade_rifleman")and not saved.attack_type or nil
        sources[victim]=saved
       end
@@ -456,13 +564,13 @@ function Convert.run(data,opts,pause)
      sources[victim]=id and id~=victim and not BLAST[name]and not BARREL[name]and {enemy="teammate",label="Teammate",group="environment",deadline=clock+10}or nil
     end
     if BARREL[name]then env[victim]={enemy="barrels",label="Barrels",deadline=clock+10}end
-    local from=not b and not id and UNOWNED[name]
+    local from=not b and not id and Hazards.source(name)
     if from and HAZARD[from]and (fatal or (landed or type(amount)=="number"and amount>0)and just_down(victim))then env[victim]={enemy=HAZARD[from].enemy,label=HAZARD[from].label,deadline=clock+2}
     elseif from and not HAZARD[from]and (fatal or landed or type(amount)=="number"and amount>0)then local previous=sources[victim]
      if not (previous and previous.counted)then local group=from=="renegade_wizard"and "boss"or "special"
       sources[victim]={enemy=from,label=label(from),group=group,subgroup=Grouping.classify(from,group,from=="renegade_netgunner",nil),deadline=clock+10}end
     end
-    if (name:find("kill_volume",1,true)or name:find("damage_volume_instakill",1,true)or name:find("fall",1,true))and not b and not (env[victim]and env[victim].deadline>=clock)then env[victim]={enemy="falls",label="Falls",deadline=clock+10}end
+    if (name:find("kill_volume",1,true)or name:find("damage_volume_instakill",1,true)or name:find("fall",1,true))and not b and (fatal or just_down(victim))and not (env[victim]and env[victim].deadline>=clock)then env[victim]={enemy="falls",label="Falls",deadline=clock+10}end
     if name:find("poxwalker_explosion",1,true)and not (sources[victim]and sources[victim].counted)then sources[victim]={enemy="chaos_poxwalker_bomber",label=label("chaos_poxwalker_bomber"),group="special",deadline=clock+10}end
     local _,vclass,vpersonal=member(e.attacked_unit_uuid)
     -- the hit that downs arrives a moment after the down; a cause that soon names a down still unknown
@@ -480,9 +588,9 @@ function Convert.run(data,opts,pause)
     end
     if id and (BLAST[name]or name=="liquid_area_fire_burning_barrel")and (id~=victim or self_barrel)then
      local old=blasts[victim]
-     if not (old and old.counted and DOWNED[states[victim]])then blasts[victim]={id=id,class=class,personal=personal,self=id==victim,deadline=clock+10}end
+     if not (old and (old.counted or old.caused)and DOWNED[states[victim]])then blasts[victim]={id=id,class=class,personal=personal,self=id==victim,fatal=fatal,at=clock,deadline=clock+10}end
     end
-    if result=="died"then blast_outcome(victim,"dead")end
+    if result=="died"then blast_outcome(victim,"dead")elseif result=="knock_down"then local st=just_down(victim);if st then blast_outcome(victim,st)end end
    end
   elseif kind==3 then
    local p,vid=pin_of(e.unit_uuid);if p then fallen[#fallen+1]={unit=e.unit_uuid,pin=p,victim=vid,at=clock}end
@@ -497,8 +605,11 @@ function Convert.run(data,opts,pause)
   else
    local u=e.player_unit_uuid;local id,class,personal=member(u);local state=e.state_name
    if id and state and states[id]~=state then
-    local previous=states[id];states[id]=state;transitions[id]={previous=previous,at=clock}
-    if (DOWNED[previous]or previous==nil and active[id])and STANDING[state]then sources[id]=nil;env[id]=nil;active[id]=nil;blasts[id]=nil end
+    local previous=states[id];states[id]=state;transitions[id]={previous=previous,at=clock,holder=HOLDERS[previous]and holder_of(id,previous)or nil}
+    if previous=="warp_grabbed"and state~="dead"then warp_grabs[id]=nil end
+    if state=="warp_grabbed"then warp_grabs[id]=warp_grabs[id]or "chaos_daemonhost"end
+    local was=was_down[id];was_down[id]=DOWNED[state]and (state=="knocked_down"and was~="dead"and "knocked_down"or "dead")or not UP[state]and was or nil
+    if (was or previous==nil and active[id])and UP[state]then sources[id]=nil;env[id]=nil;active[id]=nil;blasts[id]=nil;warp_grabs[id]=nil end
     if state=="knocked_down"or state=="hogtied"then picked[id]=nil;helpers[id]=nil end
     if PINNED[previous]and pins[id]then pins[id].stop=clock end
     if PINNED[state]then local p={state=state,start=clock,units={}};pins[id]=p
@@ -508,10 +619,10 @@ function Convert.run(data,opts,pause)
     local event=STATE_EVENT[state]
     local seen=previous~=nil or from_start
     if state=="dead"and (previous=="falling"or previous=="ledge_hanging_falling"or previous=="catapulted")and not (fatal_hits[id]and clock-fatal_hits[id]<=1)then
-     if not (env[id]and env[id].deadline>=clock)then env[id]={enemy="falls",label="Falls",deadline=clock+10}end
+     if not (env[id]and env[id].deadline>=clock)then env[id]={enemy="falls",label="Falls",deadline=clock+10};assumed[id]={at=clock,source=env[id]}end
     end
-    if (state=="knocked_down"or state=="dead")and seen then incapacitated(id,class,personal,state)end
-    if event and event~=STATE_EVENT[previous]and seen then
+    if (state=="knocked_down"or state=="dead"or state=="hogtied"and was~="dead")and seen then incapacitated(id,class,personal,state=="hogtied"and "dead"or state)end
+    if event and event~=STATE_EVENT[previous]and seen and not (was and (event=="knocked_down"or event=="died"and was=="dead"))then
      if personal and event~="died"then run.failed[event]=true end
      incident(event,personal,not personal and id or nil,class)
     end

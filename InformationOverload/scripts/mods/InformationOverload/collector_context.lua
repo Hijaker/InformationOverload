@@ -35,6 +35,17 @@ return function(mod,api,C,WeaponTemplate,Loadouts,SocialNames,BossIdentity,cryst
         local b = breed(unit)
         return b and b.breed_type == "minion", b
     end
+    -- as the game says, or by the template's own keyword where it no longer does
+    local melee_templates=setmetatable({},{__mode="k"})
+    local function is_melee(template)
+        local v=melee_templates[template]
+        if v==nil then
+            local ok,said=pcall(WeaponTemplate.is_melee,template)
+            if ok then v=said==true else v=false;for _,word in ipairs(type(template.keywords)=="table"and template.keywords or {})do if word=="melee"then v=true end end end
+            melee_templates[template]=v
+        end
+        return v
+    end
     local function observe_context(action, category, template)
         if not api.enabled() then return end
         local unit = local_unit()
@@ -52,7 +63,7 @@ return function(mod,api,C,WeaponTemplate,Loadouts,SocialNames,BossIdentity,cryst
             if type(value)=="boolean"then c.private_game=value end
         end
         c.crystalline_will=crystalline(unit)
-        c.category = category or (template and WeaponTemplate.is_melee(template) and "melee" or "ranged")
+        c.category = category or (template and is_melee(template) and "melee" or "ranged")
         return c
     end
     local identity
@@ -120,11 +131,26 @@ return function(mod,api,C,WeaponTemplate,Loadouts,SocialNames,BossIdentity,cryst
         if unit and unit==local_unit()then local c=live_context();return c and tostring(c.character)or tostring(unit),c and c.class,true end
         return nil,nil,false
     end
+    -- a Psykhanium session is one melee weapon's: whether another, or the same with other blessings or perks, has been equipped since it
+    -- began. C.bench tells a hit to ask, and C.melee_swapped has the session closed at the end of the frame, or before that hit counts
+    local bench_mission,bench_item,bench_key
+    local function swapped(m,sampled)
+        if m.context.difficulty~="psykhanium"or not Loadouts.melee_key then return false end
+        local player=Managers.player and Managers.player:local_player_safe(1)
+        local profile=player and type(player.profile)=="function"and player:profile()
+        local item=profile and profile.loadout and profile.loadout.slot_primary
+        if type(item)~="table"then return false end
+        if m~=bench_mission then bench_mission,bench_item,bench_key=m,item,Loadouts.melee_key(item);C.melee_swapped=nil
+        elseif item~=bench_item or sampled then bench_item=item;C.melee_swapped=Loadouts.melee_key(item)~=bench_key or nil end
+        return C.melee_swapped==true
+    end
     local loadout_mission,loadout_keys=nil,{}
     local function sample_loadout(m)
             invoke(function()
                 if C.clock<(m.next_loadout_sample or 0) then return end
                 m.next_loadout_sample=C.clock+2
+                C.bench=m.context.difficulty=="psykhanium"
+                if swapped(m,true)then return end
                 if m~=loadout_mission then loadout_mission=m;loadout_keys={}end
                 local players=Managers.player
                 if players and type(players.players)=="function" then
@@ -153,7 +179,7 @@ return function(mod,api,C,WeaponTemplate,Loadouts,SocialNames,BossIdentity,cryst
     return {local_unit=local_unit,extension=extension,field=field,breed=breed,
         enemy_display=enemy_display,is_enemy=is_enemy,human=human,identity=identity,
         member=member,peril_players=peril_players,observe_context=observe_context,player_of=player_of,
-        sample_loadout=sample_loadout,
+        sample_loadout=sample_loadout,swapped=swapped,rebench=function()bench_mission=nil;C.melee_swapped=nil end,
         cached_identity=function(unit)return identity_cache[unit]end,
         forget=function(unit)if unit then breed_cache[unit]=nil;identity_cache[unit]=nil end end,
         reset=function()

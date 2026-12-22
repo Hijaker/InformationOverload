@@ -13,8 +13,10 @@ N.count=count
 -- what this frame's keys do to the text: characters added up to max, Backspace takes the last one off, Ctrl+V pastes; true when Enter was pressed
 function N.type(text,keys,max,paste,ctrl)
  max=max or N.MAX;local enter=false
+ -- Backspace comes as the engine's own number for it
+ local back=Keyboard and Keyboard.BACKSPACE or 8
  for _,k in ipairs(keys or {})do
-  if k==8 then text=text:gsub(CHAR.."$","")
+  if k==back then text=text:gsub(CHAR.."$","")
   elseif k==13 or k=="\r"or k=="\n"then enter=true
   elseif type(k)=="string"then
    local add=k;if (k=="\22"or ctrl and (k=="v"or k=="V"))and paste then add=paste()elseif ctrl then add=""end
@@ -77,9 +79,9 @@ function N:release()
 end
 local function held(names)for _,n in ipairs(names)do local i=Keyboard.button_index(n);if i and Keyboard.button(i)>.5 then return true end end;return false end
 local function hit(name)local i=Keyboard.button_index(name);return i~=nil and Keyboard.pressed(i)==true end
--- the keys typed since the last frame, and the caret blinking twice a second; nothing while another view lies over the panel
+-- the keys typed since the last frame, and the caret blinking twice a second; nothing while another view or a popup lies over the panel or chat takes the keys
 function N:tick(view,t)
- self.view=view;if not Keyboard or self.done then return end
+ self.view=view;if not Keyboard or self.done or view._shut or D.chatting()then return end
  local ui=Managers and Managers.ui;if view.view_name and ui and ui.active_top_view then local ok,top=pcall(ui.active_top_view,ui);if ok and top and top~=view.view_name then return end end
  local ok,keys=pcall(Keyboard.keystrokes);keys=ok and type(keys)=="table"and keys or {}
  local paste=function()local got,s=pcall(function()return Clipboard and Clipboard.get()end);return got and type(s)=="string"and s or ""end

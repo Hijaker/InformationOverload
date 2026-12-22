@@ -39,6 +39,9 @@ function B.captain_weapon(slots,wielded)
  if wielded=="slot_powermaul" then return "hammer_captain","Hammer-captain" end
  if wielded=="slot_power_sword" then return "sword_captain","Sword-captain" end
 end
+-- a captain can carry both melee weapons or none, and holds a gun or nothing when it dies: the last weapon read stays with it, and one never read is a plain Captain
+local CAPTAIN_LABELS={hammer_captain="Hammer-captain",sword_captain="Sword-captain"}
+local captain_seen,captain_loadout=setmetatable({},{__mode="k"}),setmetatable({},{__mode="kv"})
 function B.identify(unit,breed,extension,profile_name)
  if not breed then return end
  local id=breed.name
@@ -46,11 +49,17 @@ function B.identify(unit,breed,extension,profile_name)
   local loadout=extension(unit,"visual_loadout_system")
   local slots=loadout and type(loadout.inventory_slots)=="function" and loadout:inventory_slots()
   local wielded=loadout and type(loadout.wielded_slot_name)=="function" and loadout:wielded_slot_name()
-  return B.captain_weapon(slots,wielded)
+  local weapon=B.captain_weapon(slots,wielded)
+  local seen=unit and captain_seen[unit]
+  -- a handle is reused: what was read counts only for the same loadout, or once the loadout is gone
+  if weapon then if unit and loadout then captain_seen[unit]=weapon;captain_loadout[unit]=loadout end elseif seen and (not loadout or captain_loadout[unit]==loadout)then weapon=seen end
+  if weapon then return weapon,CAPTAIN_LABELS[weapon]end
+  return "captain","Captain"
  end
  -- boss records pass the killing profile (false for none) to split the daemonhost; nil keeps the breed id
  if profile_name~=nil then local hex,hex_label=B.hexbound(id,profile_name);if hex then return hex,hex_label,false end end
- local weakened=B.monsters[id] and weakened_monster(unit,breed,extension) or false
+ -- every monster the game spawns weakened, the Ogryn Houndmaster among them, as the boss bar names it
+ local weakened=(B.monsters[id] or breed.tags and breed.tags.monster) and weakened_monster(unit,breed,extension) or false
  return id,nil,weakened
 end
 return B

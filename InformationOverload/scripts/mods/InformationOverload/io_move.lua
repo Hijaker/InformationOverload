@@ -28,7 +28,7 @@ local function sample_squad()
  return S.finish_rows(rows)
 end
 local SAMPLE={squad=sample_squad(),tm={title="Chasm Logistratum · Damnation",mission="Chasm Logistratum",difficulty="Damnation",kills=642,
- cats={{"Melee Horde",401},{"Ranged Horde",118},{"Elite",74},{"Special",46},{"Boss",3}},streak=37,streak_best=112,health_streak=58,health_streak_best=164,downs=1,deaths=0,
+ cats={{"Melee Horde",401},{"Ranged Horde",118},{"Elites",74},{"Specials",46},{"Bosses",3}},streak=37,streak_best=112,health_streak=58,health_streak_best=164,downs=1,deaths=0,
  best_clear=1690,kills_best=701,full=true,final=false,won=false},seconds=1234}
 -- a pen onto a Move canvas, in screen units; its measures are kept on it between frames, as the HUD's pen keeps its own
 local function canvas_pen(view)
@@ -40,8 +40,7 @@ local function canvas_pen(view)
   view.io_move_pen=pen end
  pen.view=view;return pen
 end
-local function pressed(input,name)local ok,v=pcall(input.get,input,name);return ok and v==true end
-local function down(input,name)local ok,v=pcall(input.get,input,name);return ok and (v==true or type(v)=="number"and v>0)end
+local pressed,down=D.pressed,D.down
 local function get(k)return mod:get(k)end
 local function set(k,v,tell)mod:set(k,v,tell)end
 local function round(v)return math.floor(v+.5)end
@@ -92,8 +91,10 @@ M.commit=commit
 -- the keys typed this frame on the figure being typed: digits up to five, Backspace, Enter to set it; the first key after the click replaces the figure
 function M.type(t,keys)
  local enter=false
+ -- Backspace comes as the engine's own number for it
+ local back=Keyboard and Keyboard.BACKSPACE or 8
  for _,k in ipairs(keys or {})do
-  if k==8 or k=="\b"then if t.fresh then t.text=""else t.text=t.text:sub(1,-2)end;t.fresh=nil
+  if k==back or k=="\b"then if t.fresh then t.text=""else t.text=t.text:sub(1,-2)end;t.fresh=nil
   elseif k==13 or k=="\r"or k=="\n"then enter=true
   elseif type(k)=="string"and k:match("^%d$")then if t.fresh then t.text=""end;t.fresh=nil;if #t.text<5 then t.text=t.text..k end end
  end
@@ -311,7 +312,7 @@ end
 function M.input(view,input,x,y)
  local d,sc=view.io_drag,view.io_screen
  local t=view.io_type
- if t then
+ if t and not view._shut then
   local enter=M.type(t,keystrokes())or key_hit("enter")or key_hit("numpad enter")
   if enter then commit(view);return view:_render()end
   if pressed(input,"back")or pressed(input,"right_pressed")then view.io_type=nil;return view:_render()end
@@ -331,7 +332,7 @@ function M.input(view,input,x,y)
   return view:_render()
  end
  -- the arrow keys nudge the picked box by 1, or 10 with Shift, and save it as a drag does
- if view.io_sel and not t then local b=view.io_boxes[view.io_sel];local step=shift()and 10 or 1
+ if view.io_sel and not t and not view._shut then local b=view.io_boxes[view.io_sel];local step=shift()and 10 or 1
   local dx=(key_hit("right")and step or 0)-(key_hit("left")and step or 0);local dy=(key_hit("down")and step or 0)-(key_hit("up")and step or 0)
   if b and (dx~=0 or dy~=0)then set_place(view.io_sel,b.x+dx,b.y+dy,sc[1],sc[2],b);return view:_render()end
  end

@@ -5,8 +5,8 @@ local D=mod:io_dofile(base.."io_view_definitions")
 local P=mod:io_dofile(base.."io_data_people")
 local C,F=D.c,D.font
 local L,R,W=D.left,D.col2,D.col
-local function empty(view,cv,tracked)
- local lines={"Steam friends and players you track show up here after a mission together, with their own records, attacks, classes and lethality."}
+local function empty(view,cv,tracked,all)
+ local lines={"Steam friends and players you track show up here after a mission together, with their own records, classes and lethality."}
  local h=110+(tracked>0 and 36 or 0)
  view:_card(cv,D.left,D.row2,D.width,h,"No Friend Stats Yet");cv.z=5
  cv:text(lines[1],136,D.row2+40,1120,24,16,C.label,"left",F.medium)
@@ -14,7 +14,7 @@ local function empty(view,cv,tracked)
  cv:text(a,136,D.row2+64,aw+6,24,16,C.label,"left",F.medium);local kw=view:_w("Track",14)+14
  cv.z=5;cv:edges(136+aw+6,D.row2+65,kw,22,1,C.frame);cv:text("Track",136+aw+6,D.row2+65,kw,22,14,C.value,"center")
  cv:text("next to their name.",136+aw+12+kw,D.row2+64,400,24,16,C.label,"left",F.medium)
- if tracked>0 then cv:text(P.plural(tracked,"player").." tracked. Their stats start with the next mission together.",136,D.row2+100,1120,24,16,C.label,"left",F.medium)end
+ if tracked>0 then cv:text(P.plural(tracked,"player").." tracked. No missions together in this mode"..(all and ""or " and patch").." yet.",136,D.row2+100,1120,24,16,C.label,"left",F.medium)end
 end
 -- chips laid from the left, wrapping at the right: where each sits and how many fit in two rows
 local function lay(ws)local tx,ty,at=D.left,D.row2,{}
@@ -27,7 +27,7 @@ return function(view,cv,popup)
  view:_scope(cv,popup,m,true,true)
  local s=view.scope
  local list,tracked=P.friends(tracker,s.patch,s.mode,s.all_patches)
- if #list==0 then view.io_crumbs={{"Friends"}};empty(view,cv,tracked);return end
+ if #list==0 then view.io_crumbs={{"Friends"}};empty(view,cv,tracked,s.all_patches);return end
  local f=list[1];for _,x in ipairs(list)do if x.id==view.io_friend then f=x end end;view.io_friend=f.id
  view.io_crumbs={{"Friends",f~=list[1]and function()view.io_friend=list[1].id end or nil},{f.name}}
  local function pick(id)view.io_friend=id;if view.scroll then view.scroll.friends=0 end end
@@ -55,7 +55,7 @@ return function(view,cv,popup)
  h=52+math.max(1,#E)*30+(#E>0 and 6 or 0)
  view:_card(cv,L,y,D.width,h,"What Downed Them");cv.z=5
  local ry=y+45
- if #E==0 then cv:text("Nothing has downed them in a mission with you.",L+36,ry,800,26,14,C.muted,"left",F.medium)end
+ if #E==0 then cv:text("No enemy has downed them in a mission with you.",L+36,ry,800,26,14,C.muted,"left",F.medium)end
  for _,e in ipairs(E)do cv:text(e.n,L+36,ry,500,30,16,C.value)
   local how={};if (e.down or 0)>0 then how[#how+1]="Downed "..P.times(e.down)end;if (e.death or 0)>0 then how[#how+1]="Killed "..P.times(e.death)end
   if #how==0 then how[1]="Caught "..P.times(e.count)end

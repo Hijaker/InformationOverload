@@ -17,7 +17,11 @@ function D.name(s)s=D.clean(s);if s~=""then return s end end
 -- a name as plain words, since the engine reads {# as markup
 function D.plain(name)
  if type(name)~="string"then return name end
- local n;repeat name,n=name:gsub("{#","{")until n==0;return D.clean(name)
+ name=D.clean(name);local n;repeat name,n=name:gsub("{#","{")until n==0;return name
+end
+-- a name as it was saved, made plain only where it holds markup; nil when it is empty
+function D.shown(name)
+ if type(name)=="string"then if name:find("{#",1,true)then name=D.plain(name)end;if name==""then return nil end end;return name
 end
 -- a person's first saved name that is not empty once plain, else the fallback
 function D.person(p,fallback)

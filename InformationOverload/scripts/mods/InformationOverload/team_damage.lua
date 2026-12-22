@@ -7,8 +7,11 @@ local function valid(n)return type(n)=="number"and n==n and n>=0 and n<math.huge
 local function bucket()return {reported=0,useful=0,overkill=0,unknown=0}end
 local dots={Sanctification="dot_sanctification",dauntless_holy_damage="dot_sanctification",Bleed="dot_bleed",Burn="dot_burn",Soulblaze="dot_soulblaze",Toxin="dot_toxin",bleeding="dot_bleed",burning="dot_burn",phosphor_burning="dot_burn",warpfire="dot_soulblaze",toxin_variant_1="dot_toxin",toxin_variant_2="dot_toxin",toxin_variant_3="dot_toxin"}
 local companions={default_companion_servo_skull_lasgun_killshot=true,improved_companion_servo_skull_lasgun_killshot=true,companion_servo_skull_flamer=true}
+-- a weapon's own damage sent as no melee or ranged hit: an Arc Maul's and Arc Rifle's lightning, the maul's charged push follow-up, the Force Greatsword's wind slash,
+-- and the shouts of the Sister's two-handed maul and the Arbitrator's maul and shield, which name no attack type (party_weapon.lua's UNTYPED)
+local weapons={powermaul_p3_arc_chain_lightning_link_damage="melee",powermaul_p3_pushfollow_special="melee",maul_2h_p1_m1_special_shout="melee",powermaul_shield_block_special="melee",forcesword_force_slash_low="melee",forcesword_force_slash_middle="melee",forcesword_force_slash_high="melee",arc_rifle_arc_chain_lightning_link_damage="ranged",arc_rifle_arc_chain_lightning_link_damage_brace="ranged"}
 function T.category(e)
- return dots[e.profile]or dots[e.category]or ((e.category=="companion_dog"or companions[e.profile])and "companion")or (e.category=="melee"and "melee")or ((e.category=="ranged"or e.category=="explosion")and "ranged")or "other"
+ return dots[e.profile]or dots[e.category]or ((e.category=="companion_dog"or companions[e.profile])and "companion")or weapons[e.profile]or (e.category=="melee"and "melee")or ((e.category=="ranged"or e.category=="explosion")and "ranged")or "other"
 end
 local function add_amounts(b,reported,useful,overkill,unknown,capped)
  b.reported=b.reported+reported;b.useful=b.useful+useful;b.overkill=b.overkill+overkill;b.unknown=b.unknown+unknown
@@ -57,21 +60,22 @@ local function tally(s,id,at,field,n)
  local p=w.members[id];if type(p)~="table"then p=live(p);w.members[id]=p end
  p[field][i+1]=(p[field][i+1]or 0)+n
 end
-function T.new(saved)return {data=saved and copy(saved)or {version=1,members={},boss_recorded=true,shield_partition=true,hit_counts=true,kinds=true,basis="scoreboard_health_cache",minutes={version=1,members={}}},health=setmetatable({},{__mode="k"}),shield_health=setmetatable({},{__mode="k"}),observed_health=setmetatable({},{__mode="k"}),replicated_health=setmetatable({},{__mode="k"})}end
+function T.new(saved)return {data=saved and copy(saved)or {version=1,members={},boss_recorded=true,shield_partition=true,hit_counts=true,kinds=true,basis="scoreboard_health_cache",minutes={version=1,members={}}},health=setmetatable({},{__mode="k"}),shield_health=setmetatable({},{__mode="k"}),replicated_health=setmetatable({},{__mode="k"})}end
 -- a seed comes from a unit's health init, so anything cached under its handle was a destroyed enemy whose slot the engine reused; an enemy
 -- already hurt when it reaches a late joiner starts from the health it has
-function T.seed(s,unit,hp,maximum)if unit and valid(maximum)and maximum>0 then s.health[unit]=valid(hp)and hp>0 and math.min(hp,maximum)or maximum;s.shield_health[unit]=nil;s.observed_health[unit]=nil;s.replicated_health[unit]=nil end end
+function T.seed(s,unit,hp,maximum)if unit and valid(maximum)and maximum>0 then s.health[unit]=valid(hp)and hp>0 and math.min(hp,maximum)or maximum;s.shield_health[unit]=nil;s.replicated_health[unit]=nil end end
 -- A native heal observes the new balance before the next attack report.
 function T.health_restored(s,unit,hp)
  if unit and s.health[unit]~=nil and valid(hp)then
-  s.health[unit]=hp;s.observed_health[unit]=true;s.replicated_health[unit]=nil
+  s.health[unit]=hp;s.replicated_health[unit]=nil
  end
 end
-function T.hit(s,e)
+-- out, when given, is filled and returned as the answer, for a caller that reads it before its next hit
+function T.hit(s,e,out)
  if not valid(e.damage)or e.damage<=0 then return end
 
  local useful,overkill,unknown,capped=0,0,e.damage,0;local budget
- local health_known=e.target and s.observed_health[e.target]==true and valid(s.health[e.target])or false
+ local health_known=e.target and valid(s.health[e.target])or false
  local shield=e.armour=="void_shield"
  if e.target and shield then
   local hp=s.shield_health[e.target]
@@ -91,19 +95,27 @@ function T.hit(s,e)
   -- Keep the old budget on unchanged samples, which may be waiting for replication.
   local recovered=hp and effective>hp and e.result=="damaged"and not e.boss and not e.health_cap
    and previous and observed and observed>previous
+  -- a boss healed where only the server sees the heal: its replicated health rose between two hits, so the balance starts again from it
+  if hp and e.boss and e.result=="damaged"and previous and observed and observed>previous then recovered=true end
   if hp==nil or recovered then
    hp=observed and observed+effective or valid(e.maximum)and e.maximum or effective
    if valid(e.maximum)then hp=math.min(hp,e.maximum)end
   end
   budget=hp;useful=math.min(effective,math.max(0,hp));overkill=effective-useful;unknown=0
   s.health[e.target]=math.max(0,hp-useful)
-  s.observed_health[e.target]=e.result~="died"or nil
   s.replicated_health[e.target]=e.result~="died"and observed or nil
  end
  add(s.data,e.actor or "unknown_operative",e.class,e.personal,T.category(e),e.armour or "unknown",e.damage,useful,overkill,unknown,capped)
  if e.actor and not shield then tally(s,e.actor,e.at,"useful",useful)end
- -- weakspots and crits are counted per hit report on an enemy, as the server sends one for every hit
- if e.actor and (e.weakspot or e.critical)then local p=s.data.members[e.actor];local n=p.hits or {weakspot=0,critical=0};p.hits=n;if e.weakspot then n.weakspot=n.weakspot+1 end;if e.critical then n.critical=n.critical+1 end end
+ -- weakspots are counted per hit report on an enemy, as the server sends one for every hit
+ -- a critical shell reports once for each body part its pellets struck: one critical hit an enemy for each moment it is hit
+ local critical=e.critical
+ if critical and e.actor and e.target and e.at then
+  s.critical_at=s.critical_at or setmetatable({},{__mode="k"})
+  local seen=s.critical_at[e.target]or {};s.critical_at[e.target]=seen
+  if seen[e.actor]==e.at then critical=false else seen[e.actor]=e.at end
+ end
+ if e.actor and (e.weakspot or critical)then local p=s.data.members[e.actor];local n=p.hits or {weakspot=0,critical=0};p.hits=n;if e.weakspot then n.weakspot=n.weakspot+1 end;if critical then n.critical=n.critical+1 end end
  if e.kind and e.actor and not shield then local p=s.data.members[e.actor];p.kinds=p.kinds or {};local k=p.kinds[e.kind]or bucket();p.kinds[e.kind]=k
   add_amounts(k,e.damage,useful,overkill,unknown,capped)
  end
@@ -115,7 +127,8 @@ function T.hit(s,e)
    add_amounts(p.boss_void_shield,e.damage,useful,overkill,unknown,capped)
   end
  end
- return {total=e.damage,useful=unknown==0 and useful or nil,health_before=budget,health_known=health_known}
+ local r=out or {};r.total=e.damage;r.useful=unknown==0 and useful or nil;r.health_before=budget;r.health_known=health_known
+ return r
 end
 function T.results(s)return copy(s.data)end
 function T.from_run(run)
@@ -145,6 +158,15 @@ function T.from_run(run)
 end
 -- whether an entry counts for player: every entry for nil, one id, or a set of ids
 function T.picks(player,id)return not player or player==id or type(player)=="table"and player[id]==true end
+-- a match brought in from a Scores or DOPAMINE save, which holds only what that save held
+function T.other_mod(run)local i=run and run.imported;return type(i)=="table"and i.from~=nil and i.from~="power_di"end
+-- whether player's useful damage or overkill is known: another mod's save may keep only the damage dealt, the rest of it then unknown
+function T.known(data,player,field)
+ if not data or data.basis~="other_mods"then return true end
+ for id,p in pairs(data.members or {})do if T.picks(player,id)and id~="unknown_operative"then
+  for _,groups in pairs(p.groups or {})do for _,b in pairs(groups)do if (b[field]or 0)==0 and (b.unknown or 0)>1 then return false end end end
+ end end;return true
+end
 function T.summary(data,player,category,armour)
  local out=bucket();out.capped=0;if not data then return out end
  for id,p in pairs(data.members or {})do if T.picks(player,id)and id~="unknown_operative"then
@@ -153,6 +175,12 @@ function T.summary(data,player,category,armour)
    for key,b in pairs(groups)do if key~="void_shield"and (not armour or key==armour)then for field in pairs(out)do out[field]=out[field]+(b[field]or 0)end end end
   end end
  end end;return out
+end
+-- whether the squad's damage gives no shares, mine the ids that are you: a share needs every figure in it, and another mod's save can hold only the
+-- damage someone dealt, with none of it known to have landed
+function T.no_share(data,mine)
+ if not T.known(data,nil,"useful")then return true end
+ local s=T.summary(data,mine,"total");return s.reported>0 and s.unknown>=s.reported
 end
 -- a member's damage by enemy kind, in the scoreboard's names; nil for a match recorded before it was kept
 function T.kinds(data,player,field)

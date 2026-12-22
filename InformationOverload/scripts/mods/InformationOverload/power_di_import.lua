@@ -13,7 +13,7 @@ local NOTICE={
  thin={"Every save found has too little saved to import.","A match needs your class, the result, your kills and your damage."},
 }
 local SAID={
- done="I/O Import Complete",
+ done="The import from other mods is complete.",
  cancelled="The import from other mods was cancelled.",
  failed="The import from other mods failed.",
  none="None of the missions from other mods could be imported.",
@@ -131,7 +131,7 @@ return function(E)
   return ok,run,why
  end
  local function convert_one(active,data,danger)
-  local opts={patch_fallback=others().UNKNOWN_PATCH,danger=danger}
+  local opts={patch_fallback=others().UNKNOWN_PATCH,danger=danger,patch_group=active.patch_group}
   local ok,run,why=paced(active.pause,convert().run,data,opts,active.pause);data=nil
   if not ok then E.info("Power DI import: a mission could not be converted: %s",tostring(run));return nil end
   if type(run)~="table"then return nil,why end
@@ -139,7 +139,7 @@ return function(E)
  end
  -- another mod's save, the same way
  local function convert_other(active,e,text,squad)
-  local O=others();local o={own=active.own and active.own[e.kind],class=e.class,patch=O.patch_at(active.patches,e.start),squad=squad}
+  local O=others();local o={own=active.own and active.own[e.kind],class=e.class,patch=O.patch_at(active.patches,e.start),squad=squad,characters=active.characters}
   local ok,run,why=paced(active.pause,O.convert,e,text,o,active.pause);text=nil
   if not ok then E.info("Power DI import: a mission from %s could not be converted: %s",tostring(e.kind),tostring(run));return nil end
   if type(run)~="table"then return nil,why end
@@ -159,8 +159,8 @@ return function(E)
  -- when the matches deleted for good began, as {time, map, won}; one deleted before those were kept has neither
  local function deleted_times(pause)
   local O=others();local out={};local gone=storage:get(Backup.DELETED);gone=type(gone)=="table"and gone or {}
-  local missions=type(gone.missions)=="table"and gone.missions or {}
-  for name,set in pairs(gone)do if name~="missions"and type(set)=="table"then for id,at in pairs(set)do local t=O.time(type(at)=="string"and at:gsub("^%*","")or at)
+  local missions=type(gone.missions)=="table"and gone.missions or {};local began=type(gone.began)=="table"and gone.began or {}
+  for name,set in pairs(gone)do if name~="missions"and name~="began"and type(set)=="table"then for id,at in pairs(set)do local t=tonumber(began[tostring(name).."/"..tostring(id)])or O.time(type(at)=="string"and at:gsub("^%*","")or at)
    if t then local map,won=tostring(missions[tostring(name).."/"..tostring(id)]or ""):match("^(.-)|(%d)$");if won then won=won=="1"end
     out[#out+1]={t,map~=""and map or nil,won};if #out%200==0 then pause()end end end end end
   return out
@@ -170,9 +170,9 @@ return function(E)
  local function held_times(pause)
   local O=others();local out={}
   for _,d in ipairs({E.data(),E.solo and E.solo()or nil})do for i,run in ipairs(d and d.run_history or {})do if i%200==0 then pause()end
-   local c=type(run.context)=="table"and run.context or {};local t=O.time(run.started_at);if t then out[#out+1]={t,c.mission_name,run.victory==true}end end end
+   local c=type(run.context)=="table"and run.context or {};local t=O.began(run);if t then out[#out+1]={t,c.mission_name,run.victory==true}end end end
   for _,b in ipairs(storage.backups and storage:backups()or {})do for i,s in ipairs(type(b.times)=="table"and b.times or {})do if i%200==0 then pause()end
-   local at,map,won=tostring(s):match("^(.-)|(.-)|(%d)$");local t=O.time(at);if t then out[#out+1]={t,map~=""and map or nil,won=="1"}end end end
+   local at,map,won=tostring(s):match("^(.-)|(.-)|(%d)$");local t=tonumber(at and at:match(" @(%d+)$"))or O.time(at);if t then out[#out+1]={t,map~=""and map or nil,won=="1"}end end end
   for _,d in ipairs(deleted_times(pause))do out[#out+1]=d end
   return out
  end
@@ -250,21 +250,32 @@ return function(E)
   -- a Power DI mission another mod's copy of came in instead, on an earlier press, stays out, as does one whose match was deleted for good,
   -- which may have been such a copy
   local O=others();local copies={}
-  for i,run in ipairs(E.data().run_history or {})do if i%200==0 then pause()end;local im=run.imported;local t=O.time(run.started_at)
+  for i,run in ipairs(E.data().run_history or {})do if i%200==0 then pause()end;local im=run.imported;local t=O.began(run)
    if t and type(im)=="table"and tonumber(im.stop)and O.source(im.session)~="power_di"then copies[#copies+1]={start=t,stop=tonumber(im.stop),map=type(run.context)=="table"and run.context.mission_name or nil,won=run.victory==true}end end
   -- a match deleted for good is known by when it began and its map and result; one deleted before those were kept only within SLACK after
   -- its start. One that began at the very second the Power DI mission did is that mission imported, which stays out or comes back by its
   -- session alone
   for _,d in ipairs(deleted_times(pause))do copies[#copies+1]={start=d[1],stop=d[1]+O.SLACK,map=d[2],won=d[3],deleted=true}end
+  -- a match of I/O's own saved with no session id, as where the game gave none, is known only by when it began: a Power DI mission begun
+  -- within SLACK of it, on its map and with its result, is that match
+  local unnamed={}
+  for _,d in ipairs({E.data(),E.solo and E.solo()or nil})do for i,run in ipairs(d and d.run_history or {})do if i%200==0 then pause()end
+   local c=type(run.context)=="table"and run.context or {};local t=O.began(run)
+   if t and run.imported==nil and (c.mission_instance==nil or c.mission_instance=="")then unnamed[#unnamed+1]={t,c.mission_name,run.victory==true}end end end
+  local function own_match(w)
+   for _,h in ipairs(unnamed)do if math.abs(w[1]-h[1])<=O.SLACK and (w[2]==nil or h[2]==nil or w[2]==h[2])and w[3]==h[3]then return true end end
+   return false
+  end
   local function dup_of(c,w)
    if not c.deleted then return O.held(c,w[1],w[2],w[3])end
    if c.start==math.floor(w[1])then return false end
    if c.won==nil then return w[1]>=c.start and w[1]<=c.stop end
    return O.held(c,w[1],c.map and w[2],w[3])
   end
-  if copies[1]and starts then local left={}
+  if (copies[1]or unnamed[1])and starts then local left={}
    for _,id in ipairs(todo)do pause();local w=starts[id];local dup=false
     if w then for _,c in ipairs(copies)do if dup_of(c,w)then dup=true;break end end end
+    if w and not dup then dup=own_match(w)end
     if dup then held=true else left[#left+1]=id end
    end;todo=left
   end
@@ -284,6 +295,7 @@ return function(E)
   active.stage="confirm";repeat coroutine.yield()until active.go
   active.stage="run";active.i=0;active.runs={};active.floor=heap()
   active.own,active.patches=own,others().patches(E.data().run_history,pause)
+  active.patch_group,active.characters=others().patch_groups(E.data().run_history,pause),others().characters(E.data().run_history,pause)
   local C=convert();local came={}
   for i,id in ipairs(todo)do pause()
    -- one Power DI table alive at a time: its cached reports go as it loads, and it is let go before the next load
@@ -348,10 +360,10 @@ return function(E)
   local updated,baseline=E.rebuild(copy,pause)
   return updated,baseline,sessions
  end
- -- a mark to pick up counts only while the backup it names is still the newest, the one a later batch can add to
+ -- a mark to pick up counts only while the backup it names is still there for a later batch to add to
  local function live_mark()local saved=storage:get(Backup.POWERDI);local r=type(saved)=="table"and saved.resume
-  if type(r)~="table"then return nil end;local list=storage.backups and storage:backups()or {};local b=list[#list]
-  if type(b)=="table"and type(b.powerdi)=="table"and b.powerdi[1]==r.first then return r end end
+  if type(r)~="table"then return nil end
+  return Backup.find(storage,"powerdi",function(added)return added[1]==r.first end)and r or nil end
  -- an import that ends with nothing more to commit no longer names a backup to pick up, so the next import makes its own
  local function settle_resume()
   local saved=storage:get(Backup.POWERDI)
@@ -394,8 +406,8 @@ return function(E)
    -- a batch saved: the next one goes on from the history it saved, its backup the one the first batch made
    if active.more and job==active then
     -- the backup that now names this batch's missions, the first batch's or a new one made where that one had gone
-    local list=storage:backups();local bk=list[#list];local ids=active.ids or {}
-    if bk and type(bk.powerdi)=="table"and ids[1]~=nil and bk.powerdi[#bk.powerdi]==ids[#ids]then active.mark={made=bk.made,first=bk.powerdi[1]}end
+    local ids=active.ids or {};local _,bk=Backup.find(storage,"powerdi",function(added)return ids[1]~=nil and added[#added]==ids[#ids]end)
+    if bk then active.mark={made=bk.made,first=bk.powerdi[1]}end
     -- the save's garbage is collected before the next file loads, as each file's is
     active.saved=t;active.more=nil;active.commit=nil;active.again=nil;active.runs={};active.ids=nil;active.owed=2
     active.base,active.policy=h.data,revision();active.stage="run";active.co,active.main=active.main,nil
@@ -428,7 +440,11 @@ return function(E)
  function J.request(anyway)
   if job then return false,"An import from other mods is already running."end
   if E.busy()then return false,"Finish the current mission and resolve any pending result first."end
+  if E.counting and E.counting()then return false,E.counting()end
   if E.other and E.other()then return false,"A match history import is already running."end
+  -- with saving off the import could only fail at its save, after every file was read and converted
+  if storage.unavailable or not storage.hold then return false,"Import failed: saving is off."end
+  local held=E.held and E.held();if held then return false,held end
   notice=nil
   -- only a heap already over the mark is collected in full to be sure, a single hitch on the press
   if not anyway and heap()>START then collectgarbage("collect")

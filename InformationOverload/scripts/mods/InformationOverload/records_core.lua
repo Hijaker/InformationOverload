@@ -97,18 +97,25 @@ function Records:credit_run(m,run_id)
     for _,u in ipairs(m.record_updates or {})do local row=rows[u.key];if row and row.best and row.best[u.name]==u.value then row.best_runs=row.best_runs or {};row.best_runs[u.name]=run_id end end
 end
 
-function Records:best(c, name, value)
- if self.mission then local m=self.mission;m.replay_best=m.replay_best or {};local id=key(c,false).."|"..name.."|"..tostring(c.enemy);local old=m.replay_best[id];if not old or value>old.value then local source={};for _,field in ipairs({"mode","private_game","solo","patch","difficulty","class","character","character_name","category","weapon","explosive","enemy","grenade"})do source[field]=c[field]end;m.replay_best[id]={context=source,name=name,value=value}end end
+-- the breed a record's enemy name belongs to, as the name changes with the game's language; a replay takes only what the match kept
+local function enemy_of(self,c)
+    if c.enemy_id~=nil or c.enemy==nil or not self.enemy_id or self.mission and self.mission.recalculating then return c.enemy_id end
+    return self.enemy_id(c.enemy)
+end
+
+-- rows and keys are the context's own from rows_for, for a caller with several records of one context to set
+function Records:best(c, name, value, rows, keys)
+ if not rows then rows,keys=self:rows_for(c) end
+ if self.mission then local m=self.mission;m.replay_best=m.replay_best or {};local id=keys[2].."|"..name.."|"..tostring(c.enemy);local old=m.replay_best[id];if not old or value>old.value then local source={};for _,field in ipairs({"mode","private_game","solo","patch","difficulty","class","character","character_name","category","weapon","explosive","enemy","grenade"})do source[field]=c[field]end;source.enemy_id=enemy_of(self,c);m.replay_best[id]={context=source,name=name,value=value}end end
     if self.mission then
         self.mission.record_values=self.mission.record_values or {}
         self.mission.record_values[name]=math.max(self.mission.record_values[name] or 0,value)
     end
-    local rows,keys=self:rows_for(c)
     if name=="single_hit" and c.enemy then
         for i,row in ipairs(rows) do
             row.enemy_hits=row.enemy_hits or {}
             local old=row.enemy_hits[c.enemy]
-            if not old or value>old.damage then row.enemy_hits[c.enemy]={damage=value,weapon=c.weapon,class=c.class};if self.mission then credit(self.mission,"enemy_updates",keys[i],"enemy",c.enemy,value) end;self.dirty=true end
+            if not old or value>old.damage then row.enemy_hits[c.enemy]={damage=value,weapon=c.weapon,class=c.class,enemy_id=enemy_of(self,c)};if self.mission then credit(self.mission,"enemy_updates",keys[i],"enemy",c.enemy,value) end;self.dirty=true end
         end
     end
     local improved = false
@@ -118,7 +125,7 @@ function Records:best(c, name, value)
             row.best_runs=row.best_runs or {};row.best_runs[name]=nil
             if self.mission then credit(self.mission,"record_updates",keys[i],"name",name,value) end
             row.best_weapons = row.best_weapons or {}
-            row.best_weapons[name] = source_copy(c)
+            local s=source_copy(c);s.enemy_id=enemy_of(self,c);row.best_weapons[name] = s
             improved = true; self.dirty = true
         end
     end
@@ -137,6 +144,7 @@ Records.checkpoint_copy=checkpoint_copy
 Records.key=key
 Records.fresh_row=fresh_row
 Records.source_copy=source_copy
+Records.enemy_of=enemy_of
 Records.run_kind=run_kind
 Records.Private=Private
 return Records

@@ -70,6 +70,9 @@ function T.class_of(snapshot,hint)
  end end
  return found or hint
 end
+-- true when a saved list, "A, B", names the talent whole: a name can hold a comma of its own
+local function tidy(s)return (tostring(s or ""):gsub("%s*,%s*",", "):match("^%s*(.-)%s*$"))end
+function T.lists(text,name)name=tidy(name);return name~=""and (", "..tidy(text)..", "):find(", "..name..", ",1,true)~=nil end
 -- the nodes a saved build picked and the points they cost; a node the layout no longer has, or a build saved before nodes were named, is matched by talent, stat boosts left out as they repeat
 -- a build saved before talents were kept at all has only its blitz, ability, aura and keystone by name; those nodes are lit, points left unknown, and the count of them comes back third
 local NAMED={tactical="blitz",ability="ability",ability_choice="ability",aura="aura",keystone="keystone",keystone_small="keystone"}
@@ -79,10 +82,9 @@ function T.picked(tree,snapshot)
  local talents=type(snapshot.talents)=="table"and snapshot.talents or {}
  if #talents==0 then
   if tree.which~="main"then return set,0 end
-  local named,found={},0
-  for field in pairs({blitz=1,ability=1,aura=1,keystone=1})do for label in (tostring(snapshot[field]or "")..","):gmatch("(.-),")do label=label:match("^%s*(.-)%s*$");if label~=""then named[field.."|"..label]=true end end end
+  local found=0
   -- an Act of Faith is saved under the slot it filled, the ability or the blitz
-  for _,n in ipairs(tree.nodes)do local field=NAMED[n.type];if field and (named[field.."|"..T.name(tree,n)]or n.type=="ability_choice"and named["blitz|"..T.name(tree,n)])then set[n.name]=true;found=found+1 end end
+  for _,n in ipairs(tree.nodes)do local field=NAMED[n.type];if field and (T.lists(snapshot[field],T.name(tree,n))or n.type=="ability_choice"and T.lists(snapshot.blitz,T.name(tree,n)))then set[n.name]=true;found=found+1 end end
   return set,nil,found
  end
  for _,t in ipairs(talents)do
@@ -109,16 +111,15 @@ end
 local function faith_blitz(tree,snapshot)
  tree.faith=tree.faith or setmetatable({},{__mode="k"})
  local v=tree.faith[snapshot];if v~=nil then return v end
- local named,picks,seen={blitz={},ability={}},{},{}
- for f,set in pairs(named)do for label in (tostring(snapshot[f]or "")..","):gmatch("(.-),")do label=label:match("^%s*(.-)%s*$");if label~=""then set[label]=true end end end
+ local picks,seen={},{}
  for _,t in ipairs(type(snapshot.talents)=="table"and snapshot.talents or {})do
   local x=t.node and tree.by_name[t.node]
   if not x and t.id then for _,c in ipairs(tree.nodes)do if c.talent==t.id and c.type~="start"and c.type~="stat"then x=c;break end end end
   if x and x.type=="ability_choice"and not seen[x.name]then seen[x.name]=true;picks[#picks+1]={node=x.name,name=t.name or T.name(tree,x)}end
  end
  v=false
- if #picks==2 and not named.blitz[picks[1].name]and not named.blitz[picks[2].name]then
-  v=(named.ability[picks[2].name]and not named.ability[picks[1].name]and picks[1]or picks[2]).node end
+ if #picks==2 and not T.lists(snapshot.blitz,picks[1].name)and not T.lists(snapshot.blitz,picks[2].name)then
+  v=(T.lists(snapshot.ability,picks[2].name)and not T.lists(snapshot.ability,picks[1].name)and picks[1]or picks[2]).node end
  tree.faith[snapshot]=v;return v
 end
 -- the slot an Act of Faith filled, "ability" or "blitz", for an ability_choice node or a modifier under one, else nil; the build keeps it in its saved names,
@@ -131,8 +132,10 @@ function T.slot(tree,n,snapshot)
  while n and n.type=="ability_choice_modifier"and not seen[n.name]do seen[n.name]=true
   local above;for _,p in ipairs(up[n.name]or {})do if p.type=="ability_choice"or p.type=="ability_choice_modifier"and not above then above=p end end;n=above end
  if not n or n.type~="ability_choice"then return "ability"end
- local name=T.name(tree,n)
- for label in (tostring(snapshot.blitz or "")..","):gmatch("(.-),")do if label:match("^%s*(.-)%s*$")==name then return "blitz"end end
+ -- by the talent's own saved name, which stays in the language the match was saved in
+ local name
+ for _,t in ipairs(type(snapshot.talents)=="table"and snapshot.talents or {})do if t.node==n.name or t.id and t.id==n.talent and not tree.by_name[t.node]then name=t.name;break end end
+ if T.lists(snapshot.blitz,name or T.name(tree,n))then return "blitz"end
  return faith_blitz(tree,snapshot)==n.name and "blitz"or "ability"
 end
 -- a node's name alone, kept once read

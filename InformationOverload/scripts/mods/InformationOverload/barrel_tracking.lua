@@ -1,9 +1,12 @@
 -- Match History owns the event ledger; transient observations only correlate reports.
 local B={}
-function B.new()return {pending={}}end
-local function ledger(m,key)
- for _,e in ipairs(m.barrel_pops or {})do if e.barrel==key then return e end end
+function B.new()return {pending={},closed=setmetatable({},{__mode="k"})}end
+-- the barrel's own pop, not one from before the barrel was refilled (Mortis Trials refill every barrel after a wave)
+local function ledger(state,m,key)
+ for _,e in ipairs(m.barrel_pops or {})do if e.barrel==key and not state.closed[e]then return e end end
 end
+local function close(state,m,key)local e=ledger(state,m,key);while e do state.closed[e]=true;e=ledger(state,m,key)end end
+function B.refill(state,m,key)if m and key then state.pending[key]=nil;close(state,m,key)end end
 local function scoped(state,m)if state.mission~=m then state.pending={};state.mission=m end end
 -- the barrel's pending entry for this mission
 local function pending(state,m,key,colour)
@@ -11,8 +14,8 @@ local function pending(state,m,key,colour)
 end
 -- a second actor takes the credit for a pop
 local function credit_second(e,actor)e.first_actor=e.first_actor or e.actor;e.actor=actor.id;e.class=actor.class;e.personal=actor.personal;e.second_actor=actor.id end
-local function append(m,key,p,actor,clock)
- if not actor or ledger(m,key)then return false end
+local function append(state,m,key,p,actor,clock)
+ if not actor or ledger(state,m,key)then return false end
  m.barrel_pops=m.barrel_pops or {};m.barrel_pops[#m.barrel_pops+1]={barrel=key,colour=p.colour,actor=actor.id,class=actor.class,personal=actor.personal,at=clock}
  return true
 end
@@ -20,21 +23,23 @@ function B.transition(state,m,key,colour,clock,stage)
  if not m or not key or (colour~="red"and colour~="yellow")then return false end
  local p=pending(state,m,key,colour)
  if stage=="exploding"then
-  p.exploded=clock;local e=ledger(m,key)
+  p.exploded=clock;local e=ledger(state,m,key)
   if e and p.second and clock-p.second_hit<=1 then credit_second(e,p.second);return true end
   return false
  end
- if ledger(m,key)then return false end
+ if ledger(state,m,key)then return false end
  p.triggered=clock;p.colour=colour
- if p.actor and clock-p.hit>=0 and clock-p.hit<=1 then return append(m,key,p,p.actor,clock)end
+ if p.actor and clock-p.hit>=0 and clock-p.hit<=1 then return append(state,m,key,p,p.actor,clock)end
  return false
 end
 function B.hit(state,m,key,colour,actor,clock,idle,exact)
  if not m or not key or not actor or (colour~="red"and colour~="yellow")then return false end
  local p=pending(state,m,key,colour)
- local e=ledger(m,key)
+ local e=ledger(state,m,key)
  if e then
   if exact=="first"or e.second_actor then return false end
+  -- the first shooter's own report coming late, or a shotgun's other pellets
+  if exact==nil and actor.id==e.actor then return false end
   p.second=actor;p.second_hit=clock
   if exact=="second"or p.exploded and clock-p.exploded>=0 and clock-p.exploded<=1 then
    credit_second(e,actor);return true
@@ -42,10 +47,10 @@ function B.hit(state,m,key,colour,actor,clock,idle,exact)
   return false
  end
  if exact=="second"then
-  local added=append(m,key,p,actor,clock);local recorded=ledger(m,key);if recorded then recorded.second_actor=actor.id end;return added
+  local added=append(state,m,key,p,actor,clock);local recorded=ledger(state,m,key);if recorded then recorded.second_actor=actor.id end;return added
  end
  if p.ambiguous then return false end
- if p.triggered and clock-p.triggered>=0 and clock-p.triggered<=1 then return append(m,key,p,actor,clock)end
+ if p.triggered and clock-p.triggered>=0 and clock-p.triggered<=1 then return append(state,m,key,p,actor,clock)end
  -- Only the first attack on an idle barrel may be its activator.
  if idle then if p.actor and p.actor.id~=actor.id then p.actor=nil;p.ambiguous=true end;if not p.ambiguous and not p.actor then p.actor=actor;p.hit=clock end end
  return false

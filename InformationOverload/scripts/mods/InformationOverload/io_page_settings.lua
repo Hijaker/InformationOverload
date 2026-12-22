@@ -7,6 +7,7 @@ local Overview=mod:io_dofile(base.."io_overview")
 local Nav=mod:io_dofile(base.."dashboard_navigation")
 local I=mod:io_dofile(base.."player_identity")
 local FriendStats=mod:io_dofile(base.."friend_stats")
+local Name=mod:io_dofile(base.."display_name")
 local S=mod:io_dofile(base.."scoreboard")
 local Screens=mod:io_dofile(base.."io_page_screens")
 local Backup=mod:io_dofile(base.."statistics_backup")
@@ -24,12 +25,7 @@ local IMPORTED_HELP="Lets imported matches from other mods hold records and best
 local C,F=D.c,D.font
 local X,W=D.left,D.width
 local RX=X+W-27
--- a game popup that runs fn on confirm while the panel is still open; nothing without the event manager
-local function popup(title,body,label,fn)
- if not (Managers.event and Managers.event.trigger)then return end
- Managers.event:trigger("event_show_ui_popup",{title_text_unlocalized=title,description_text_unlocalized=body,
-  options={{text=label,no_localization=true,close_on_pressed=true,callback=function()if mod.io_current()then fn()end end},{text="Cancel",no_localization=true,close_on_pressed=true,hotkey="back"}}})
-end
+local popup=P.confirm
 -- a row the intro names glows gold, and says where it is so the sheet can bring it into view
 local LIT_FILL,LIT_RINGS=D.rgba(221,183,99,.06),{D.rgba(221,183,99,.22),D.rgba(221,183,99,.1)}
 local function lit_row(view,cv,y,h,title)
@@ -150,7 +146,7 @@ local function endscreen(view,cv,popup_cv,y)
  local E=mod.io_screens and mod.io_screens.endscreen
  if E and E.KEEP then local m,K=E.keep_minutes(),E.KEEP
   -- wrapped short of the slider and the minutes named left of it
-  local help=P.wrap(view,"Keeps the end of mission 'Debrief' screen from automatically ending after 1 minute. 0 keeps it up indefinitely. If kept open beyond approx 2 minutes, the server will give up from trying to add you back into your strike team.",14,700,F.medium)
+  local help=P.wrap(view,"Keeps the end of mission 'Debrief' screen from automatically ending after 1 minute. 0 keeps it up indefinitely. If kept open beyond approx 2 minutes, the server will give up trying to add you back into your Strike Team.",14,700,F.medium)
   h=h+row(view,cv,y+h,"Prolong End Screen",help,nil,function(ry,rh)
    P.slider(view,cv,"endscreen_keep_up_minutes",RX-220,ry+math.floor((rh-24)/2),220,m,K.min,K.max,m==0 and "Indefinite"or P.plural(m,"Minute"),function(v)mod:set("endscreen_keep_up_minutes",v,true)end)end)
  end
@@ -217,9 +213,9 @@ local function tracker_tab(view,cv,popup_cv,y)
  h=h+row(view,cv,y+h,"Boss Damage Popup","Shows damage to each defeated boss for 12 seconds. Captures while enabled; excludes void shields.",nil,toggle(view,cv,mod:get("scoreboard_boss")==true,function()mod:set("scoreboard_boss",mod:get("scoreboard_boss")~=true,true)end))
  if not Screens.on("scoreboard")then h=h+key_row(view,cv,popup_cv,y+h,o)end
  h=h+row(view,cv,y+h,"Tracker Panel On Esc","Your mission time, kill streak, downs and kills beside the Esc menu.",nil,toggle(view,cv,o.esc,function()mod:set("scoreboard_esc",not o.esc,true)end))
- h=h+row(view,cv,y+h,"Tracker Panel On Held","Adds the Esc menu's Tracker Panel to the scoreboard's keybind.",nil,toggle(view,cv,o.this_mission,function()mod:set("scoreboard_this_mission",not o.this_mission,true)end))
- h=h+row(view,cv,y+h,"Tracker Panel While Dead","'Tracker Panel' while you wait to be rescued.",nil,toggle(view,cv,o.dead,function()mod:set("scoreboard_dead",not o.dead,true)end))
- h=h+row(view,cv,y+h,"Tracker Panel On End Screen","Adds the tracker panel above the squad when you hold its key, during the end screen.",nil,toggle(view,cv,o.end_tm,function()mod:set("scoreboard_end_tm",not o.end_tm,true)end))
+ h=h+row(view,cv,y+h,"Tracker Panel On Keybind","Adds the Esc menu's Tracker Panel to the scoreboard's keybind.",nil,toggle(view,cv,o.this_mission,function()mod:set("scoreboard_this_mission",not o.this_mission,true)end))
+ h=h+row(view,cv,y+h,"Tracker Panel While Dead","Shows the Tracker Panel while you wait to be rescued.",nil,toggle(view,cv,o.dead,function()mod:set("scoreboard_dead",not o.dead,true)end))
+ h=h+row(view,cv,y+h,"Tracker Panel On End Screen","Adds the Tracker Panel above the squad when you hold its key, during the end screen.",nil,toggle(view,cv,o.end_tm,function()mod:set("scoreboard_end_tm",not o.end_tm,true)end))
  h=screen_rows(view,cv,popup_cv,y,h,"tracker")
  return h,NAME.tracker
 end
@@ -270,7 +266,7 @@ local function tracked_players(view,cv,popup_cv,y,tracker)
  h=h+row(view,cv,y+h,"Stats For Tracked Players","Keep stats for the players you track, as well as for your Steam friends.",nil,toggle(view,cv,scope_on,function()mod:set("friend_stats_scope",scope_on and "off"or "friends",true)end))
  local any=false
  local people,met,runs=tp_data(tracker)
- local list={};for id,name in pairs(tracked)do local p=I.lookup(people,id);list[#list+1]={id=id,value=name,name=aliases[id]or p and p.name or type(name)=="string"and name or "Steam Name Unavailable"}end
+ local list={};for id,name in pairs(tracked)do local p=I.lookup(people,id);list[#list+1]={id=id,value=name,name=Name.shown(aliases[id])or p and p.name or type(name)=="string"and Name.shown(name)or "Steam Name Unavailable"}end
  -- one untracked here keeps its row, greyed with Track, until the list is next opened, so a misclick is one click to undo
  local dropped=view.io_dropped or {}
  for id,e in pairs(dropped)do if I.lookup(tracked,id)==nil then list[#list+1]={id=id,value=e.value,name=e.name,off=true}end end
@@ -285,15 +281,15 @@ local function tracked_players(view,cv,popup_cv,y,tracker)
  for _,run in ipairs(runs)do if #recent>=8 then break end
   local team={}
   for _,p in pairs(run.context.operative_roster or {})do local id=I.key(p)
-   if id and not p.personal and not seen[id]and I.lookup(tracked,id)==nil and I.lookup(dropped,id)==nil then local name=I.lookup(aliases,id)or p.steam_name or p.friend_name or p.name
-    if type(name)=="string"and name~=""then seen[id]=true;team[#team+1]={id=id,name=name,cls=p.class,run=run}end end
+   if id and not p.personal and not seen[id]and I.lookup(tracked,id)==nil and I.lookup(dropped,id)==nil then local name=Name.shown(I.lookup(aliases,id))or Name.shown(p.steam_name)or Name.shown(p.friend_name)or Name.shown(p.name)
+    if type(name)=="string"and name~=""then seen[id]=true;team[#team+1]={id=id,name=name,cls=p.class,run=run,p=p}end end
   end
   table.sort(team,function(a,b)if a.name~=b.name then return a.name<b.name end;return a.id<b.id end)
   for _,r in ipairs(team)do if #recent<8 then recent[#recent+1]=r end end
  end
  if #recent==0 then cv:rect(X+1,y+h,W-14,1,C.line,true);note(cv,y+h+8,"Unnamed teammates are left out.");h=h+40 end
  -- Steam friends are always kept, so they show as Friend rather than offering Track
- for _,r in ipairs(recent)do local friend=people[r.id]and people[r.id].friend
+ for _,r in ipairs(recent)do local friend=FriendStats.is_friend(r.id,r.p)
   h=h+row(view,cv,y+h,r.name..(r.cls and " ("..(P.class_names[r.cls]or r.cls)..")"or ""),"Last Seen On "..tracker:run_mission_name(r.run.context)..", "..P.day(r.run.started_at),nil,
    friend and button(view,cv,110,"Friend",nil,{sel=true})or button(view,cv,110,"Track",function()mod.io_friend_action(r.id,"track",r.name)end))
  end
@@ -303,7 +299,7 @@ end
 -- the board runs, so it alone is dimmed and shut while the board is off
 local HAVOC_ROWS={{"havoc_allow_remote_start","Let Teammates Start Your Assignment","Teammates on the Havoc Board can start the mission vote on your Assignment once you have voted for it yourself.",true,true},
  {"havoc_auto_claim","Auto-Claim Weekly Rewards","Claims your Havoc weekly reward cache for you when you reach the Mourningstar.",false},
- {"havoc_map_screenshots","Extra Map Screenshots","Fades through multiple extra screenshots of the currently selected mission, use LMB and RMB to flip through them manually.",true}}
+ {"havoc_map_screenshots","Extra Map Screenshots","Fades through multiple extra screenshots of the currently selected mission. Use left and right click to flip through them manually.",true}}
 local function havoc_board(view,cv,popup_cv,y)
  -- with the Havoc screen off on the Screens tab all four are shut
  local screen=Screens.on("havoc");local board=mod:get("havoc_board")~=false
@@ -325,7 +321,7 @@ local function talents_blessings(view,cv,popup_cv,y)
   end)end)
  if track~="custom"then return h,"Talents & Blessings"end
  local collapsed=view.io_attribution_collapsed
- h=h+row(view,cv,y+h,"Custom Options",nil,nil,
+ h=h+row(view,cv,y+h,"Customise Options",nil,nil,
   button(view,cv,160,collapsed and "Expand"or "Collapse",function()view.io_attribution_collapsed=not collapsed end))
  if collapsed then return h,"Talents & Blessings"end
  for _,p in ipairs(Attribution.PARTS)do local key=Attribution.part_key(p[1]);local on=mod:get(key)~=false
@@ -354,13 +350,15 @@ local function help(view,cv,popup_cv,y)
  -- drawn again while a report is made or sent, and each second while one is kept, so one deleted from its folder shows as gone
  if R and R.busy()then view.redraw_at=(view.now or 0)+.25 elseif rep and not view.redraw_at then view.redraw_at=(view.now or 0)+1 end
  local dots=string.rep(".",1+math.floor((view.now or 0)*2)%3)
- -- the tutorial first, then the Discord, then the report; Reset Tutorial plays the first-open intro and the End Screen tip again, as /io_intro does
+ -- the tutorial first, then the wiki and the Discord, then the report; Reset Tutorial plays the first-open intro and the End Screen tip again, as /io_intro does
  local h=45+row(view,cv,y+45,"Reset Tutorial",view._tutorial_reset and "The intro plays the next time I/O opens, and its tip shows on the next End Screen."or "Plays the first-open intro and the End Screen tip again.",nil,
-  button(view,cv,160,"Reset Tutorial",not view._tutorial_reset and function()mod:set("intro_seen",nil);mod:set("intro_tour_seen",nil);mod:set("catchup_12_seen",nil);mod:set("endscreen_debrief_tip_seen",nil);mod.io_intro_broken=nil;view._tutorial_reset=true end or nil,{dis=view._tutorial_reset==true}))
+  button(view,cv,160,"Reset Tutorial",not view._tutorial_reset and function()mod:io_dofile(base.."io_intro").forget();view._tutorial_reset=true end or nil,{dis=view._tutorial_reset==true}))
+ h=h+row(view,cv,y+h,"Wiki","What every page, number and setting means, in I/O's player manual.",nil,
+  button(view,cv,160,"Open Wiki",R and R.wiki and function()R.wiki()end or nil,{dis=not (R and R.wiki)}))
  h=h+row(view,cv,y+h,"Discord","Ask for help, report a problem or follow I/O's news on its Discord.",nil,
   button(view,cv,160,"Open Discord",R and R.discord and function()R.discord()end or nil,{dis=not (R and R.discord)}))
  h=h+row(view,cv,y+h,"Make Report",{st.stage=="make"and "Making the report"..dots or "If something looks wrong, make a report and send it.",
-  "A report holds your last five matches and game logs. Plus an optional note.","Players' names and account ids are taken out and not sent to the cloud."},nil,
+  "A report holds your last five matches and game logs. Plus an optional note.","Players' names and account IDs are taken out and not sent to the cloud."},nil,
   st.stage=="make"and function(ry,rh)cog_button(view,cv,ry+math.floor((rh-34)/2))end or button(view,cv,160,"Make Report",not busy and function()
    if mod.io_report_glow then mod.io_report_glow["Make Report"]=nil end
    -- with saving off the report already says what went wrong, so no note is asked for
@@ -389,7 +387,7 @@ local function sources(counts)local t,one={},nil;for _,s in ipairs(SOURCES)do lo
 -- Import From Other Mods: its button reads Power DI's list of missions and the other mods' saves, then I/O's own popup asks; while it runs the row shows how far it has got
 local function powerdi_row(view,cv,y)
  local st=mod.io_powerdi_status()
- local desc={"Import & convert completed missions from Power DI, Scores and DOPAMINE into I/O.","Their files are left unchanged. Your current matches will not be overwritten."}
+ local desc={"Import and convert completed missions from Power DI, Scores and DOPAMINE into I/O.","Their files are left unchanged. Your current matches will not be overwritten."}
  local start=function()local ok,why=mod.io_powerdi_request();if not ok then mod.io_notify(why)end end
  if st and (st.stage=="run"or st.stage=="save")then view.redraw_at=(view.now or 0)+.25
   local done,n=st.stage=="save"and not st.part and st.n or st.i,math.max(1,st.n)
@@ -472,7 +470,7 @@ local function your_data(view,cv,popup_cv,y,which)
   if import then
    local ok,reason=mod.io_start_history_import()
    if ok then mod.io_notify("Importing match history.")else say(ok,reason)end
-  else say(mod.io_reconstruct_history())end
+  else local ok,reason=mod.io_reconstruct_history(say);if ok~=nil then say(ok,reason)end end
  end end
  if which=="import"then
  h=h+row(view,cv,y+h,"Import I/O Match History",held("Copy I/O match files into AppData\\Roaming\\Fatshark\\Darktide\\InformationOverload\\Import."),nil,button(view,cv,160,"Import…",not busy and function()
@@ -481,15 +479,17 @@ local function your_data(view,cv,popup_cv,y,which)
  h=h+imported_row(view,cv,y+h)
   return h,"Import"
  end
+ local off=not mod.io_collectors and mod.io_recording_off
+ if off then h=h+row(view,cv,y+h,"Recording Is Off",{"Information Overload could not start recording, as a game patch can cause.","No matches are saved until it is updated.","Error: "..(off:gsub("^.-:%d+: ","")):sub(1,120),hi=1})end
  local st=mod.io_storage
- if st and st.unavailable then h=h+row(view,cv,y+h,"Saving Is Off",{"Saved data could not be opened, so nothing will be saved until this is fixed.","Your files were left as they are.",tostring(st.error or ""):sub(1,120),hi=1})end
- -- Split Patch Records, after a No to a newer patch: the matches from the day it came out move to it with records of its own
+ if st and st.unavailable then h=h+row(view,cv,y+h,"Saving Is Off",{"Saved data could not be opened, so nothing will be saved until this is fixed.","Your files were left as they are.","Error: "..(tostring(st.error or ""):gsub("^.-:%d+: ","")):sub(1,120),hi=1})end
+ -- Split Patch Records, after a No to a newer patch or while it is unanswered: the matches from the day it came out move to it with records of its own
  local new_patch,day,old_patch;if mod.io_patch_split_offer then new_patch,day,old_patch=mod.io_patch_split_offer()end
- if new_patch then local nd,od=Patch.display(new_patch),Patch.display(old_patch);if nd==od then nd,od=new_patch,old_patch end
+ if new_patch then local nd,od=Patch.name(new_patch),Patch.name(old_patch);if nd==od then nd,od=new_patch,old_patch end
   local said=day and "Matches from "..day.." on, when Patch "..nd.." came out, move to Patch "..nd.." with their own records, as if you had picked Yes on the day.\nMatches before it stay on Patch "..od.."."
    or "Matches from now on go to Patch "..nd.." with their own records.\nMatches so far stay on Patch "..od.."."
   h=h+row(view,cv,y+h,"Split Patch Records",held("Give the new patch its own records."),nil,button(view,cv,160,"Split",not busy and function()
-   popup("Split Patch Records",said,"Split",function()local ok,n=mod.io_split_patch();mod.io_notify(ok and Backup.matches(n).." moved to Patch "..nd.."."or tostring(n))end)end or nil,{dis=busy}))
+   popup("Split Patch Records",said,"Split",function()local function answer(ok,n)mod.io_notify(ok and Backup.matches(n).." moved to Patch "..nd.."."or tostring(n))end;local ok,n=mod.io_split_patch(answer);if ok~=nil then answer(ok,n)end end)end or nil,{dis=busy}))
  end
  h=h+row(view,cv,y+h,"Reset Statistics",held("Moves all saved statistics into a backup. Settings are kept."),nil,button(view,cv,160,"Reset…",not busy and mod.io_request_reset or nil,{dis=busy}))
  -- Restore Latest Backup, Restore All Backups and Delete Backups are always there, each greyed out until it has a backup to act on

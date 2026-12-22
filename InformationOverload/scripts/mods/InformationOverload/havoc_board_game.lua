@@ -1,7 +1,7 @@
 -- Native launch/voting boundary. UI layout remains entirely outside this module.
 return function(mod, codec, known, callbacks)
     local game = {}
-    local registered, tracked_vote = false, nil
+    local registered, tracked_vote, starter = false, nil, nil
 
     function game.claim_weekly_rewards(done, failed)
         local havoc = Managers.data_service and Managers.data_service.havoc
@@ -30,6 +30,34 @@ return function(mod, codec, known, callbacks)
             if not found then return false end
         end
         return true
+    end
+
+    -- A teammate's unfinished Havoc mission refuses the start: the game's own Play says so in an alert, and so does this.
+    local function refused(err)
+        if type(err) ~= "table" or err.code ~= 400 or not tostring(err.description):find("already_has_ongoing_mission", 1, true) then return err end
+        pcall(function() Managers.event:trigger("event_add_notification_message", "alert", {text = Localize("loc_havoc_must_cancel_ongoing_mission")}) end)
+        return "ongoing_mission"
+    end
+
+    -- The game cancels the mission itself when a vote you started is turned down or runs out. After any other failed start it
+    -- stays, so the open screen's own order is told of it, and the legend offers to cancel it rather than give up the Assignment.
+    local function shown_order(id)
+        local ok, order = pcall(function() return Managers.ui:view_instance("havoc_play_view")._parent.havoc_order end)
+        if ok and type(order) == "table" and order.id == id then return order end
+    end
+    local function unfinished(order, mission)
+        if not order then return end
+        order.ongoing_mission_id, order.ongoing_mission_start, order.participants = mission.id, mission.start, mission.eligibleParticipants
+    end
+    -- The activation's reply may name neither the start nor who may play; the list of unfinished missions does.
+    local function activated(havoc, order, mission)
+        if not order or type(mission) ~= "table" or type(mission.id) ~= "string" or mission.id == "" then return end
+        unfinished(order, mission)
+        havoc:check_ongoing_havoc():next(function(missions)
+            for _, entry in ipairs(type(missions) == "table" and missions or {}) do
+                if type(entry) == "table" and entry.id == mission.id and not entry.depleted then unfinished(order, entry) end
+            end
+        end):catch(function() end)
     end
 
     function game.start_own(assignment, current, prepared, voting, failed)
@@ -67,13 +95,17 @@ return function(mod, codec, known, callbacks)
                 if not current() then return failed("launch request no longer current") end
                 for _, mission in ipairs(type(missions) == "table" and missions or {}) do
                     if type(mission) == "table" and not mission.depleted then
+                        unfinished(shown_order(order.id), mission)
                         if not participants_allowed(mission.eligibleParticipants) then return failed("party is not eligible for the ongoing mission") end
                         return vote_for({id = mission.id})
                     end
                 end
-                return havoc:activate_havoc_mission(order.id):next(vote_for)
+                return havoc:activate_havoc_mission(order.id):next(function(mission)
+                    pcall(activated, havoc, shown_order(order.id), mission)
+                    return vote_for(mission)
+                end)
             end)
-        end):catch(failed)
+        end):catch(function(err) return failed(refused(err)) end)
     end
 
     local function contained(name, fn, ...)
@@ -106,7 +138,7 @@ return function(mod, codec, known, callbacks)
             mod:hook_safe(view, "on_enter", function(self)
                 if callbacks.active() and self._mission_data and self._mission_data.category == "havoc" then
                     contained("prompt", function()
-                        tracked_vote = vote_key(self._voting_id)
+                        tracked_vote, starter = vote_key(self._voting_id), self._voting_started_by_account_id
                         callbacks.prompt(self, self._io_havoc_mission_id, self._voting_started_by_account_id)
                     end)
                 end
@@ -114,22 +146,24 @@ return function(mod, codec, known, callbacks)
             mod:hook_safe(view, "on_exit", function(self) contained("prompt close", callbacks.close_prompt, self) end)
         end)
         mod:hook_require("scripts/settings/voting/voting_templates/mission_vote_matchmaking_immaterium", function(template)
-            mod:hook_safe(template, "on_started", function(id, _, params)
-                contained("vote start", function() if havoc_params(params) then tracked_vote = vote_key(id) end end)
+            mod:hook_safe(template, "on_started", function(id, _, params, started_by)
+                contained("vote start", function() if havoc_params(params) then tracked_vote, starter = vote_key(id), started_by end end)
             end)
             mod:hook_safe(template, "on_completed", function(id, _, state, result)
                 contained("vote completion", function()
                     if tracked_vote == vote_key(id) or havoc_params(state and state.params) then
-                        tracked_vote = nil
-                        callbacks.finished(result == "approved")
+                        local by = tracked_vote == vote_key(id) and starter or nil
+                        tracked_vote, starter = nil, nil
+                        callbacks.finished(result == "approved", by)
                     end
                 end)
             end)
             mod:hook_safe(template, "on_aborted", function(id, _, params)
                 contained("vote abort", function()
                     if tracked_vote == vote_key(id) or havoc_params(params) then
-                        tracked_vote = nil
-                        callbacks.finished(false)
+                        local by = tracked_vote == vote_key(id) and starter or nil
+                        tracked_vote, starter = nil, nil
+                        callbacks.finished(false, by)
                     end
                 end)
             end)
@@ -137,6 +171,6 @@ return function(mod, codec, known, callbacks)
         return true
     end
 
-    function game.clear() tracked_vote = nil end
+    function game.clear() tracked_vote, starter = nil, nil end
     return game
 end

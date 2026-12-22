@@ -65,12 +65,14 @@ end
 -- a match's downs, deaths and pickups for the mission page: what downed each operative, who picked up whom, and what has no known cause or teammate
 function P.deaths_data(R,index)
  local out={notes={},deaths={},pickups={},unknown={}};local run=R.data.run_history[tonumber(index)];if not run then return out end
- local c=run.context;local grouped,unknown={},{}
+ local c=run.context;local grouped,unknown,seen={},{},{}
  local function missing(name,field,n)if n>0 then unknown[name]=unknown[name]or {};unknown[name][field]=(unknown[name][field]or 0)+n end end
  for _,e in ipairs(run.lethality_events or {})do
   local name=P.name(c,e.personal and tostring(c.character)or e.victim,R,e.class);local known=false
-  for _,source in ipairs(e.sources or {})do local label=Catalog.label(source.label or "Unknown Cause");local is_unknown=source.group=="unknown"or source.enemy=="unknown_cause"or label:lower()=="unknown cause"
-   if not is_unknown then known=true;grouped[name]=grouped[name]or {};local group=grouped[name];local counts=group[label]or {downs=0,deaths=0};group[label]=counts;if e.outcome=="down"then counts.downs=counts.downs+1 else counts.deaths=counts.deaths+1 end end
+  local id=e.personal and ""or tostring(e.victim);local at=seen[id]or {downs=0,deaths=0};seen[id]=at;local field=e.outcome=="down"and "downs"or "deaths";at[field]=at[field]+1
+  local named={}
+  for _,source in ipairs(e.sources or {})do local saved=source.label or "Unknown Cause";local label=Catalog.current(source.enemy,saved);local is_unknown=source.group=="unknown"or source.enemy=="unknown_cause"or saved:lower()=="unknown cause"
+   if is_unknown then elseif named[label]then known=true else named[label]=true;known=true;grouped[name]=grouped[name]or {};local group=grouped[name];local counts=group[label]or {downs=0,deaths=0};group[label]=counts;if e.outcome=="down"then counts.downs=counts.downs+1 else counts.deaths=counts.deaths+1 end end
   end
   if not known then missing(name,e.outcome=="down"and "downs"or "deaths",1)end
  end
@@ -98,10 +100,16 @@ function P.deaths_data(R,index)
    if st then if (st.knocked_down or 0)>0 then r["Down Pickups"]=st.knocked_down end;if (st.hogtied or 0)>0 then r["Hogtie Pickups"]=st.hogtied end;if (st.unknown or 0)>0 then missing(actor_name,"pickups",st.unknown)end else r.Pickups=target.count end end
  end
  for _,person in ipairs(people)do local id=person.personal and tostring(c.character)or person.id;local paired=0;for _,n in pairs(run.pickup_pairs and run.pickup_pairs[id]or {})do paired=paired+n end;missing(person.name,"pickups",math.max(0,(person.counts.pickups or 0)-paired))end
+ -- downs and deaths counted with no event kept to say what did them, as an import or an older match has them; one its save never counted is not known
+ for _,person in ipairs(people)do local at=seen[person.personal and ""or tostring(person.id)]or {}
+  for _,field in ipairs({"downs","deaths"})do local n=person.counts[field]or 0;missing(person.name,field,math.max(0,n-(at[field]or 0)))
+   if R.incident_count and R.incident_count(run,person.counts,field)==nil then out.unsaved=true;if unknown[person.name]then unknown[person.name][field]=false end end end
+ end
+ out.no_pickups=type(run.imported)=="table"and R.incident_count and R.incident_count(run,run.incidents and run.incidents.team,"pickups")==nil
  missing("Unknown Operative","pickups",run.incidents and run.incidents.unattributed_pickups or 0)
  local names2={};for name in pairs(unknown)do names2[#names2+1]=name end;table.sort(names2)
  for _,name in ipairs(names2)do local cur={name=name,rows={}};out.unknown[#out.unknown+1]=cur;local values=unknown[name]
-  for _,field in ipairs({{"downs","Downs"},{"deaths","Deaths"},{"pickups","Pickups"}})do local n=values[field[1]]or 0;if n>0 then cur.rows[#cur.rows+1]={l=field[2],v=tostring(n)}end end end
+  for _,field in ipairs({{"downs","Downs"},{"deaths","Deaths"},{"pickups","Pickups"}})do local n=values[field[1]]or 0;if values[field[1]]==false then cur.rows[#cur.rows+1]={l=field[2],v="Not Recorded"}elseif n>0 then cur.rows[#cur.rows+1]={l=field[2],v=tostring(n)}end end end
  return out
 end
 return P

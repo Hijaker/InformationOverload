@@ -134,8 +134,8 @@ return function(mod,collectors,api,S,D)
   if not live and not boss then return end
   local m=api.tracker().mission;if m~=mission then reset(m)end
   if not m or not m.context or m.context.excluded or m.context.difficulty=="psykhanium"or api.in_hub()then return end
-  -- hidden as the main scoreboard hides: under any view, and wherever the game hides its HUD
-  local ui=Managers.ui;if not ui or ui:active_top_view()or ui.allow_hud and not ui:allow_hud()then return end
+  -- hidden as the main scoreboard hides: under the Esc menu, and wherever the game hides its HUD; a view the game keeps its HUD up under, the auspex's, leaves them up
+  local ui=Managers.ui;if not ui or ui:active_top_view()=="system_view"or ui.allow_hud and not ui:allow_hud()then return end
   local now=os.clock()
   if boss then
    if expires and now>=expires then shown=nil;expires=nil end
@@ -152,7 +152,11 @@ return function(mod,collectors,api,S,D)
   local ok,err=pcall(draw_both,squad,popup,sw,sh)
   Renderer.end_pass(r);if not ok then error(err)end
  end
- local broken=false
- function B.hud(hud)if broken then return end;local ok,err=pcall(body,hud);if not ok then broken=true;mod:error("I/O small scoreboards: %s",tostring(err))end end
+ -- a fault is told once and stops them for the mission it came in; the next mission tries again
+ local broken,broken_m=false,nil
+ function B.hud(hud)
+  if broken then local m=api.tracker().mission;if not m or m==broken_m then return end;broken=false end
+  local ok,err=pcall(body,hud);if not ok then broken=true;broken_m=api.tracker().mission;mod:error("I/O small scoreboards: %s",tostring(err))end
+ end
  reset(nil);return B
 end

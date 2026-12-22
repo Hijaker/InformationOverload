@@ -380,7 +380,7 @@ local function plate(model,a,rec)
  cell(147.6,98,y,"Won",n>0 and pct(won,n).."%"or DASH,"Win Rate",n>0 and C.white or C.grey,"plate.won")
  cell(257.6,84,y,"Runs",tostring(n),rec and rec.since and "Since "..rec.since or "No Runs Yet",C.white,"plate.runs")
  local bsub=bd and join({bd[2],bd[3]},DOT);if bsub and W(bsub,MED,gs(MED,11))>132.8+TOL then bsub=bd[2]or bd[3]end
- if bd then cell(353.6,132.8,y,"Best Damage",bd[1],bsub,C.gold,"plate.damage")else cell(353.6,132.8,y,"Best Damage",DASH,"No Runs Yet",C.grey,"plate.damage")end
+ if bd then cell(353.6,132.8,y,"Best Damage",bd[1],bsub,C.gold,"plate.damage")else cell(353.6,132.8,y,"Best Damage",DASH,n>0 and "None Counted Yet"or "No Runs Yet",C.grey,"plate.damage")end
  if at>0 then cell(498.4,96,y,"At Havoc "..(a.rank or ""),(ar[1]or 0).."–"..(ar[2]or 0),pl(at,"Run","Runs"),C.white,"plate.at")
  else cell(498.4,96,y,"At Havoc "..(a.rank or ""),DASH,"No Runs Yet",C.grey,"plate.at")end
  rect(131.6,842.4,478.8,2,C.rule,"plate.divider")

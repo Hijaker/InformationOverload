@@ -2,7 +2,6 @@
 local mod=get_mod("information_overload")
 local base="InformationOverload/scripts/mods/InformationOverload/"
 local D=mod:io_dofile(base.."io_view_definitions")
-local Overview=mod:io_dofile(base.."io_overview")
 local Data=mod:io_dofile(base.."io_data_missions")
 local People=mod:io_dofile(base.."mission_presentation")
 local Loadouts=mod:io_dofile(base.."operative_loadout")
@@ -11,12 +10,14 @@ local Tip=mod:io_dofile(base.."io_game_tip")
 local Attribution=mod:io_dofile(base.."attribution_presentation")
 local Squad=mod:io_dofile(base.."squad_builds")
 local Labels=mod:io_dofile(base.."saved_labels")
+local Names=mod:io_dofile(base.."attribution_blessing_names")
 local C,F=D.c,D.font
 local TURN=3.5
 local TOP_H,GAP,TREE_W=160,10,300
 local function plain(s)return (tostring(s or ""):gsub("{#[^}]*}",""))end
 local function you_first(a,b)if a.you~=b.you then return a.you==true end;return a.label<b.label end
 local function split(s,sep)local out={};for p in (tostring(s or "")..sep):gmatch("(.-)"..sep)do p=p:match("^%s*(.-)%s*$");if p~=""and not Labels.none(p)and p:lower()~="unavailable"then out[#out+1]=p end end;return out end
+local function blessings(s)local out={};for _,p in ipairs(Names(s))do if not Labels.none(p)and p:lower()~="unavailable"then out[#out+1]=p end end;return out end
 -- game text drawn in its colours while it fits, else cut down as plain text
 local function line(view,cv,s,x,y,w,h,size,c,font)
  s=tostring(s);if view:_w(s,size,font)>w then s=view:_fit(plain(s),size,w,font)end
@@ -53,7 +54,7 @@ local function weapon(view,cv,x,y,w,h,title,snap,id,attribution)
  line(view,cv,snap[id]or "Item Unavailable",cx,y+42,cw,26,16,snap[id]and C.value or C.muted)
  local ry=y+70
  for i,p in ipairs(split(snap[id.."_perk_details"]or snap[id.."_perks"],"/"))do if i>2 then break end;line(view,cv,p,cx,ry,cw,20,14,C.value,F.medium);ry=ry+20 end
- local names=split(snap[id.."_blessings"],",");if #names==0 then return end
+ local names=blessings(snap[id.."_blessings"]);if #names==0 then return end
  -- each blessing opens its text, as the game words it now, when the pointer rests on it; an older match's are matched by name
  local by=y+h-42;local lw=view:_w("Blessings",14);cv:text("Blessings",cx,by,lw+6,22,14,C.gold)
  local bx,room=cx+lw+10,cw-lw-10;local all=table.concat(names,", ");local traits=Loadouts.blessing_refs(snap,id)
@@ -153,7 +154,7 @@ local function measured(build,rows)
     items[#items+1]={node=start.name,name="Stimm Lab",kind="Stimm Lab",stimm=true,rs=rs}
    end
   else local n,tree=node_of(r.node);local rs={}
-   for _,x in ipairs(rows)do if x.node==r.node then rs[#rs+1]={detail=x.detail,figure=x.figure or "",extra=x.extra or x.detail}end end
+   for _,x in ipairs(rows)do if x.node==r.node then rs[#rs+1]={detail=x.detail,figure=x.figure or "",extra=x.extra or x.detail,main=x.main}end end
    items[#items+1]={node=r.node,name=n and Tree.name(tree,n)or "Unknown Talent",kind=n and kind_of(tree,n)or "Talent",rs=rs}
   end
  end end
@@ -164,7 +165,7 @@ local function blessing_lines(snap,attribution)
  local out={}
  if not attribution then return out end
  for _,slot in ipairs({{"melee","Melee"},{"ranged","Ranged"}})do local traits=Loadouts.blessing_refs(snap,slot[1])
-  for i,name in ipairs(split(snap[slot[1].."_blessings"],","))do local lines=Attribution.lines(attribution,nil,(name:gsub(" [IV]+$","")),slot[1],traits[i]and traits[i].id)
+  for i,name in ipairs(blessings(snap[slot[1].."_blessings"]))do local lines=Attribution.lines(attribution,nil,(name:gsub(" [IV]+$","")),slot[1],traits[i]and traits[i].id)
    if lines then out[#out+1]={slot=slot[2],name=name,lines=lines,text=Loadouts.trait_text(traits[i])}end
   end
  end
@@ -283,7 +284,10 @@ local function did(view,cv,x,y,w,h,build,snap,you,report,st,attribution,crumb_ke
  view:_card(cv,x,y,w,h,title)
  local rows=node_rows(report)
  local cx,cr=x+36,x+w-36
- if #rows==0 then
+ -- a match can keep its blessings' figures and none of its talents'
+ local mode=view.io_did_view=="bars"and "bars"or "table"
+ local bless=(#rows==0 or mode=="table")and blessing_lines(snap,attribution)or {}
+ if #rows==0 and #bless==0 then
   cv:text("Not recorded for this match.",cx,y+46,w-72,24,14,C.muted,"left",F.medium)
   -- the picks under it, a kind to a row, its names running on under one another
   -- each kind but the last leaves room under it for the line saying more did not fit
@@ -299,9 +303,8 @@ local function did(view,cv,x,y,w,h,build,snap,you,report,st,attribution,crumb_ke
  end
  local items,stimm,node_of=measured(build,rows)
  local lines_of=lines_by_node(rows)
- local mode=view.io_did_view=="bars"and "bars"or "table"
  if mode=="bars"then coverage(view,cv,x,y,w,h,items,stimm,node_of,build,st,lines_of)
- else spreadsheet(view,cv,x,y,w,h,items,stimm,node_of,blessing_lines(snap,attribution),st,crumb_key)end
+ else spreadsheet(view,cv,x,y,w,h,items,stimm,node_of,bless,st,crumb_key)end
  -- the view switch along the card's foot
  local bw=(w-24-6*(#VIEWS-1))/#VIEWS
  for i,o in ipairs(VIEWS)do local bx,on=x+12+(i-1)*(bw+6),mode==o[1]
@@ -319,10 +322,11 @@ local function copy_build(snap)
  local ok,done,n,total,_,left=pcall(Copy.copy,snap)
  if not ok then say("Copy Build","The build could not be copied.");mod:error("I/O Copy Build: %s",tostring(done));return end
  if not done then say("Copy Build",n);return end
- -- a new preset always goes at the end, so the popup names no number; what was left out says why: not enough points yet, or no longer on the tree
+ -- a new preset always goes at the end, so the popup names no number; what was left out says why: not enough points yet, no longer on the tree, or no way to it
  left=left or {};local lines={n<total and "Saved as a new loadout preset, with "..n.." of "..total.." talents."or "Saved as a new loadout preset."}
  if (left.points or 0)>0 then lines[#lines+1]="Your character doesn't have enough points for the rest yet."end
- if (left.unlinked or 0)>0 then lines[#lines+1]=left.unlinked==1 and "1 isn't in the talent tree any more."or left.unlinked.." aren't in the talent tree any more."end
+ if (left.gone or 0)>0 then lines[#lines+1]=left.gone==1 and "1 isn't in the talent tree any more."or left.gone.." aren't in the talent tree any more."end
+ if (left.unlinked or 0)>0 then lines[#lines+1]=left.unlinked.." can't be reached in the talent tree any more."end
  lines[#lines+1]="Pick it in your inventory to use it."
  say("Build Copied",table.concat(lines,"\n"))
 end

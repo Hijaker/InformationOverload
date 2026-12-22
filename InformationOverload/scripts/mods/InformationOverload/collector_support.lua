@@ -31,17 +31,40 @@ return function(mod, api, d)
     local pending = setmetatable({}, {__mode = "k"})
     local KIND = {revive = "revives", pull_up = "saves", remove_net = "saves", rescue = "saves"}
     local function kind_of(ext) local ok, k = pcall(ext.interaction_type, ext);return ok and k or nil end
+    -- a help up is counted once, whether the interaction or the game's notice of it comes first
+    local helped = setmetatable({}, {__mode = "k"})
+    local spent, last_clock = setmetatable({}, {__mode = "k"}), 0
+    local function data_of(unit) return ScriptUnit.has_extension(unit, "unit_data_system") end
+    local function read(data, name) local ok, c = pcall(data.read_component, data, name);return ok and c or nil end
+    -- who was revived is kept beside the count for the hover on Revives; a bot has no id of its own
+    local function credit(actor, target, field)
+        helped[target] = last_clock;bump(actor, field)
+        local m, id = live(), member(actor)
+        local row = field == "revives" and m and id and m.support and m.support[id]
+        if row then local who = member(target) or "bot";row.revived = row.revived or {};row.revived[who] = (row.revived[who] or 0) + 1 end
+    end
     mod:hook_safe("PlayerInteracteeExtension", "started", function(self, actor)
         invoke(function() pending[self._unit] = {kind = kind_of(self), actor = actor} end)
     end)
     -- DMF takes one hook a mod per function, and collectors.lua already hooks stopped, so it calls this
     function S.stopped(self, result, actor)
-        if result ~= "success" then return end
+        if result ~= "success" then pending[self._unit] = nil;return end
         local p = pending[self._unit];pending[self._unit] = nil
         local kind = p and p.kind ~= "none" and p.kind or kind_of(self)
         actor = actor or (p and p.actor)
         local field = KIND[kind]
-        if field and actor and actor ~= self._unit then bump(actor, field) end
+        if field and actor and actor ~= self._unit then credit(actor, self._unit, field) end
+    end
+    -- An ability that gets someone up (a Syringe, a shout, a prayer) has no interaction: the game says who did it a moment before the one
+    -- helped leaves their state. The same notice for an interaction is left to that. Gives the state they were helped from.
+    local HELP = {knocked_down = "revives", netted = "saves", ledge_hanging = "saves", hogtied = "saves"}
+    function S.raised(target, actor)
+        if not target or not actor or target == actor then return end
+        local data = data_of(target);local c = data and read(data, "character_state");local state = c and c.state_name;local field = HELP[state]
+        local p = pending[target]
+        if not field or p and KIND[p.kind] and (p.actor or actor) == actor or helped[target] and last_clock - helped[target] <= 2 then return end
+        credit(actor, target, field)
+        return state
     end
 
     -- Dodges: the server plays a successful melee dodge's sound on the dodging player for every client, one for each dodge the game counts
@@ -57,9 +80,10 @@ return function(mod, api, d)
     -- Your own blitzes and abilities: the call the game itself counts, once each, not again when a frame is played over. Some
     -- abilities (Chorus, Telekine Shield, Stimm Field) spend their charge on the server alone, so your charge dropping with no
     -- such call just before counts them too.
-    local spent, last_clock = setmetatable({}, {__mode = "k"}), 0
     mod:hook_safe("PlayerUnitAbilityExtension", "consume_ability_usage_cost", function(self, ability_type)
         invoke(function()
+            -- when hosting, the game makes the call for teammates too, whose own are counted below
+            if self._unit ~= local_unit() then return end
             local field = ability_type == "combat_ability" and "abilities" or ability_type == "grenade_ability" and "blitzes"
             if not field or not (self._equipped_abilities and self._equipped_abilities[ability_type]) then return end
             local data = ScriptUnit.has_extension(self._unit, "unit_data_system")
@@ -110,9 +134,29 @@ return function(mod, api, d)
     -- Each frame: who is pinned and by what, and teammates' blitzes and abilities from their charge; once a gameplay second, coherency
     local seen_ability = setmetatable({}, {__mode = "k"})
     local COUNTED = {combat_ability = "abilities", grenade_ability = "blitzes"}
+    -- Brain Burst and Smite build peril and never spend a charge: a cast is their damaging action starting, read alike for you and a teammate
+    local CAST = {psyker_smite = {action_use_power = true}, psyker_chain_lightning = {action_spread = true, action_spread_charged = true}}
+    -- A Sister teammate's Acts of Faith share a pool that drains for other reasons too, so a use is the action that spends it, run for as
+    -- long as it takes to spend it. The Syringe spends only when it reaches someone, which the game tells every client (S.syringe).
+    local FAITH = {
+        dauntless_prayer = {template = "dauntless_prayer", action_pray = 0},
+        dauntless_whip = {template = "dauntless_whip", action_whip_left = 0, action_whip_right = 0},
+        dauntless_banner = {template = "dauntless_banner", action_place = .2},
+        dauntless_buff_drone = {template = "dauntless_area_buff_drone", action_place = .35},
+        dauntless_holy_grenade = {template = "holy_grenade", action_throw_grenade = .1, action_underhand_throw_grenade = .1},
+        dauntless_syringe = {},
+    }
+    -- the game tells of one Syringe twice for its target and again for each ally its group heal reaches, all at once
+    local injected = setmetatable({}, {__mode = "k"})
+    function S.syringe(unit)
+        if not unit or unit == local_unit() then return end
+        local since = last_clock - (injected[unit] or -1);if since >= 0 and since < .3 then return end;injected[unit] = last_clock
+        local ext = ScriptUnit.has_extension(unit, "ability_system");local equipped = ext and ext:equipped_abilities()
+        for kind, field in pairs(COUNTED) do local a = equipped and equipped[kind];if a and a.name == "dauntless_syringe" then bump(unit, field) end end
+    end
+    -- your own uses the game makes no call for, handed to Talents & Blessings too
+    local function own_use(name) if mod.io_attribution_ability then mod.io_attribution_ability(name) end end
     local next_sample, last_sample, sample_m
-    local function data_of(unit) return ScriptUnit.has_extension(unit, "unit_data_system") end
-    local function read(data, name) local ok, c = pcall(data.read_component, data, name);return ok and c or nil end
     local function charge_uses(unit, data, now, own)
         local ext = ScriptUnit.has_extension(unit, "ability_system");if not ext then return end
         local last = seen_ability[unit];if not last then last = {};seen_ability[unit] = last end
@@ -122,6 +166,17 @@ return function(mod, api, d)
             if name and c then
                 if name == "broker_missile_launcher" then
                     -- its shots spend grenade charges, which the game does not count as blitzes
+                elseif kind == "grenade_ability" and CAST[name] then
+                    local w = read(data, "weapon_action")
+                    local at = w and w.template_name == name and CAST[name][w.current_action_name] and w.start_t
+                    if at and at ~= last.cast then bump(unit, field);last.cast = at;if own then own_use(name) end end
+                elseif not own and FAITH[name] then
+                    local f, w = FAITH[name], read(data, "weapon_action")
+                    local wait = w and w.template_name == f.template and f[w.current_action_name]
+                    if wait then
+                        local at = w.start_t;if at ~= last.began then last.began = at;last.began_at = now end
+                        if at ~= last[field] and now - last.began_at >= wait then last[field] = at;bump(unit, field) end
+                    end
                 elseif kind == "combat_ability" and name:find("^cryptic") then
                     -- your own is counted by the call; a teammate's each time it turns on
                     if own then last[kind .. "_active"] = c.active == true else
@@ -132,7 +187,7 @@ return function(mod, api, d)
                         local before = last[kind]
                         if before and before - r >= .5 * cost then
                             local called = own and spent[unit] and spent[unit][kind]
-                            if not (called and now - called <= 1) then bump(unit, field) end
+                            if not (called and now - called <= 1) then bump(unit, field);if own then own_use(name) end end
                         end
                         last[kind] = r
                     end
@@ -172,6 +227,7 @@ return function(mod, api, d)
     end
     -- a health init means the handle now holds a new enemy
     function S.forget(unit) if unit then pinned[unit] = nil;saved[unit] = nil end end
+    function S.leave() pinned, saved = setmetatable({}, {__mode = "k"}), setmetatable({}, {__mode = "k"}) end
     S.FIELDS = FIELDS
     return S
 end

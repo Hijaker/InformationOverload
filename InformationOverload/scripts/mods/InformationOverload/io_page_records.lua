@@ -5,20 +5,21 @@ local D=mod:io_dofile(base.."io_view_definitions")
 local K=mod:io_dofile(base.."io_data_stats")
 local Nav=mod:io_dofile(base.."dashboard_navigation")
 local RD=mod:io_dofile(base.."io_records_damage")
+local Name=mod:io_dofile(base.."display_name")
 local C,DASH,CN=D.c,K.dash,K.class_names
 local X,W=D.left,D.width
-local ND={{"downs","Downs"},{"pounces","Pox Hound Pounces"},{"nets","Trapper Nets"},{"mutant_charges","Mutant Catches"},{"deaths","Deaths"},{"pickups","Pickups"},{"friendly_fire","Friendly Fire Damage"}}
+local ND={{"downs","Downs"},{"pounces","Pox Hound Pounces"},{"nets","Trapper Nets"},{"mutant_charges","Mutant Catches"},{"deaths","Deaths"},{"pickups","Pickups"},{"revives","Revives"},{"saves","Saves"},{"friendly_fire","Friendly Fire Damage"}}
 local RES={{"all","All Missions"},{"win","Wins"},{"loss","Losses"}}
 -- on All Patches each record names the patch of the mission that set it
 local function nondamage(view,cv,tracker,s,res,y,every)
- local sum=Nav.incident_outcome_summary(tracker,not every and s.patch or nil,s.mode,res~="all"and res or nil)
+ local sum=Nav.kept_incident_summary(tracker,not every and s.patch or nil,s.mode,res~="all"and res or nil,true)
  if not sum then return K.empty(view,cv,y,"No Non-Damage Records Yet")end
  local b,src,runs=sum.best,sum.sources,sum.record_runs
  local patches={};if every then for _,r in ipairs(tracker.data.run_history or {})do patches[r.id]=r.context and r.context.patch end end
  local function tag(id)return every and runs[id]~=nil and RD.patch_of(patches[runs[id]])or nil end
  local function cell(id,text)local n=b[id];if not n or n<=0 then return {DASH,nil,C.muted}end;return {text or (id:find("friendly_fire",1,true)and K.exact(n)or tostring(n)),tag(id)}end
  local function top(own_id,other_id)local own,other=b[own_id]or 0,b[other_id]or 0;local n=math.max(own,other);if n<=0 then return {DASH,nil,C.muted}end
-  local me=own>=other;local source=src[me and own_id or other_id]or {};local who=me and " (You)"or source.friend_name and " ("..source.friend_name..")"or ""
+  local me=own>=other;local source=src[me and own_id or other_id]or {};local mate=Name.shown(source.friend_name);local who=me and " (You)"or mate and " ("..mate..")"or ""
   local num=own_id:find("friendly_fire",1,true)and K.exact(n)or tostring(n);return {num.." · "..(CN[source.class]or "Unknown Class")..who,tag(me and own_id or other_id)}end
  local list={}
  for _,f in ipairs(ND)do local own=f[1]=="mutant_charges"and "mutant_charges_mission"or "personal_"..f[1].."_mission";local team="team_"..f[1].."_mission"

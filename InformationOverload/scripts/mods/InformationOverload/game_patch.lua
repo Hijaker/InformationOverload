@@ -6,8 +6,19 @@ P.UNKNOWN="unverified-patch"
 function P.display(value)
  return type(value)=="string" and value:match("^(%d+%.%d+)") or "Unknown Patch"
 end
--- a patch as a page names it: Patch 1.10, or Unknown Patch
-function P.label(value)local d=P.display(value);return d=="Unknown Patch"and d or "Patch "..d end
+-- a patch as a page names it: 1.10, or the whole 1.10.0 while the save holds another group of that patch, as a Yes to a hotfix made up to 1.1.3
+function P.name(value)
+ local d,mod=P.display(value),get_mod and get_mod("information_overload");local twins=mod and mod.io_patch_twins
+ return twins and twins[d]and P.normalize(value)or d
+end
+-- notes which of the save's patches share their first two numbers
+function P.tell_apart(patches)
+ local mod=get_mod and get_mod("information_overload");if not mod then return end
+ local seen,twins={},{};for _,p in ipairs(patches)do if P.normalize(p)then local d=P.display(p);if seen[d]then twins[d]=true end;seen[d]=true end end
+ mod.io_patch_twins=twins
+end
+-- the same with its word: Patch 1.10, or Unknown Patch
+function P.label(value)local d=P.name(value);return d=="Unknown Patch"and d or "Patch "..d end
 -- whether patch a came before patch b: numbered patches in order, then any other after them in string order
 function P.older(a,b)
  local x,y={tostring(a):match("^(%d+)%.(%d+)%.(%d+)$")},{tostring(b):match("^(%d+)%.(%d+)%.(%d+)$")}
@@ -16,6 +27,13 @@ function P.older(a,b)
 end
 function P.normalize(value)
     return type(value)=="string" and value:match("^(%d+%.%d+%.%d+)") or nil
+end
+-- the game version as it runs, read as loosely as it can be: 1.15 is 1.15.0 and v1.15.0 is 1.15.0, so a new way of writing it still
+-- tells a new patch apart
+function P.game_version(value)
+    local strict=P.normalize(value);if strict or type(value)~="string" then return strict end
+    local a,b,c=value:match("(%d+)%.(%d+)%.?(%d*)");if not a then return nil end
+    return a.."."..b.."."..(c~=""and c or "0")
 end
 -- Merge persistent rows, not just their labels. Historical maxima retain
 -- the matching weapon/run provenance; counters are summed only when additive.
@@ -192,7 +210,7 @@ function P.bind(mod,previous)
     local state=mod.io_data_get("stats_patch_group_v1")or {}
     state.group=P.normalize(state.group);state.seen=P.normalize(state.seen)
     local pending,shown
-    local function version() return P.normalize(APPLICATION_SETTINGS and APPLICATION_SETTINGS.game_version) end
+    local function version() return P.game_version(APPLICATION_SETTINGS and APPLICATION_SETTINGS.game_version) end
     local function persist()
         mod.io_data_set("stats_patch_group_v1",state);if mod.io_storage then mod.io_storage:flush()end
     end
@@ -209,6 +227,9 @@ function P.bind(mod,previous)
             if not state.split_from and state.group and P.display(state.seen)~=P.display(state.group)and P.display(state.settled)~=P.display(state.seen) then state.split_from=state.seen end
             state.seen=actual;persist()
         end
+        -- going back to an older version than the newest seen, as from a beta branch, is never a new patch: nothing is asked, matches go
+        -- where they went, and the newest stays the one a return to it is measured from
+        if state.seen and actual~=state.seen and P.older(actual,state.seen)then pending=nil;return state.group end
         if actual~=state.seen then pending=actual
             -- the moment a new patch was first seen, so a No can be changed later from the right match
             if not state.split_from and not (type(state.seen_at)=="table"and state.seen_at.version==actual)and os and os.date then state.seen_at={version=actual,at=os.date("%Y-%m-%d %H:%M:%S")};persist()end
@@ -219,6 +240,8 @@ function P.bind(mod,previous)
         current()
         if not pending or shown or not allowed or not Managers.event then return end
         local actual=pending;shown=true
+        -- an answer given another way first, by Split Patch Records in Settings, leaves this popup's answers doing nothing
+        local function open()return get_mod("information_overload")==mod and pending==actual end
         local function choose(new_group)
             -- a No leaves the first version answered No as the one a later split starts its patch from; a Yes clears it
             if new_group then state.group=actual;state.split_from=nil
@@ -230,20 +253,29 @@ function P.bind(mod,previous)
             title_text_unlocalized="Information Overload: New Game Patch",
             description_text_unlocalized="Game version "..actual.." detected. Should this patch get its own records? They start from your current ones, and the old patch keeps its records as they are.",
             options={
-                {text="No, Keep My Current Records",no_localization=true,close_on_pressed=true,callback=function() if get_mod("information_overload")~=mod then return end;choose(false) end},
+                {text="No, Keep My Current Records",no_localization=true,close_on_pressed=true,callback=function() if not open()then return end;choose(false) end},
                 {text="Yes, Give This Patch Its Own Records",no_localization=true,close_on_pressed=true,callback=function()
-                    if get_mod("information_overload")~=mod then return end
+                    if not open()then return end
+                    -- a copy that fails leaves the patch matches go under as it was and asks again next launch, and never reaches the game's popup
                     local policy=P.policy(state.group,actual)
-                    if mod.io_apply_patch then mod.io_apply_patch(state.group,actual,policy) end;choose(true)
+                    local ok,err=true,nil;if mod.io_apply_patch then ok,err=pcall(mod.io_apply_patch,state.group,actual,policy)end
+                    if not ok then
+                        if mod.error then mod:error("I/O could not give the new patch its own records: %s",tostring(err))end
+                        if mod.echo then mod:echo("Information Overload could not give this patch its own records. Matches stay under the current patch, and it asks again next launch.")end
+                        return
+                    end
+                    choose(true)
                 end},
             },
         })
     end
     -- the patch matches go under, the first newer one answered No (from before that was kept, the newest the game has run) and when it
     -- was first seen, if it was; take makes it the patch matches go under from now on, for a No changed later
-    local control={state=function()current();local new=state.split_from or (state.seen~=state.group and P.display(state.seen)~=P.display(state.group)and P.display(state.settled)~=P.display(state.seen) and P.older(state.group,state.seen)and state.seen)or nil
+    -- a newer patch not yet answered is offered too, so Split Patch Records in Settings answers it when the popup never came up
+    local control={state=function()current();local new=state.split_from or (state.seen~=state.group and P.display(state.seen)~=P.display(state.group)and P.display(state.settled)~=P.display(state.seen) and P.older(state.group,state.seen)and state.seen)
+        or (pending and state.group and P.display(pending)~=P.display(state.group)and P.older(state.group,pending)and pending)or nil
         local at=new and type(state.seen_at)=="table"and state.seen_at.version==new and state.seen_at.at or nil;return state.group,new,at end,
-        take=function(new)state.group=new;state.split_from=nil;state.settled=state.seen;persist()end}
+        take=function(new)state.group=new;state.split_from=nil;state.settled=state.seen;if pending==new then state.seen=new;pending=nil end;persist()end}
     return current,update,control
 end
 return P

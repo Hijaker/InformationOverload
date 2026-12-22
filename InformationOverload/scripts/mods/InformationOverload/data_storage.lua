@@ -262,10 +262,9 @@ end
 -- Keep compact reconstruction sources resident; large viewing/test data stays file-backed.
 local detail_fields={attribution=true,measurements=true,experimental=true,combat_timeline=true,party_records=true,damage=true,team_damage=true,performance=true,damage_diagnostics=true,compact_damage_test=true,talent_test=true,talent_calibration=true}
 -- What a match keeps in memory, its line: every field but these, large and read one match at a time, which stay in its file and
--- are read when asked for, so a launch reads each patch's one file of lines and no match file.
+-- are read when asked for, so a launch reads each patch's files of lines and no match file.
 local file_fields={hyperviolence_poc=true,barrel_pops=true,friendly_fire_pairs=true,pickup_states=true}
 for k in pairs(detail_fields)do file_fields[k]=true end
-S.file_fields=file_fields
 local function in_line(k)return not file_fields[k]and k~="stats_excluded"end
 -- A match's line keeps only your own build of its operatives' loadouts; the squad's stay in its file, read on the pages that show them.
 local function own_context(c)
@@ -284,12 +283,16 @@ local function whole_context(c,saved)local t={};for k,v in pairs(c)do t[k]=v end
 function S:release_details()self.detail_file=nil;self.detail_value=nil end
 -- a match file read elsewhere, held as if history_detail had read it
 function S:hold_details(file,value)self.detail_file=file;self.detail_value=value end
+function S:tell_lost(file,change)
+ self.lost=self.lost or {};local key=change and "change "..file or file;if self.lost[key]then return end;self.lost[key]=true
+ if self.tell then self.tell(change and "A saved match file could not be read, so a change to that match was not saved. Other matches are not affected."or "A saved match file could not be read, so that match's details can't be shown. Everything else works, and saving works.")end
+end
 function S:history_detail(desc)
  if self.detail_file~=desc.file then
   -- a match file gone or damaged since the launch is told once, and whoever asked fails as before, so nothing is saved without it
   local ok,value=pcall(self.read,self,desc.file)
-  if not ok or type(value)~="table"then self.lost=self.lost or {}
-   if not self.lost[desc.file]then self.lost[desc.file]=true;if self.tell then self.tell("A saved match file could not be read, so that match's details can't be shown. Everything else works, and saving works.")end end
+  if not ok or type(value)~="table"then
+   self:tell_lost(desc.file)
    error(ok and "Missing match file"or value,0)
   end
   self.detail_value=value;self.detail_file=desc.file
@@ -315,7 +318,7 @@ end
 local FIGURES={"io_damage_total","io_damage_reported","io_team_damage_total","io_damage_useful","io_team_damage_useful"}
 -- The damage figures are worked out by the records' own rules as a match is saved, and what pages read ahead by warm_parts.lua. A
 -- change to either, or to what a line keeps, moves this number, and a launch then reads each match's file once to work them out again.
-S.FIGURES_VERSION=4
+S.FIGURES_VERSION=6
 -- the oldest figures version whose lines hold the fields a line holds now; a change to what a line keeps moves it up to FIGURES_VERSION
 S.LINE_SHAPE=3
 -- a match's line as its patch's file of lines holds it: its line fields, the names of the fields left in its file, and the damage
@@ -340,14 +343,55 @@ local function line_same(run,snap,step)
  for k in pairs(snap)do if rawget(run,k)==nil then return false end end
  return true
 end
+-- A match read at a launch keeps no copy of those fields to compare with. Each is told by a number worked out from everything in it,
+-- whatever order its keys come in, so an edit inside one still changes the number and the match is written again; two different
+-- tables share a number once in 67 million. A string counts as a number drawn for it this session, so no number outlives the session.
+local PRINT_M=67108859
+local print_ids,print_seed={},48271
+local frexp,floor,huge=math.frexp,math.floor,math.huge
+local function print_of(v,step)
+ local t=type(v)
+ if t=="string"then local id=print_ids[v];if not id then print_seed=print_seed*48271%2147483647;id=print_seed%PRINT_M;print_ids[v]=id end;return id end
+ if t=="number"then
+  if v%1==0 and v>=0 and v<PRINT_M then return (v*40503+12289)%PRINT_M end
+  if v~=v or v==huge or v==-huge then return 1 end
+  -- always a whole number, so a table's sum comes out the same in any order
+  local i=floor(v);local f=(v-i)*4503599627370496;if f%1==0 then return (i%PRINT_M*7919+f%PRINT_M+3)%PRINT_M end
+  local m,e=frexp(v);return (m*9007199254740992%PRINT_M+(e+2000)*7919)%PRINT_M
+ end
+ if t~="table"then return v and 31337 or 271828 end
+ local mt=getmetatable(v);if mt and mt.io_materialize then v=mt.io_materialize(v)end
+ local h,n=977,0
+ for k,x in pairs(v)do local a,b=print_of(k),print_of(x,step);h=h+(a*40503+b)%PRINT_M*((b+15485863)%PRINT_M)%PRINT_M;n=n+1 end
+ if step then step(n)end
+ return h%PRINT_M
+end
+S.print_of=print_of
+-- what line_snapshot keeps, with a number in place of each copy
+local function line_print(run,step)
+ local raw,h={},{};for k,v in pairs(run)do if in_line(k)then if k=="completion_markers"then v=without_end_screen(v)elseif k=="context"then v=own_context(v)end
+  if type(v)=="table"and not by_table[k]then h[k]=print_of(v,step)else raw[k]=v end end end
+ return {v=raw,h=h}
+end
+local function print_same(run,p,step)
+ local raw,h=p.v,p.h
+ for k,v in pairs(run)do if in_line(k)then if k=="completion_markers"then v=without_end_screen(v)elseif k=="context"then v=own_context(v)end
+  if type(v)=="table"and not by_table[k]then if h[k]~=print_of(v,step)then return false end elseif v~=raw[k]or h[k]~=nil then return false end end end
+ for k in pairs(raw)do if rawget(run,k)==nil then return false end end
+ for k in pairs(h)do if rawget(run,k)==nil then return false end end
+ return true
+end
 -- A match from its line: what pages read is in memory, and the rest is read from its file when asked for.
 function S:history_stub(desc,line,taken)
  local summary,fields={},{}
  for k,v in pairs(line.f or {})do summary[k]=v end;for _,k in ipairs(line.x or {})do fields[k]=true end
- -- the line its file of lines is written from holds its own copy of what is compared by a copy, so an edit to the match, made through
- -- it or through a table it shares with the mission it came from, never reaches that file; a save has those copies already, in its snapshot
- local snap,f=taken and taken.snap,{}
- for k,v in pairs(line.f or {})do if type(v)=="table"and not by_table[k]then if snap and k~="completion_markers"and snap[k]~=nil then v=snap[k]else v=clone(v)end end;f[k]=v end
+ -- one a save wrote holds, in the line its file of lines is written from, its own copy of what is compared by a copy, so an edit to the
+ -- match, made through it or through a table it shares with the mission it came from, never reaches that file; the save has those
+ -- copies already, in its snapshot. One read at a launch shares them with its line, and the save that finds an edit writes both again;
+ -- all but its completion markers, as the End Screen's moment is set inside them, is left out of the compare and stays out of that file.
+ local snap,f=taken and taken.snap
+ if taken then f={};for k,v in pairs(line.f or {})do if type(v)=="table"and not by_table[k]then if snap and k~="completion_markers"and snap[k]~=nil then v=snap[k]else v=clone(v)end end;f[k]=v end
+ else f=line.f or {};if type(f.completion_markers)=="table"then f.completion_markers=clone(f.completion_markers)end end
  line={f=f,x=line.x,d=line.d,w=line.w,r=line.r,t=line.t,o=line.o}
  local marks=summary.completion_markers;local in_file=type(marks)=="table"and marks.end_screen or nil
  if desc.end_screen~=nil and in_file==nil then local m={};if type(marks)=="table"then for k,v in pairs(marks)do m[k]=v end end;m.end_screen=desc.end_screen;summary.completion_markers=m end
@@ -372,8 +416,16 @@ function S:history_stub(desc,line,taken)
   local details=store:history_detail(ref.desc);return squad_loadouts(own,details.context and details.context.operative_loadouts)
  end
  mt.io_fields=fields;mt.io_file=function()return ref.desc.file end
+ -- the match again as a table of its own, its details still in the same file, for one changed apart from it until a save commits
+ mt.io_twin=function(row)
+  local twin=store:history_stub(ref.desc,ref.line);local own=store.history_refs[twin]
+  for k in pairs(own.fields)do own.fields[k]=nil end;for k in pairs(fields)do own.fields[k]=true end
+  own.snap,own.print,own.end_screen,own.dropped=ref.snap,ref.print,ref.end_screen,ref.dropped
+  for k in pairs(twin)do rawset(twin,k,nil)end;for k,v in pairs(row)do rawset(twin,k,v)end
+  return twin
+ end
  setmetatable(summary,mt)
- ref.snap=taken and taken.snap or line_snapshot(f,nil,true);self.history_refs[summary]=ref
+ if taken then ref.snap=taken.snap or line_snapshot(f,nil,true)else ref.print=line_print(f)end;self.history_refs[summary]=ref
  return summary
 end
 -- a match decoded whole becomes a stub, keeping only its line; one written again from its file names the details copied across
@@ -390,10 +442,17 @@ function S:line_stale(run)local ref=self.history_refs[run];local o=ref and ref.l
 function S:refresh_line(run)
  local ref=self.history_refs[run];if not ref or not self:line_stale(run)then return false end
  local mt=getmetatable(run);local value=mt.io_materialize(run);local fresh=line_of(value,damage_info(value))
- ref.line={f=ref.line.f,x=ref.line.x,d=fresh.d,w=fresh.w,r=fresh.r,t=ref.line.t}
+ -- it names the rules it was worked out by, so a file of lines still under older rules for the rest does not mark it old again
+ ref.line={f=ref.line.f,x=ref.line.x,d=fresh.d,w=fresh.w,r=fresh.r,t=ref.line.t,o=S.FIGURES_VERSION}
  for _,name in ipairs(FIGURES)do mt[name]=fresh.d[name]end
  mt.io_damage_total=mt.io_damage_total or 0;mt.io_damage_useful=mt.io_damage_useful or false;mt.io_team_damage_useful=mt.io_team_damage_useful or false;mt.io_warm=fresh.w
  return true
+end
+-- a match held in memory names its file where a backup move takes it, whether or not the save writes its records
+function S:follow_moves(moves)
+ if not(moves and moves[1])then return end
+ local to={};for _,move in ipairs(moves)do to[move.from]=move.to end
+ for _,ref in pairs(self.history_refs)do local file=to[ref.desc.file];if file then ref.desc=clone(ref.desc);ref.desc.file=file end end
 end
 function S:compact_history(view,dirty,late)
  view,dirty=view or self.values,dirty or self.dirty
@@ -414,7 +473,7 @@ function S:compact_history(view,dirty,late)
     if ref and ref.desc.file~=desc.file and taken and taken.known then
      -- one written again from its file keeps what it holds in memory and reads the rest from the file just written, which has
      -- every detail it had, and is compared later with the snapshot taken before that file was packed
-     ref.desc=clone(desc);ref.snap=taken.snap;ref.line=taken.line;ref.end_screen=taken.end_screen;for k in pairs(taken.known.fields)do ref.fields[k]=true end
+     ref.desc=clone(desc);ref.snap=taken.snap;ref.print=nil;ref.line=taken.line;ref.end_screen=taken.end_screen;for k in pairs(taken.known.fields)do ref.fields[k]=true end
      local mt=getmetatable(run);for k,v in pairs(taken.info)do mt[k]=v end
     elseif ref and ref.desc.file~=desc.file then local mt=getmetatable(run);local full=mt and mt.io_materialize and mt.io_materialize(run)or run;for k,v in pairs(full)do run[k]=v end;setmetatable(run,nil);self.history_refs[run]=nil end
    elseif run and not (ref and ref.desc.file==desc.file)then
@@ -439,7 +498,8 @@ function S:history_descriptor(run)
  -- a field held in memory beyond its line, set or brought in to be edited, is written with it
  for k in pairs(run)do if file_fields[k]then return nil end end
  if ref.dropped then return nil end
- if ref.snap and line_same(run,ref.snap,self:stepper())then return clone(ref.desc)end
+ if ref.snap then if line_same(run,ref.snap,self:stepper())then return clone(ref.desc)end
+ elseif ref.print and print_same(run,ref.print,self:stepper())then return clone(ref.desc)end
 end
 -- A missing or unreadable file is left out and listed in the catalog's missing list, which keeps
 -- it off the cleanup pass. Its entry or records chunk stays in the catalog until the mod writes
@@ -449,13 +509,18 @@ function S:skip(key,desc,reason,match)
  local r=desc and clone(desc)or {};r.key=key;r.reason=tostring(reason);r.match=match
  self.skipped=self.skipped or {};self.skipped[#self.skipped+1]=r
 end
+local sequence_names={lifetime_records_v1="lifetime",solo_records_v1="solo",psykhanium_logs_v1="logs"}
 function S:dataset_load(entry,key)
- local kind,lost=datasets[key],false;local rebuild=kind=="general"and entry.history_present
+ local kind,lost,shared_lost=datasets[key],false,false;local rebuild=kind=="general"and entry.history_present
  local function part(desc,patch,category)
   if not kind then return self:resolve(desc)end
   local ok,v=pcall(self.resolve,self,desc)
   if ok and type(v)=="table"and (patch or v.schema==1 and type(v.rows)=="table")then return v end
-  self:skip(key,desc,ok and "Damaged saved records"or v);lost=true
+  self:skip(key,desc,ok and "Damaged saved records"or v);lost=true;if not patch then shared_lost=true end
+  -- a dataset's shared file this launch could not read for the first time is marked unread: what loaded in its place is empty, and its owner
+  -- keeps that from being saved over it. One a launch before could not read either is taken as gone, as before.
+  if key and not patch and type(desc)=="table"and desc.file then local before=false;for _,r in ipairs(self.prior_missing or {})do if r.file==desc.file then before=true end end
+   if not before then self.unread=self.unread or {};self.unread[key]=true end end
   if patch and not rebuild then local h=self.held_chunks or {};self.held_chunks=h;h[kind]=h[kind]or {};h[kind][patch]=h[kind][patch]or {};h[kind][patch][category]=desc end
  end
  local data=clone(kind and (part(entry.shared)or {schema=1,rows={}})or assert(part(entry.shared),"Missing shared records"))
@@ -470,7 +535,7 @@ function S:dataset_load(entry,key)
   local function stale(p)if descs[p]then self.lines_stale=self.lines_stale or {};self.lines_stale[descs[p].file]=true end end
   -- lines from before the figures last changed are kept aside, for a match whose file cannot be read
   local function lines_of(p)
-   if not tried[p]and descs[p]then tried[p]=true;local ok,v=pcall(self.resolve,self,descs[p])
+   if not tried[p]and descs[p]then tried[p]=true;local ok,v=pcall(self.lines_read,self,descs[p])
     if ok and type(v)=="table"and type(v.lines)=="table"and v.v==S.FIGURES_VERSION then lines[p]=v.lines else stale(p);if ok and type(v)=="table"and type(v.lines)=="table"then old[p]=v.lines;oldv[p]=tonumber(v.v)or 0 end end
    end
    return lines[p]
@@ -494,7 +559,8 @@ function S:dataset_load(entry,key)
    elseif line then self:skip(key,desc,"Missing match file",kind and true)
    else local was=old[p]and old[p][at[p]]
     -- a match from its line under older rules, which keeps the old rules' number, so its patch's lines are written under it
-    local function from_old()local line={};for k,v in pairs(was)do line[k]=v end;line.o=math.min(tonumber(line.o)or oldv[p],oldv[p])
+    -- one the file names as worked out under newer rules than the rest keeps its own number
+    local function from_old()local line={};for k,v in pairs(was)do line[k]=v end;line.o=tonumber(line.o)or oldv[p]
      local run=self:history_stub(desc,line);data.run_history[#data.run_history+1]=run;ids[tostring(desc.id)]=true
      if self.launch_runs and not again then self.launch_runs[desc.file]={desc=desc,run=run,read=true}end
     end
@@ -521,18 +587,34 @@ function S:dataset_load(entry,key)
      local desc=clone(r);desc.key,desc.reason,desc.match=nil,nil,nil
      local at=#data.run_history+1;if id then for i,run in ipairs(data.run_history)do if (tonumber(run.id)or 0)>id then at=i;break end end end
      table.insert(data.run_history,at,self:history_load(desc,full));listed[r.file]=true;ids[tostring(r.id)]=true
-     data.history_cache_rebuild_required=true;self.restored=self.restored or {};self.restored[key]=true
+     data.single_hits_checked=nil;data.history_cache_rebuild_required=true;self.restored=self.restored or {};self.restored[key]=true
     end
    end
   end
  end
  if entry.cache_pending then data.history_cache_rebuild_required=true end
- if data.history_cache_rebuild_required then
-  local seq=tonumber(data.run_sequence)or 0;for _,run in ipairs(data.run_history or {})do seq=math.max(seq,tonumber(run.id)or 0)end
+ -- the counter of a shared file not read starts again past every number a match, a missing one or a backup has
+ local set=shared_lost and sequence_names[key]
+ if data.history_cache_rebuild_required or set then
+  local seq=tonumber(data.run_sequence)or 0;for _,run in ipairs(data.run_history or {})do seq=math.max(seq,tonumber(run.id)or 0);if set then for _,id in ipairs(run.merged_segment_ids or {})do seq=math.max(seq,tonumber(id)or 0)end end end
+  if set then for _,b in ipairs(self.prior_backups or {})do local e=b.entries and b.entries[key];seq=math.max(seq,b.seq and tonumber(b.seq[set])or 0)
+   for _,list in ipairs({e and e.history or {},b.missing or {}})do for _,r in ipairs(list)do if r.key==nil or r.key==key then seq=math.max(seq,tonumber(r.id)or 0)end end end
+   if set=="lifetime"then for _,id in ipairs(b.merged or {})do seq=math.max(seq,tonumber(id)or 0)end end end end
   for _,list in ipairs({missing,self.skipped or {}})do for _,r in ipairs(list)do if r.key==key and r.match then seq=math.max(seq,tonumber(r.id)or 0)end end end
   data.run_sequence=seq
  end
  validate_dataset(data);return data
+end
+-- A patch's lines as the one list, whether they are in one file or, past S.LINES_BLOCK matches, in files of that many each; a file
+-- that is missing or damaged raises as the one file does, and files that do not share one rules number give none.
+function S:lines_read(d)
+ if type(d.blocks)~="table"then return self:resolve(d)end
+ local n,out=tonumber(d.n),{lines={}}
+ for i,block in ipairs(d.blocks)do local v=self:resolve(block)
+  if not n or type(v)~="table"or type(v.lines)~="table"or i>1 and v.v~=out.v then return nil end
+  out.v=v.v;for j,line in ipairs(v.lines)do out.lines[(i-1)*n+j]=line end
+ end
+ return out
 end
 local recovery_keys={unfinished_run_v1=true,solo_unfinished_v1=true}
 function S:entry_load(key,entry)
@@ -548,11 +630,18 @@ local function referenced(entry,paths)
  if type(entry.file)=="string"then paths[entry.file]=true end
  for _,child in pairs(entry)do if type(child)=="table"then referenced(child,paths)end end
 end
+-- the same for a whole catalog; its backups' files are worked out once for each list of them
+local backup_files=setmetatable({},{__mode="k"})
+local function catalog_files(manifest,paths)
+ for key,child in pairs(manifest)do if key=="backups"then local files=backup_files[child];if not files then files={};referenced(child,files);backup_files[child]=files end
+  for path in pairs(files)do paths[path]=true end elseif type(child)=="table"then referenced(child,paths)end end
+end
 -- Records datasets still fail closed on a damaged shape: holding one back would let a fresh
 -- value replace the entry and the cleanup pass delete its files.
+local shared_marks={private_mode_v1=true,mortis_mode_v1=true,control_tracking_v55=true,counted_entries=5}
 function S:load_manifest(manifest)
  assert(type(manifest)=="table"and manifest.format==1 and type(manifest.entries)=="table","Invalid storage catalog")
- self.prior_missing=manifest.missing
+ self.prior_missing=manifest.missing;self.prior_backups=manifest.backups
  -- the records first, so the datasets that list the same matches share them rather than reading their lines
  local keys={};for key in pairs(manifest.entries)do keys[#keys+1]=key end
  table.sort(keys,function(a,b)if (a=="lifetime_records_v1")~=(b=="lifetime_records_v1")then return a=="lifetime_records_v1"end;return a<b end)
@@ -564,7 +653,44 @@ function S:load_manifest(manifest)
     if not recovery_keys[key]then self.held=self.held or {};self.held[key]=true end
    end
   end
- end;self.prior_missing=nil;return values
+ end
+ -- a shared file another program held for a moment is tried once more, and its dataset loaded again when it reads
+ for key in pairs(clone(self.unread or {}))do local entry=manifest.entries[key];local ok,v=pcall(self.read,self,entry.shared.file)
+  if ok and type(v)=="table"then self.unread[key]=nil;if self.held_chunks then self.held_chunks[datasets[key]]=nil end
+   local left={};for _,r in ipairs(self.skipped or {})do if r.key~=key then left[#left+1]=r end end;self.skipped=left[1]and left or nil
+   values[key]=self:dataset_load(entry,key)end
+ end
+ -- records without their shared file read as moved by every one-time change, so none runs again on them before S:bring_back has the file's own marks
+ local records=self.unread and self.unread.lifetime_records_v1 and values.lifetime_records_v1
+ if records then records.shared_unread=true;for name,value in pairs(shared_marks)do records[name]=value end end
+ self.prior_missing=nil;self.prior_backups=nil;return values
+end
+-- What only the records' shared file holds, from one read late, put into the records as they are now: anything set since wins.
+local function rejoin(data,old)
+ local function join(name,into,from)for id,v in pairs(type(from[name])=="table"and from[name]or {})do into[name]=into[name]or {};if into[name][id]==nil then into[name][id]=clone(v)end end end
+ local function top(name)local a,b=tonumber(data[name]),tonumber(old[name]);if a or b then data[name]=math.max(a or 0,b or 0)end end
+ if type(old.friend_tracking)=="table"then data.friend_tracking=type(data.friend_tracking)=="table"and data.friend_tracking or {}
+  for _,name in ipairs({"tracked","aliases"})do join(name,data.friend_tracking,old.friend_tracking)end;top("friend_tracking_revision");data.friend_tracking_revision=(data.friend_tracking_revision or 0)+1 end
+ join("character_names",data,old)
+ for _,name in ipairs({"history_damage_reset_after","run_sequence","history_policy_revision"})do top(name)end
+ local carries,known={},{}
+ for _,list in ipairs({old.history_patch_carries or {},data.history_patch_carries or {}})do for _,c in ipairs(list)do local id=tostring(c.old).."|"..tostring(c.new).."|"..tostring(c.after_run);if not known[id]then known[id]=true;carries[#carries+1]=clone(c)end end end
+ if carries[1]then data.history_patch_carries=carries end
+ if data.self_leave_pending==nil then data.self_leave_pending=clone(old.self_leave_pending)end
+end
+-- The records' shared file an earlier launch could not read is kept on the missing list and tried at each launch; once it reads, what it held
+-- goes back into the records and into the ones a mission left part way began on, and everything is counted again. True when they changed.
+function S:bring_back(key,...)
+ if self.unread and self.unread[key]then return false end
+ local changed=false;local entry=self.manifest.entries[key];local live=entry and entry.shared and entry.shared.file;local old={}
+ for _,r in ipairs(self.manifest.missing or {})do if r.key==key and not r.match and type(r.file)=="string"and r.file~=live and r.file:find("shared/"..tostring(datasets[key]).."-",1,true)then
+  local ok,v=pcall(self.read,self,r.file);if ok and type(v)=="table"and v.schema==1 and type(v.rows)=="table"then old[#old+1]=v;self.rejoined=self.rejoined or {};self.rejoined[r.file]=key end end end
+ for i=1,select("#",...)do local data=select(i,...);if type(data)=="table"then
+  -- the marks the file held, or none when it is gone for good, so the one-time changes run as they would have
+  if data.shared_unread then changed=true;data.shared_unread=nil;for name in pairs(shared_marks)do data[name]=old[#old]and old[#old][name]or nil end;data.history_cache_rebuild_required=true end
+  for j=#old,1,-1 do changed=true;rejoin(data,old[j]);data.history_cache_rebuild_required=true end
+ end end
+ return changed
 end
 -- Combat checkpoints have their own small atomic journal. Completed history
 -- and the derived-data catalog are not rewritten by this path.
@@ -704,16 +830,18 @@ function S:open_checkpoint(from_backup)
  local files=self.timeline_files or {};self.timeline_files=files
  for _,path in ipairs({"recovery/checkpoint-0.json","recovery/checkpoint-1.json","recovery/checkpoint.json","recovery/checkpoint.json.bak"})do
   local ok,envelope=pcall(self.read,self,path)
-  if ok and type(envelope)=="table"then
+  -- a slot that decodes to anything but an envelope is passed by
+  ok=ok and type(envelope)=="table"
+  if ok then
    local tl=type(envelope.timeline)=="table"and envelope.timeline
    for _,chunk in ipairs(tl and type(tl.chunks)=="table"and tl.chunks or {})do if type(chunk)=="table"and timeline_file(chunk.file)then files[chunk.file]=true end end
    last=math.max(last,tl and tonumber(tl.last)or 0)
   end
-  if ok and envelope and envelope.format==1 and(tostring(envelope.base_revision)==tostring(self.manifest.revision)or from_backup and(tonumber(envelope.base_revision)or 0)>(tonumber(self.manifest.revision)or 0))and envelope.snapshot then candidates[#candidates+1]=envelope end
+  if ok and envelope.format==1 and(tostring(envelope.base_revision)==tostring(self.manifest.revision)or from_backup and(tonumber(envelope.base_revision)or 0)>(tonumber(self.manifest.revision)or 0))and envelope.snapshot then candidates[#candidates+1]=envelope end
  end
  while self.a.read(timeline_path(last+1))do last=last+1 end
  for i=1,last do files[timeline_path(i)]=true end;self.timeline_last=last
- table.sort(candidates,function(a,b)local x,y=tonumber(a.base_revision)or 0,tonumber(b.base_revision)or 0;if x~=y then return x>y end;return (a.serial or 0)>(b.serial or 0)end)
+ table.sort(candidates,function(a,b)local x,y=tonumber(a.base_revision)or 0,tonumber(b.base_revision)or 0;if x~=y then return x>y end;return (tonumber(a.serial)or 0)>(tonumber(b.serial)or 0)end)
  for _,envelope in ipairs(candidates)do
   local loaded,value=pcall(function()
    local snapshot=clone(envelope.snapshot)
@@ -725,7 +853,7 @@ function S:open_checkpoint(from_backup)
   if loaded then
    self.values.unfinished_run_v1=value
    if envelope.cache_revision then self.values.cache_revision_v1=clone(envelope.cache_revision)end
-   self.checkpoint_serial=envelope.serial or 0;self.dirty.unfinished_run_v1=true;self.pending=true;self.journal_active=true
+   self.checkpoint_serial=tonumber(envelope.serial)or 0;self.dirty.unfinished_run_v1=true;self.pending=true;self.journal_active=true
    self.cache={};self:release_details();return true
   end
  end
@@ -741,7 +869,8 @@ function S:recovery_encode(snapshot,before,serial,timeline)
  return '{"format":1,"serial":'..self:encode(serial)..',"base_revision":'..self:encode(self.manifest.revision)..',"snapshot":'..self:encode(snapshot)..',"before":'..self.encoded_before_bytes..(timeline and ',"timeline":'..self:encode(timeline)or '')..(self.values.cache_revision_v1 and ',"cache_revision":'..self:encode(self.values.cache_revision_v1)or '')..'}'
 end
 function S:journal_ready()
- local m=self.values.unfinished_run_v1;return m and m.data_before and self.manifest.entries.lifetime_records_v1 and true or false
+ -- never while a SoloPlay match is under way, as only the catalog holds its checkpoint
+ local m=self.values.unfinished_run_v1;return m and m.data_before and self.values.solo_unfinished_v1==nil and self.manifest.entries.lifetime_records_v1 and true or false
 end
 -- Everything the envelope says is encoded in one frame; the baseline before it
 -- and the chunk and file writes after it may spread over frames in a job.
@@ -792,7 +921,7 @@ end
 local function transfer(self,manifest)
  local pending,obsolete={},{}
  for _,move in ipairs(manifest.backup_moves or {})do if self.a.exists(move.from)then pending[#pending+1]=move end end
- for _,path in ipairs(manifest.backup_obsolete or {})do if self.a.exists(path)then obsolete[#obsolete+1]=path end end
+ for _,path in ipairs(manifest.backup_obsolete or {})do if not imported_path(path)and self.a.exists(path)then obsolete[#obsolete+1]=path end end
  if not(pending[1]or obsolete[1])then return true end
  local bytes=self:encode_sliced(manifest)
  if self.a.read("index.json.bak")~=bytes and not(self.a.write("index.json.bak",bytes)and self.a.read("index.json.bak")==bytes)then return false end
@@ -826,14 +955,19 @@ function S:open()
  if tmp then local ok,new=pcall(self.decode,self,tmp);local old_ok,old=false,nil;if backup then old_ok,old=pcall(self.decode,self,backup)end
   if not ok or type(new)~="table"or old_ok and type(old)=="table"and(tonumber(new.revision)or 0)<=(tonumber(old.revision)or 0)then tmp=nil else bytes=tmp end
  end
- if not bytes and not backup then self.ready=true
+ if not bytes and not backup then
+  -- one there but held by another program is not a first launch
+  if self.a.exists("index.json")or self.a.exists("index.json.bak")then error("The saved catalog could not be read, as another program may have it open. Restart the game to try again.",0)end
+  self.ready=true
   -- no catalog at all, yet match files from an earlier one are on disk
   if self.tell and self.a.exists("Loaded Data")then self.tell("No saved catalog was found, but match files from earlier saves are still in the Loaded Data folder.\nMatch History and records start empty, and those files are left as they are.\nImport I/O Match History in Settings can rebuild them from those files.")end
   return false
  end
  local ok,manifest,values
- for index,candidate in ipairs({bytes or false,backup or false})do if candidate then
-  self.skipped,self.held,self.held_chunks,self.restored,self.unreported=nil,nil,nil,nil,nil;ok,manifest=pcall(self.decode,self,candidate)
+ -- a damaged index.json whose backup does not load either, as when the save that wrote the backup again was cut off, leaves the catalog of
+ -- that save, written and read back, in index.json.tmp
+ for index=1,3 do local candidate=index==1 and bytes or index==2 and backup or index==3 and bytes and not tmp and self.a.read("index.json.tmp")or nil;if index==3 then tmp=candidate end;if candidate then
+  self.skipped,self.held,self.held_chunks,self.restored,self.unreported,self.unread=nil,nil,nil,nil,nil,nil;ok,manifest=pcall(self.decode,self,candidate)
   -- a pending move's files are read from where they are, and moved only once this catalog has loaded
   if ok then self.backup_sources={};for _,move in ipairs(type(manifest)=="table"and type(manifest.backup_moves)=="table"and manifest.backup_moves or {})do if type(move)=="table"then self.backup_sources[move.to]=move.from end end
    self.cache={};self.launch_runs={};ok,values=pcall(self.load_manifest,self,manifest);if not ok then self.backup_sources=nil end
@@ -843,9 +977,10 @@ function S:open()
    for _,r in ipairs(self.skipped or {})do self.pending=true;if not known[r.file or r.reason]then self.unreported=self.unreported or {};self.unreported[r.file or r.reason]=true end end
    for key in pairs(self.restored or {})do self.dirty[key]=true;self.pending=true end
    for key in pairs(self.lines_due or {})do self.dirty[key]=true;self.pending=true end;self.lines_due=nil
-   local resumed=self:open_checkpoint(index==2);self.launch_runs=nil;if index==2 then self.recovered=true;self.pending=true
+   -- a recovery journal that cannot be opened costs the mission it held, never the saved data
+   local opened,resumed=pcall(self.open_checkpoint,self,index==2);resumed=opened and resumed;self.launch_runs=nil;if index==2 then self.recovered=true;self.pending=true
     if self.tell then self.tell("The saved catalog could not be read, so its backup from the save before was loaded.\nThe last match saved may be missing from Match History"..(resumed and "." or ", and records are as they were before it.").."\nIts match file is still on disk, and Import I/O Match History in Settings can bring it back."..(resumed and "\nThe mission under way was brought back from its recovery journal." or ""))end
-   elseif tmp and not self.a.commit("index.json",tmp)then self.pending=true else self.index_verified=true end;return true end
+   elseif tmp and not self.a.commit("index.json",tmp,index==3 and tmp or nil)then self.pending=true;self.recovered=index==3 or nil else self.index_verified=true end;return true end
  end end
  self.launch_runs=nil
  error("Information Overload catalog could not be verified; existing files and settings were retained")
@@ -853,32 +988,32 @@ end
 function S:get(key)return self.values[key]end
 -- A reset drops what was held back for these keys, so an unreadable file of the old data never comes back into the new.
 function S:forget(keys)
- self:settle();local gone={};for _,key in ipairs(keys)do gone[key]=true;if self.held then self.held[key]=nil end;if self.held_chunks and datasets[key]then self.held_chunks[datasets[key]]=nil end end
+ self:settle();local gone={};for _,key in ipairs(keys)do gone[key]=true;if self.held then self.held[key]=nil end;if self.unread then self.unread[key]=nil end;if self.held_chunks and datasets[key]then self.held_chunks[datasets[key]]=nil end end
  local function keep(list)local out={};for _,r in ipairs(list or {})do if not gone[r.key]then out[#out+1]=r end end;return out[1]and out or nil end
  self.skipped=keep(self.skipped);self.manifest.missing=keep(self.manifest.missing);self.pending=true
 end
 -- Backups live in the catalog, newest last, so a reset or restore lands in the same atomic commit as the values it replaces.
 function S:backups()return self.manifest.backups or {}end
--- What the catalog holds for these keys becomes a backup (none when info is nil); its missing match files go with it, so they come back only on a restore.
+-- What the catalog holds for these keys becomes a backup (none when info is nil); its missing match files go with it, and leave the live list, unless the caller stages them again.
 function S:stash(keys,info)
  self:settle();local b=clone(info or {});b.entries={};local gone={}
  for _,key in ipairs(keys)do gone[key]=true;if datasets[key]then assert(not self.dirty[key],"Save before a reset");b.entries[key]=clone(self.manifest.entries[key])end end
  for _,r in ipairs(self.manifest.missing or {})do if gone[r.key]and r.match then b.missing=b.missing or {};b.missing[#b.missing+1]=clone(r)end end
  local list=clone(self:backups());if info then list[#list+1]=b end
- self.undo={missing=self.manifest.missing,skipped=self.skipped,held=self.held and clone(self.held),held_chunks=self.held_chunks and clone(self.held_chunks)}
+ self.undo={missing=self.manifest.missing,skipped=self.skipped,held=self.held and clone(self.held),held_chunks=self.held_chunks and clone(self.held_chunks),unread=self.unread and clone(self.unread)}
  self:forget(keys);self.staged_backups=list
 end
 function S:stage(list,missing)self:settle();self.staged_backups=list;self.staged_missing=missing;self.pending=true end
 function S:unstage()
- local u=self.undo;if u then self.manifest.missing,self.skipped,self.held,self.held_chunks=u.missing,u.skipped,u.held,u.held_chunks end
+ local u=self.undo;if u then self.manifest.missing,self.skipped,self.held,self.held_chunks,self.unread=u.missing,u.skipped,u.held,u.held_chunks,u.unread end
  self.undo,self.staged_backups,self.staged_missing=nil,nil,nil
 end
 -- Loads like the launch does, without touching what the launch held back.
 function S:backup_load(b)
- local skipped,held,prior,restored=self.skipped,self.held_chunks,self.prior_missing,self.restored
+ local skipped,held,prior,restored,unread=self.skipped,self.held_chunks,self.prior_missing,self.restored,self.unread
  self.skipped,self.held_chunks,self.prior_missing,self.restored=nil,nil,b.missing or {},nil
  local ok,values=pcall(function()local out={};for key,entry in pairs(b.entries or {})do if datasets[key]then out[key]=self:dataset_load(entry,key)end end;return out end)
- local lost=self.skipped or {};self.skipped,self.held_chunks,self.prior_missing,self.restored=skipped,held,prior,restored
+ local lost=self.skipped or {};self.skipped,self.held_chunks,self.prior_missing,self.restored,self.unread=skipped,held,prior,restored,unread
  if not ok then error(values,0)end;return values,lost
 end
 -- The previous catalog's files are kept one commit longer, so a second commit with nothing new removes the backups' files at once.
@@ -935,9 +1070,54 @@ local function history_mark(v)local h=v and v.run_history;return h and #h..":"..
 function S:inherit(old,new,policy)
  self:settle();self.inheritances[new]={old=old,new=new,policy=clone(policy)};for key in pairs(datasets)do self.dirty[key]=true end;self.pending=true
 end
--- Spread over frames, an old file past this size is compared byte for byte with the new one instead of decoded in one frame,
--- and one that differs only in key order is written again.
+-- Spread over frames, an old file past this size is compared byte for byte with the new one first, never decoded in one frame. Equal
+-- records built into new tables, as a launch or the hub's replay builds them, encode in another key order, so one whose bytes differ
+-- is then compared by value a part at a time, and the bytes found to say the same as the file are kept, so the next save compares
+-- bytes alone. Only one that holds something else is written again.
 S.compare_whole=64*1024
+-- the most of an old file's bytes decoded at once for that
+S.compare_part=32*1024
+-- The same value in another key order is the same bytes in another order, so bytes of another length or sum hold another value,
+-- which is most changed files told without a decode.
+local function same_letters(a,b,pause)
+ if #a~=#b then return false end
+ local byte,x,y=string.byte,0,0
+ for i=1,#a,16384 do for j=i,math.min(i+16383,#a)do x=x+byte(a,j);y=y+byte(b,j)end;pause()end
+ return x==y
+end
+-- Whether a file's JSON holds this value, decoding no more than a part of it at once: an object past a part is taken a few fields at a
+-- time, by where they start and end. nil when it cannot tell, as with a list past a part, and the file is then written again.
+function S:same_json(s,value,step)
+ local limit=self.compare_part
+ local function pause()self:pause(true)end
+ local function same(text,v)
+  if #text<=limit then local ok,old=pcall(self.decode,self,text);if not ok then return nil end;return equal(old,v,step)end
+  if type(v)~="table"then return false end
+  local mt=getmetatable(v);if mt and mt.io_materialize then v=mt.io_materialize(v)end
+  local fields=json_fields(text,pause);if not fields then return nil end
+  local seen,batch,size=0,{},0
+  local function flush()
+   if size==0 then return true end
+   local ok,old=pcall(self.decode,self,"{"..table.concat(batch,",").."}");batch,size={},0;pause()
+   if not ok or type(old)~="table"then return nil end
+   for k,x in pairs(old)do seen=seen+1;if not equal(x,v[k],step)then return false end end
+   return true
+  end
+  for raw,span in pairs(fields)do
+   local n=span[2]-span[1]+1
+   if n>limit then
+    local ok,key=pcall(self.decode,self,'{"'..raw..'":0}');key=ok and type(key)=="table"and next(key);if key==nil or key==false then return nil end
+    seen=seen+1;local r=same(text:sub(span[1],span[2]),v[key]);if not r then return r end
+   else batch[#batch+1]='"'..raw..'":'..text:sub(span[1],span[2]);size=size+n
+    if size>=limit then local r=flush();if not r then return r end end
+   end
+  end
+  local r=flush();if not r then return r end
+  local have=0;for _ in pairs(v)do have=have+1 end
+  return have==seen
+ end
+ return same(s,value)
+end
 function S:descriptor(path,value,previous,whole)
  -- an older save's entry with no file of its own, as the per-friend summaries were, is written again rather than compared
  if previous and (previous.file or previous.transforms)then
@@ -946,7 +1126,11 @@ function S:descriptor(path,value,previous,whole)
    local bytes=self:bytes(previous.file);self:pause(true)
    if bytes and #bytes>self.compare_whole then
     local new=self:encode_sliced(value);if new==bytes then return clone(previous)end
-    self:immutable(path,value,new);return {file=path}
+    local alike=self.alike or {};self.alike=alike
+    if alike[previous.file]==new then return clone(previous)end
+    if same_letters(bytes,new,function()self:pause(true)end)and self:same_json(bytes,value,step)then alike[previous.file]=new;return clone(previous)end
+    -- a file left behind takes the bytes kept for it along
+    alike[previous.file]=nil;self:immutable(path,value,new);return {file=path}
    end
    if bytes then ok,old=pcall(self.decode,self,bytes)end
   -- read past the cache, which would hold every old match an Import compares until the save ends
@@ -983,26 +1167,38 @@ function S:dataset_build(data,kind,old,revision)
  self:history_build(entry,data,kind,old,revision)
  return entry
 end
+-- where a match file's bytes hold each field, and the match's context when its line left builds out and its damage parts, decoded; nil
+-- when they are no match or lack a detail the match left there
+local function left_in_file(self,run,ref,bytes,pause)
+ pause();local spans=bytes and json_fields(bytes,pause);if not spans then return nil end
+ local read={}
+ local function decoded(k)local ok,v=pcall(self.decode,self,bytes:sub(spans[k][1],spans[k][2]));if ok then read[k]=v end;return ok end
+ if ref.line and ref.line.t and type(rawget(run,"context"))=="table"and not(spans.context and decoded("context")and type(read.context)=="table")then return nil end
+ for k in pairs(ref.fields or {})do if rawget(run,k)==nil and not(spans[k]and(k~="damage"and k~="team_damage"or decoded(k)))then return nil end end
+ return spans,read
+end
+-- whether a match can be written again from its file, by the checks history_rewrite makes
+function S:rewritable(run,pause)
+ local mt=getmetatable(run);local file=mt and mt.io_file and mt.io_file();if not file then return true end
+ pause=pause or function()end;local ref=self.history_refs[run]
+ -- one still in the Import folder is written from the whole of its file, with whatever that holds
+ if not ref or imported_path(file)then ref={}end
+ local ok,bytes=pcall(self.bytes,self,file);return ok and left_in_file(self,run,ref,bytes,pause)~=nil
+end
 -- A saved match changed in memory is written again with the details it left in its file copied across as they are, so no step
 -- decodes that file whole; only its damage parts are decoded, for the figures pages read. One whose file cannot be read, or no
 -- longer holds a detail, writes nothing and keeps its entry, so the next launch leaves it out like any missing match.
 function S:history_rewrite(run,ref,path)
- local bytes=self:bytes(ref.desc.file);self:pause(true)
- local spans=bytes and json_fields(bytes,function()self:pause(true)end)
+ local bytes=self:bytes(ref.desc.file);local spans,read=left_in_file(self,run,ref,bytes,function()self:pause(true)end)
  if not spans then return clone(ref.desc)end
  local resident,known,probe,parts={},{fields={}},{context=run.context},{}
  for k,v in pairs(run)do resident[k]=v;if file_fields[k]then known.fields[k]=true;if k=="damage"or k=="team_damage"then probe[k]=v end end end
  -- the squad's builds its line left out are written again from its file
- if ref.line and ref.line.t and type(resident.context)=="table"then local span=spans.context;if not span then return clone(ref.desc)end
-  local ok,saved=pcall(self.decode,self,bytes:sub(span[1],span[2]));if not ok or type(saved)~="table"then return clone(ref.desc)end
-  resident.context=whole_context(resident.context,saved.operative_loadouts)
- end
+ if read.context then resident.context=whole_context(resident.context,read.context.operative_loadouts)end
  for k in pairs(ref.fields or {})do if rawget(run,k)==nil then
-  local span=spans[k];if not span then return clone(ref.desc)end
-  local text=bytes:sub(span[1],span[2]);known.fields[k]=true;parts[#parts+1]=self.a.json.encode(k)..":"..text
-  if k=="damage"or k=="team_damage"then local ok,v=pcall(self.decode,self,text);if not ok then return clone(ref.desc)end;probe[k]=v end
+  known.fields[k]=true;parts[#parts+1]=self.a.json.encode(k)..":"..bytes:sub(spans[k][1],spans[k][2]);if read[k]~=nil then probe[k]=read[k]end
  end end
- bytes=nil;self:pause(true)
+ bytes,read=nil,nil;self:pause(true)
  local marks=resident.completion_markers
  -- the snapshot keeps the figures worked out from the damage, never the damage, which would be held for every match until the save ends
  if self.snapshots then
@@ -1020,7 +1216,7 @@ function S:history_build(entry,data,kind,old,revision)
   local prefix=safe(run.context and run.context.patch).."/"..match_folder(kind)
   local id=safe(run.id or i);local previous=old_history[tostring(run.id)]
   local desc=self:history_descriptor(run);local ref=self.history_refs[run];local written=not desc
-  if written and ref and not imported_path(ref.desc.file)then desc,written=self:history_rewrite(run,ref,loaded_path(self,prefix..id.."-"..revision..".json"))
+  if written and ref and not imported_path(ref.desc.file)then desc,written=self:history_rewrite(run,ref,loaded_path(self,prefix..id.."-"..revision..".json"));if not written then self:tell_lost(ref.desc.file,true)end
   elseif written then
    -- an imported match whose file has gone writes nothing and keeps its entry, so the next launch leaves it out like any missing match
    if ref then if self.detail_file==ref.desc.file then self:release_details()end;if not pcall(self.history_detail,self,ref.desc)then desc=clone(ref.desc)end end
@@ -1028,7 +1224,7 @@ function S:history_build(entry,data,kind,old,revision)
    if written then local mt=getmetatable(run);local value=mt and mt.io_materialize and mt.io_materialize(run)or run
     -- taken before the file is packed, so a change made while a save spread over frames runs differs from it and is saved next time
     if self.snapshots then local marks=value.completion_markers;self.snapshots[run]={snap=line_snapshot(value,self:stepper()),line=line_of(value,damage_info(value)),end_screen=type(marks)=="table"and marks.end_screen or nil}end
-    desc=self:descriptor(loaded_path(self,prefix..id.."-"..revision..".json"),value,(not ref or imported_path(ref.desc.file))and previous or nil)
+    desc=self:descriptor(loaded_path(self,prefix..id.."-"..revision..".json"),value,(not ref or imported_path(ref.desc.file))and previous and not imported_path(tostring(previous.file))and previous or nil)
    end
   end
   local marks=run.completion_markers;local mark=type(marks)=="table"and marks.end_screen or nil
@@ -1038,24 +1234,49 @@ function S:history_build(entry,data,kind,old,revision)
  end
  self:history_lines(entry,old,kind,revision,lines)
 end
--- Each patch's lines go in one file beside its matches, in the order the catalog lists them. A patch whose list is the same files as
--- before keeps its file; one with a match written, added or gone is written again.
+-- Each patch's lines go in its own file or files beside its matches, in the order the catalog lists them. A patch whose list is the same files as
+-- before keeps its file; one with a match written, added or gone is written again, and so is one where fewer or more lines are from
+-- before the damage rules changed than when its file was written, so each batch the tidy works out again is kept.
+-- A patch with more matches than S.LINES_BLOCK keeps its lines in files of that many each, in the same order, and a save writes only
+-- the files whose matches changed, so a match added to a long patch writes the last one, not every line of the patch. The entry is
+-- then {file=the first, n=the size, v=the rules number, blocks={one entry a file}}; a patch at or under the size keeps the one file.
+S.LINES_BLOCK=32
 function S:history_lines(entry,old,kind,revision,lines)
  local function order(history)
   local parts,out={},{};for _,d in ipairs(history or {})do local p=tostring(d.patch);local t=parts[p]or {};parts[p]=t;t[#t+1]=tostring(d.id).."="..tostring(d.file)..";"end
-  for p,t in pairs(parts)do out[p]=table.concat(t)end;return out
+  for p,t in pairs(parts)do out[p]=table.concat(t)end;return out,parts
  end
- local was,now,by=order(old and old.history),order(entry.history),{}
+ local was,was_parts=order(old and old.history);local now,now_parts=order(entry.history);local by={}
+ local B=S.LINES_BLOCK
  for i,d in ipairs(entry.history)do local p=tostring(d.patch);by[p]=by[p]or {};by[p][#by[p]+1]=lines[i]end
  entry.history_lines={}
  for p,list in pairs(by)do
   local kept=old and old.history_lines and old.history_lines[p]
-  if kept and was[p]==now[p]and not (self.lines_stale and self.lines_stale[kept.file])then entry.history_lines[p]=clone(kept)
+  local stale=0;for i=1,#list do local o=list[i]and tonumber(list[i].o);if o and o<S.FIGURES_VERSION then stale=stale+1 end end
+  if kept and was[p]==now[p]and (kept.old or 0)==stale and not (self.lines_stale and self.lines_stale[kept.file])then entry.history_lines[p]=clone(kept)
   else local whole=true;for i=1,#list do if not (list[i]and list[i].r)then whole=false end end
    -- a match with no line, as one whose file could not be read, leaves its patch to the match files until it has one
    -- one kept from an old line keeps the old rules' number, so the next launch reads the match files again
    local v=S.FIGURES_VERSION;for i=1,#list do local o=list[i]and tonumber(list[i].o);if o and o<v then v=o end end
-   if whole then entry.history_lines[p]=self:descriptor(loaded_path(self,safe(p).."/"..match_folder(kind).."lines-"..revision..".json"),{v=v,lines=list},nil);self:pause(true)end
+   -- under older rules, a line worked out by the current ones says so, as a match saved since has no number of its own
+   if whole and v<S.FIGURES_VERSION then local named={};for i=1,#list do local line=list[i];if line.o==nil then local c={};for k,x in pairs(line)do c[k]=x end;c.o=S.FIGURES_VERSION;line=c end;named[i]=line end;list=named end
+   if whole and #list<=B then local d=self:descriptor(loaded_path(self,safe(p).."/"..match_folder(kind).."lines-"..revision..".json"),{v=v,lines=list},nil);d.old=stale>0 and stale or nil;entry.history_lines[p]=d;self:pause(true)
+   elseif whole then
+    -- a file from before is kept when it held these matches' same files and no others, as many of its lines are from before the damage
+    -- rules changed as then, the rules number is the same, and nothing marked the patch's lines to be written again
+    local prior=kept and type(kept.blocks)=="table"and kept.n==B and kept.v==v and not (self.lines_stale and self.lines_stale[kept.file])and kept.blocks
+    local a,b=was_parts[p]or {},now_parts[p];local d={n=B,v=v,blocks={},old=stale>0 and stale or nil}
+    for i=1,math.ceil(#list/B)do local from,to=(i-1)*B+1,math.min(i*B,#list)
+     local aged=0;for j=from,to do local o=tonumber(list[j].o);if o and o<S.FIGURES_VERSION then aged=aged+1 end end
+     if prior and prior[i]and math.min(i*B,#a)==to and (prior[i].old or 0)==aged and table.concat(a,"",from,to)==table.concat(b,"",from,to)then d.blocks[i]=clone(prior[i])
+     else local part={};for j=from,to do part[j-from+1]=list[j]end
+      -- named by the save's number then the file's place, all digits, as the one file's name is
+      local block=self:descriptor(loaded_path(self,safe(p).."/"..match_folder(kind)..string.format("lines-%s%04d.json",tostring(revision),i)),{v=v,lines=part},nil)
+      block.old=aged>0 and aged or nil;d.blocks[i]=block;self:pause(true)
+     end
+    end
+    d.file=d.blocks[1].file;entry.history_lines[p]=d
+   end
   end
  end
  if not next(entry.history_lines)then entry.history_lines=nil end
@@ -1088,9 +1309,9 @@ function S:plan_backup_moves(manifest)
 end
 function S:plan_new_moves(manifest,paths,moves,folders,obsolete,ends)
  local active,carried,fresh={},#moves,false
- referenced(manifest.entries,active)
+ referenced(manifest.entries,active);referenced(manifest.missing,active)
  local function move(from,to)
-  if paths[from]or not self.a.exists(from)then return end
+  if paths[from]or imported_path(from)or not self.a.exists(from)then return end
   assert(not self.a.exists(to),"Backup transfer destination already exists: "..to)
   paths[from]=to;moves[#moves+1]={from=from,to=to}
  end
@@ -1139,20 +1360,20 @@ function S:plan_new_moves(manifest,paths,moves,folders,obsolete,ends)
  if #moves>carried or fresh then
   local keep={};referenced(manifest,keep)
   for _,path in ipairs(self.manifest.owned_files or {})do
-   if not keep[path]and not paths[path]and not ends[path]and not obsolete[path]then obsolete[path]=true;obsolete[#obsolete+1]=path end
+   if not keep[path]and not paths[path]and not ends[path]and not obsolete[path]and not imported_path(path)then obsolete[path]=true;obsolete[#obsolete+1]=path end
   end
  end
 end
 function S:build(revision,checkpoint_only,values,dirty)
  values,dirty=values or self.values,dirty or self.dirty;self.snapshots=setmetatable({},{__mode="k"})
- local manifest={format=1,revision=revision,entries={}}
+ local manifest,whole={format=1,revision=revision,entries={}},{}
  for key,value in pairs(values)do if value~=nil then
   local old=self.manifest.entries[key]
   if old and (not dirty[key]or checkpoint_only==true and key=="lifetime_records_v1")then manifest.entries[key]=clone(old)
   elseif checkpoint_only=="history"and key=="lifetime_records_v1"and old then
    -- Nothing set since the last history save leaves its catalog entry as it was, so the matches are not compared again.
    local entry=clone(old);local mark=history_mark(value);if not mark or self.history_clean~=mark then entry.cache_pending=true;self:history_build(entry,value,datasets[key],old,revision)end;manifest.entries[key]=entry
-  elseif datasets[key]then manifest.entries[key]=self:dataset_build(value,datasets[key],old,revision)
+  elseif datasets[key]then manifest.entries[key]=self:dataset_build(value,datasets[key],old,revision);whole[key]=true
   else
    local snapshot={};for field,item in pairs(value)do if field~="data_before"then snapshot[field]=item end end;local before=value.data_before
    local folder=(key=="unfinished_run_v1"or key=="solo_unfinished_v1")and "recovery/"or "shared/"
@@ -1179,9 +1400,11 @@ function S:build(revision,checkpoint_only,values,dirty)
  -- A listed file drops off once the catalog references it again and it read cleanly this launch.
  local live,now,seen={},{},{};referenced(manifest.entries,live);for _,r in ipairs(self.skipped or {})do if r.file then now[r.file]=true end end
  for _,list in ipairs({self.manifest.missing or {},self.skipped or {},self.staged_missing or {}})do for _,r in ipairs(list)do local id=r.file or r.reason
-  if not seen[id]and (not live[id]or now[id])then seen[id]=true;manifest.missing=manifest.missing or {};manifest.missing[#manifest.missing+1]=clone(r)end
+  -- and a shared file put back into the records goes once they are written with what it held
+  if not seen[id]and (not live[id]or now[id])and not(self.rejoined and whole[self.rejoined[id]])then seen[id]=true;manifest.missing=manifest.missing or {};manifest.missing[#manifest.missing+1]=clone(r)end
  end end
- local backups=self.staged_backups or self:backups();if backups[1]then manifest.backups=clone(backups)end
+ -- the backups are the catalog's own list, neither copied, compared nor read back, unless a reset, restore, delete or import changes them
+ local staged=self.staged_backups;if staged then if staged[1]then manifest.backups=clone(staged,self:stepper())end elseif self:backups()[1]then manifest.backups=self:backups()end
  return manifest
 end
 -- A sliced checkpoint or save runs as a job about 2 ms a frame through step().
@@ -1251,33 +1474,37 @@ local function save_body(self,checkpoint_only,state)
  local check=self.job and self.job.hold and self.job.check;if check then local fine,why=check(manifest);assert(fine,why or "Catalog refused")end
  -- A journal this session wrote but never committed is stale once the catalog
  -- matches; without one, keep a journal that may only have failed to load.
- if equal(manifest.entries,self.manifest.entries)and equal(manifest.missing,self.manifest.missing)and equal(manifest.backups,self.manifest.backups)and not self.prune and not self.recovered and not self.journal_active then self.unverified=nil;if self.journal_written then self:clear_journal()end;self.pending=deferred or false;self.dirty=deferred and {lifetime_records_v1=true}or {};self.cache={};self:release_details();self.inheritances={};self.staged_backups=nil;self.staged_missing=nil;self.undo=nil;carry_late(self,state);return true end
+ if equal(manifest.entries,self.manifest.entries)and equal(manifest.missing,self.manifest.missing)and(manifest.backups==self.manifest.backups or equal(manifest.backups,self.manifest.backups))and not self.prune and not self.recovered and not self.journal_active then self.unverified=nil;if self.journal_written then self:clear_journal()end;self.pending=deferred or false;self.dirty=deferred and {lifetime_records_v1=true}or {};self.cache={};self:release_details();self.inheritances={};self.staged_backups=nil;self.staged_missing=nil;self.undo=nil;carry_late(self,state);return true end
  self:pause(true)
  self:plan_backup_moves(manifest)
- local keep={};referenced(manifest,keep);referenced(self.manifest,keep)
+ local keep={};catalog_files(manifest,keep);catalog_files(self.manifest,keep)
  for _,move in ipairs(manifest.backup_moves or {})do keep[move.from]=true;keep[move.to]=true end
- manifest.owned_files={};for path in pairs(keep)do manifest.owned_files[#manifest.owned_files+1]=path end;table.sort(manifest.owned_files)
+ manifest.owned_files={};for path in pairs(keep)do if not imported_path(path)then manifest.owned_files[#manifest.owned_files+1]=path end end;table.sort(manifest.owned_files)
  -- in a save spread over frames the catalog is packed and encoded a part at a time too
- local bytes=self:encode_sliced(manifest);self:pause(true);self:room(#bytes)
+ local same=manifest.backups;if same~=self.manifest.backups then same=nil end
+ local bytes,head;if same then manifest.backups=nil;head=self:encode_sliced(manifest);bytes=table.concat({head:sub(1,-2),',"backups":',self:encode_sliced(same),"}"})else bytes=self:encode_sliced(manifest)end
+ self:pause(true);self:room(#bytes)
  assert(self.a.write("index.json.tmp",bytes),"Cannot commit Information Overload catalog");self:to_verify("index.json.tmp",bytes);self:verify_pending()
  -- The catalog commits and memory follows it in one frame; only removing files nothing lists any more pauses after it.
  -- the catalog on disk is renamed to the backup only when it is known to be the one in memory, never after a launch from the backup
  local backup=not self.index_verified and(self.recovered or next(self.manifest.entries))and self:encode(self.manifest)or nil
  state.committing=true;self.index_verified=nil;assert(self.a.commit("index.json",bytes,backup),"Cannot commit Information Overload catalog")
- local disk=assert(self:read("index.json"));assert(equal(disk,manifest),"Committed catalog verification failed")
+ local disk;if same then assert(self.a.read("index.json")==bytes,"Committed catalog verification failed");disk=self:decode(head)else disk=assert(self:read("index.json"))end
+ assert(equal(disk,manifest),"Committed catalog verification failed");if same then manifest.backups,disk.backups=same,same end
  if self.fresh_backup or not self.a.exists("index.json.bak")then assert(self.a.write("index.json.bak",self:encode(manifest)),"Cannot preserve the catalog backup")end
  local previous=self.manifest;self.manifest=disk;self.index_verified=true;self.journal_active=nil;self.encoded_before_ref=nil;self.encoded_before_bytes=nil;self.encoded_before_revision=nil;local journal=drop_journal(self);self.pending=false;self.recovered=nil;self.fresh_backup=nil;self.inheritances={};self.staged_backups=nil;self.staged_missing=nil;self.undo=nil;self.prune=nil
  -- a held job's owner follows the commit before anything pauses, so its memory and the catalog never differ across a frame
  local held=self.job;local follow=held and held.hold and held.on_commit;if follow then held.on_commit=nil;follow()end
  self.backup_sources={}
  for _,move in ipairs(disk.backup_moves or {})do self.backup_sources[move.to]=move.from end
+ self:follow_moves(disk.backup_moves)
  if self.remade then for key in pairs(state.dirty)do if not state.late[key]then self.remade[key]=nil end end end
  self.cache={};if checkpoint_only==true then self.dirty.lifetime_records_v1=nil;state.dirty.lifetime_records_v1=nil end;if checkpoint_only~=true or state.dirty.solo_records_v1 or state.dirty.psykhanium_logs_v1 then self:compact_history(state.view,state.dirty,state.late)end;self.dirty=deferred and {lifetime_records_v1=true}or {};self.pending=deferred or false;carry_late(self,state)
  self:finish_backup_moves(disk)
  -- the journal the catalog makes stale, then the files of the catalog before last
  for _,path in ipairs(journal)do self:pause(true);self.a.remove(path)end
  -- Keep current and previous catalog data, including inherited frozen snapshots.
- for _,path in ipairs(previous.owned_files or {})do if not keep[path]then self:pause(true);self.a.remove(path)end end
+ for _,path in ipairs(previous.owned_files or {})do if not keep[path]and not imported_path(path)then self:pause(true);self.a.remove(path)end end
  local stale={};for path in pairs(self.written or {})do if path:sub(1,10)~="migration/"and not keep[path]then stale[#stale+1]=path end end
  for _,path in ipairs(stale)do self:pause(true);self.a.remove(path);self.written[path]=nil end
  return true
@@ -1370,7 +1597,6 @@ end
 function S.game_adapter()
  assert(Mods and Mods.lua and Mods.lua.io and Mods.lua.os and cjson,"File storage is unavailable")
  local io,os=Mods.lua.io,Mods.lua.os;local app=assert(os.getenv("APPDATA"),"APPDATA is unavailable")
- assert(not app:find('["\r\n&|<>%%!]'),"Unsupported APPDATA path")
  local base=app:gsub("\\","/").."/Fatshark/Darktide/";local root=base.."InformationOverload/"
  local a={root=root,json=cjson,created={},directories={}}
  local function full(path)assert(inside(path),"Invalid data path");return root..path end
@@ -1407,6 +1633,8 @@ function S.game_adapter()
    end end
   end
  end
+ -- only where a folder would be made, removed or listed by a shell line, as without those calls, is a path a shell reads wrongly refused
+ assert(win and find or not app:find('["\r\n&|<>%%!]'),"Unsupported APPDATA path")
  local function windows(path)return (path:gsub("/","\\"))end
  -- INVALID_FILE_ATTRIBUTES, read as unsigned or, where another mod declared it signed, as -1
  local function win_exists(path)local at=tonumber(win.GetFileAttributesA(windows(path)));return at~=nil and at~=0xFFFFFFFF and at~=-1 end
@@ -1572,6 +1800,21 @@ function S.game_adapter()
   local wrote=true;for i=1,#bytes,a.part do wrote=f:write(bytes:sub(i,i+a.part-1));if not wrote then break end;pause()end
   box.open=nil;box.path=nil;local closed=f:close();if wrote and closed then a.created[path]=true;return true end;os.remove(full(path));a.failure="could not finish writing "..path;return false
  end
+ -- a file written a piece at a time across frames, under a .part name until done() gives it its own; drop() takes it away unfinished.
+ -- It is open only while a piece is written, as a folder command started between pieces would hold an open one
+ function a.stream(path)
+  local part=path..".part";if not directory(part)then return nil end
+  local s,mode={},"wb"
+  function s.drop()if mode=="ab"then os.remove(full(part))end;mode=nil end
+  local function fail()s.drop();a.failure="could not finish writing "..path;return false end
+  function s.write(bytes)
+   local f=mode and io.open(full(part),mode);if not f then return fail()end
+   mode="ab";local wrote=f:write(bytes);local closed=f:close()
+   if wrote and closed then return true end;return fail()
+  end
+  function s.done()if mode=="ab"and os.rename(full(part),full(path))then mode=nil;return true end;return fail()end
+  return s
+ end
  function a.read_parts(path,pause)
   local f=io.open(full(path),"rb");if not f then return nil end;a.open=f
   local parts={};while true do local s=f:read(a.part);if not s then break end;parts[#parts+1]=s;pause()end
@@ -1610,7 +1853,7 @@ function S.game_adapter()
  -- Newest save folder wins and the others are left alone. information_overload/ is moved
  -- across whole; personal_records/ can still belong to the old mod, so it is only copied.
  function a.import_legacy()
-  if a.read("index.json")or a.read("index.json.bak")then return false end
+  if a.exists("index.json")or a.exists("index.json.bak")then return false end
   for _,name in ipairs({"information_overload","personal_records"})do local read=reader(base..name.."/")
    if read("index.json")or read("index.json.bak")then
     if name=="information_overload"and os.rename(base..name,base.."InformationOverload")then return true end
@@ -1671,7 +1914,7 @@ function S.bind(mod,patch,adapter)
   local error_text=tostring(store)
   -- Fail closed: keep all existing files/settings and disable disk writes.
   store={values={},error=error_text,unavailable=true,a=active_adapter,history_refs={},get=function(self,key)return self.values[key]end,set=function(self,key,value)self.values[key]=value end,flush=function(self)return false,self.error end,inherit=function()end,release_details=function()end}
-  mod:echo("Saving is off. Saved data could not be opened, so nothing will be saved until this is fixed. Your files were left as they are.\n%s",error_text)
+  mod:echo("Saving is off. Saved data could not be opened, so nothing will be saved until this is fixed. Your files were left as they are.\n%s",(error_text:gsub("^.-:%d+: ","")))
  else
   local files={};for _,path in ipairs(active_adapter.skipped or {})do files[path]=true end;for id in pairs(store.unreported or {})do files[id]=true end
   local count=0;for _ in pairs(files)do count=count+1 end

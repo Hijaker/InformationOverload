@@ -65,6 +65,8 @@ return function(mod,api,C)
         if old and old.play_time_seconds==play and old.game_mode_completion_time_seconds==completion then return end
         d.backend={session_id=id,play_time_seconds=play,game_mode_completion_time_seconds=completion,source="ProgressionManager._parse_mission_stats:eor.mission"}
         D.complete(target)
+        -- a saved match's pages are drawn again, a lost one's too, as its length is known only now
+        if saved then mod.io_times_revision=(mod.io_times_revision or 0)+1 end
         tracker.dirty=true
         if mod.info then mod:info("I/O mission time: session=%s playTimeSeconds=%s completionTime=%s",id,play and string.format("%.3f",play)or "Not recorded",completion and string.format("%.3f",completion)or "Not recorded")end
         -- spread over frames, as on the End Screen and in the Mourningstar the player is watching, unless another mission is under way

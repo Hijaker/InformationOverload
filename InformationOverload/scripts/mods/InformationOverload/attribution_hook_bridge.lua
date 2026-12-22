@@ -6,14 +6,16 @@ return function(owner,active)
   methods[method]=methods[method]or {};return methods[method]
  end
  local function pack(...)return {n=select("#",...),...}end
- local function after(fn)
+ -- a fault in an observer after the game's call is told once for its hook, not on every call it keeps failing
+ local told={}
+ local function after(fn,tag)
   return function(func,...)
    local results=pack(func(...));local ok,err=pcall(fn,...)
-   if not ok then owner:error("I/O attribution hook: %s",tostring(err))end
+   if not ok and not told[tag]then told[tag]=true;owner:error("I/O attribution hook: %s",tostring(err))end
    return unpack(results,1,results.n)
   end
  end
- function B.add(class,method,fn,safe)local e=get(class,method);e[#e+1]=safe and after(fn)or fn end
+ function B.add(class,method,fn,safe)local e=get(class,method);e[#e+1]=safe and after(fn,tostring(class)..":"..tostring(method))or fn end
  local function combined(e,core)
   -- DMF supplies the next callback. Bind once, rebuilding only if that callback changes.
   local previous_func,chain

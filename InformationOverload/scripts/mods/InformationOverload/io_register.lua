@@ -35,7 +35,34 @@ return function(mod)
  end
  -- The key: in a mission and on its end screen a tap and a hold do what Settings' choice says, the scoreboard or the panel; on the end screen the panel opens as it opens anywhere else.
  -- With a Scoreboard Key bound, I/O's key only opens and closes the panel and the Scoreboard Key has the scoreboard's part of the choice.
+ -- a text box being typed in on a view or on one of its elements, such as the mod options search or an operative's name
+ local function writing(o,deep)
+  for _,list in pairs(o)do if type(list)=="table"then for _,w in pairs(list)do
+   local c=type(w)=="table"and rawget(w,"content");if type(c)=="table"and rawget(c,"is_writing")then return true end end end end
+  if deep and type(o._elements)=="table"then for _,e in pairs(o._elements)do if type(e)=="table"and writing(e)then return true end end end
+  return false
+ end
+ -- a key pressed while the player types is text: in chat, in any view's text box, in the report's note and in a figure typed on the Move
+ -- screen; and with a popup over the panel it is the popup's
+ local function typing()
+  local ui=Managers.ui;if not ui then return false end
+  if ui.chat_using_input then local ok,on=pcall(ui.chat_using_input,ui);if ok and on then return true end end
+  if ui.view_instance and ui:view_active(name)then local ok,v=pcall(ui.view_instance,ui,name)
+   if ok and type(v)=="table"and (v.io_modal and v.io_modal.typing or v.io_type or v._shut)then return true end end
+  local ok,on=pcall(function()for _,n in pairs(ui:active_views())do local v=n~=name and ui:view_instance(n);if type(v)=="table"and writing(v,true)then return true end end end)
+  return ok and on==true
+ end
+ -- Enter that ends a note or a figure is also the game's chat key, and chat reads it after the panel has let its box go: while the panel
+ -- on top took typing as this frame began, chat does not open
+ mod:hook("ConstantElementChat","_start_chatting",function(func,self,...)
+  local ok,own=pcall(function()local ui=Managers.ui;if not ui:view_active(name)or ui:active_top_view()~=name then return false end
+   local v=ui:view_instance(name);return v~=nil and (v._typing or v.io_modal and v.io_modal.typing or v.io_type)end)
+  if ok and own then return end;return func(self,...)
+ end)
+ local made,lobby=pcall(function()return mod:io_dofile("InformationOverload/scripts/mods/InformationOverload/lobby_key")(mod)end)
+ if not made then mod:error("I/O lobby key: %s",tostring(lobby));lobby=nil end
  function mod.io_key(down)
+  if down~=false and (typing()or lobby and lobby.games())then return end
   -- the panel closed itself on this press, so the same press must not open it again
   if mod.io_key_closed and os.clock()-mod.io_key_closed<.3 then return end
   local sb,ui=mod.io_scoreboard,Managers.ui
@@ -53,6 +80,7 @@ return function(mod)
  end
  function mod.io_scoreboard_key(down)
   local sb,ui=mod.io_scoreboard,Managers.ui;if not sb or not ui then return end
+  if down~=false and typing()then return end
   if down==false then sb.S.release(sb.state,os.clock());return end
   if ui:view_active(name)then return end
   sb.press(false,true)

@@ -5,19 +5,21 @@ local incapacitated={knocked_down=true,dead=true,hogtied=true}
 local function within(at,t,s,strict)local d=t and at-t;return d~=nil and d>=0 and (d<s or not strict and d==s)end
 local function who(p)return {player=p.key,name=p.name,class=p.class,personal=p.personal,steam_id=p.steam_id,steam_name=p.steam_name}end
 -- a Havoc leave made netted, or within 2 seconds of a hit that could kill, as an event; nil for any other leave
-local function attempt(m,p,at)
+local function attempt(m,p,at,mt)
  local hit=m.leave_hits and m.leave_hits[p.id];if hit and not within(at,hit.at,2)then hit=nil end
  if p.state~="netted"and not hit then return nil end
- local e=who(p);e.at=at;e.wall_at=wall();e.cause=p.state=="netted"and "Trapper net"or hit.cause;e.failed=hit and hit.failed==true or false;return e
+ local e=who(p);e.at=at;e.mission_at=mt;e.wall_at=wall();e.cause=p.state=="netted"and "Trapper net"or hit.cause;e.failed=hit and hit.failed==true or false;return e
 end
 local function linked(m,bot)for _,c in ipairs(m.bot_candidates or {})do if c.bot==bot then return c end end end
 function D.hit(m,id,at,cause)
  if m and m.context.mode=="havoc"and id then m.leave_hits=m.leave_hits or {};m.leave_hits[id]={at=at,cause=cause}end
 end
+-- the hit it marked, for a fall only assumed
 function D.fall_death(m,id,at)
- local hit=m and m.leave_hits and m.leave_hits[id];if hit and within(at,hit.at,2)then hit.failed=true end
+ local hit=m and m.leave_hits and m.leave_hits[id];if hit and not hit.failed and within(at,hit.at,2)then hit.failed=true;return hit end
 end
-function D.sample(m,people,bots,at)
+-- at is the collector's own clock, for gaps; mt the gameplay clock the mission's times are read on, when it can be read
+function D.sample(m,people,bots,at,mt)
  if not m or m.context.difficulty=="psykhanium"then return end
  local prev=m.departure_snapshot
  m.all_departures=m.all_departures or {};m.departure_events=m.departure_events or {};m.bot_candidates=m.bot_candidates or {};m.bot_appearances=m.bot_appearances or {}
@@ -28,10 +30,10 @@ function D.sample(m,people,bots,at)
    -- a candidate already linked was linked before this leave, so its bot is not this player's
    if close then for _,candidate in pairs(m.bot_candidates)do if not candidate.bot and within(at,candidate.at,5,true)then candidate.ambiguous=true end end end
    for _,p in ipairs(departures)do
-    local e=who(p);e.character_id=p.id;e.at=at;e.wall_at=wall();m.all_departures[#m.all_departures+1]=e
+    local e=who(p);e.character_id=p.id;e.at=at;e.mission_at=mt;e.wall_at=wall();m.all_departures[#m.all_departures+1]=e
     for _,row in pairs(m.context.operative_roster or {})do if row.account_id==p.key or row.steam_id==p.steam_id and p.steam_id then row.left=true end end
     local clutch=m.operative_clutches and m.operative_clutches[p.key];if clutch and clutch.clutches then clutch.clutches.active=nil;clutch.clutches.standing=false end
-    local event=m.context.mode=="havoc"and attempt(m,p,at);if event then m.departure_events[#m.departure_events+1]=event end
+    local event=m.context.mode=="havoc"and attempt(m,p,at,mt);if event then m.departure_events[#m.departure_events+1]=event end
     local all_down=true;local teammates=0
     for _,old in pairs(prev.people)do teammates=teammates+1;if not incapacitated[old.state]then all_down=false end end
     if all_down and teammates>=2 then local c=who(p);c.at=at;c.ambiguous=close;m.bot_candidates[#m.bot_candidates+1]=c end
@@ -43,7 +45,7 @@ function D.sample(m,people,bots,at)
    for _,c in ipairs(m.bot_candidates)do if not c.bot and not c.ambiguous and within(at,c.at,5)then if candidate then candidate.ambiguous=true;c.ambiguous=true;candidate=nil;break end;candidate=c end end
    if candidate then local bot=newcomers[1];candidate.bot=bot;candidate.pickups=(candidate.pickups or 0)+(m.bot_pickup_events and m.bot_pickup_events[bot]or 0);if m.bot_pickup_events then m.bot_pickup_events[bot]=nil end end
   elseif #newcomers>1 then for _,c in ipairs(m.bot_candidates)do if not c.bot and within(at,c.at,5)then c.ambiguous=true end end end
-  for _,e in ipairs(m.all_departures)do if people[e.player]and not e.returned then e.returned=true;e.returned_at=at;e.returned_wall=wall()end end
+  for _,e in ipairs(m.all_departures)do if people[e.player]and not e.returned then e.returned=true;e.returned_at=at;e.returned_mission_at=mt;e.returned_wall=wall()end end
   for _,e in ipairs(m.departure_events)do if people[e.player]then local p=people[e.player];e.returned=true;e.steam_id=e.steam_id or p.steam_id;e.steam_name=p.steam_name or e.steam_name end end
   for _,c in ipairs(m.bot_candidates)do if people[c.player]then local p=people[c.player];c.returned=true;c.steam_id=c.steam_id or p.steam_id;c.steam_name=p.steam_name or c.steam_name end end
  end

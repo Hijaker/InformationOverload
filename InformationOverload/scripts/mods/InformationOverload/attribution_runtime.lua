@@ -15,9 +15,10 @@ return function(mod,options,api,observer)
  local Blitz=mod:io_dofile(base..'blitz_sources')
  local MinionState=require('scripts/utilities/minion_state')
  local FixedFrame=require('scripts/utilities/fixed_frame')
+ local Block=require('scripts/utilities/attack/block')
  local Reader=load('buff_reader')(observer,Settings)
  local Effects=load('effect_rules')
- local Roster=load('roster')(Buffs,Traits,load('sources'),Effects,load('overrides'),require('scripts/settings/talent/talent_settings').broker_stimm,load('scope'))
+ local Roster=load('roster')(Buffs,Traits,load('sources'),Effects,load('overrides'),require('scripts/settings/talent/talent_settings').broker_stimm,load('scope'),load('blessing_names'))
  local Engine=load('engine')(options,Reader,Settings,Roster,Effects)
  local function pack(...)return {n=select('#',...),...}end
  local activations
@@ -52,20 +53,34 @@ return function(mod,options,api,observer)
   F.attribution(m)
   if activations then activations.finish()end
   Engine.configure(m.attribution,run.loadout,arch.talents or {},selectable,items,unit)
+  if not synchronous_reports()then Engine.host_only()end
   reader_active=true;Reader.enable(true);session,signature,local_unit,last_time=run,key,unit,nil
   return true
  end
+ -- a client has no blackboard; the enemy's target is a field of its game object (minion_perception.lua)
+ local function targeting_other(unit,target)
+  if not HEALTH_ALIVE[target]then return end
+  local spawner=Managers.state.unit_spawner;local id=spawner:game_object_id(target)
+  if not id then return end
+  local target_id=GameSession.game_object_field(Managers.state.game_session:game_session(),id,'target_unit_id')
+  return target_id==NetworkConstants.invalid_game_object_id or spawner:unit(target_id)~=unit
+ end
+ local target_keywords={'bleeding','burning','toxin','taunted'}
+ -- 'other' is neither weapon out (whip, Chordclaw, blitz): no blessing's; nil only when the slot could not be read
+ local function weapon_slot(wielded)return wielded=='slot_primary'and 'melee'or wielded=='slot_secondary'and 'ranged'or wielded and 'other'or nil end
  local function event(unit,target,args,breed)
   local data=unit and ScriptUnit.has_extension(unit,'unit_data_system');local inventory=data and data:read_component('inventory')
-  local state={attack_type=args.attack_type,slot=inventory and inventory.wielded_slot=='slot_primary'and 'melee'or inventory and inventory.wielded_slot=='slot_secondary'and 'ranged'or nil,
-   ability_slot=inventory and inventory.wielded_slot=='slot_combat_ability'or nil,crit=args.is_critical_strike,charge=args.charge_level,tags=breed and breed.tags,source_breed=breed and breed.name}
+  local wielded=inventory and inventory.wielded_slot
+  local state={attack_type=args.attack_type,slot=weapon_slot(wielded),
+   ability_slot=wielded=='slot_combat_ability'or nil,crit=args.is_critical_strike,charge=args.charge_level,tags=breed and breed.tags,source_breed=breed and breed.name}
   if target and breed then local ok,value=pcall(Armor.armor_type,target,breed,args.hit_zone_name);if ok then state.armour=value end end
   if unit and target and Unit.alive(unit)and Unit.alive(target)then state.distance=Vector3.distance(Unit.world_position(unit,1),Unit.world_position(target,1))end
   local blackboard=BLACKBOARDS and target and BLACKBOARDS[target];local perception=blackboard and blackboard.perception
-  if perception then state.targeting_other=perception.target_unit~=unit;state.unaggroed=perception.aggro_state~='aggroed'end
+  if perception then state.targeting_other=perception.target_unit~=unit;state.unaggroed=perception.aggro_state~='aggroed'
+  elseif target and Engine.nonthreat_wants()then local ok,value=pcall(targeting_other,unit,target);if ok then state.targeting_other=value end end
   local target_buffs=target and ScriptUnit.has_extension(target,'buff_system')
   if target_buffs and type(target_buffs.has_keyword)=='function'then
-   for _,key in ipairs({'bleeding','burning','toxin','taunted'})do state[key]=target_buffs:has_keyword(key)==true end
+   for _,key in ipairs(target_keywords)do state[key]=target_buffs:has_keyword(key)==true end
    state.electrocuted=MinionState.is_electrocuted(target_buffs)
   end
   local health=target and ScriptUnit.has_extension(target,'health_system')
@@ -101,14 +116,14 @@ return function(mod,options,api,observer)
  function F.execution_state(hit,target,profile,...)
   if not session or not active()or not synchronous_reports()or not Engine.coverage_wants('out')then return end
   if hit and hit.effect_event then return {target=target,profile=profile,event=hit.effect_event,state=hit.enemy_effects}end
-  local attack_type,attacker,owner
+  local attack_type,attacker,owner,damage_type
   for i=1,select('#',...),2 do local key,value=select(i,...)
-   if key=='attack_type'then attack_type=value elseif key=='attacking_unit'then attacker=value elseif key=='attacking_unit_owner_unit'then owner=value end
+   if key=='attack_type'then attack_type=value elseif key=='attacking_unit'then attacker=value elseif key=='attacking_unit_owner_unit'then owner=value elseif key=='damage_type'then damage_type=value end
   end
   if (owner or attacker)~=local_unit or not Engine.coverage_wants('out',attack_type)then return end
   local data=target and ScriptUnit.has_extension(target,'unit_data_system');local breed=data and data:breed()
   if not breed or breed.breed_type~='minion'then return end
-  return {target=target,profile=profile,event={attack_type=attack_type,tags=breed.tags,source_breed=breed.name},state=Engine.snapshot(target,true,'local','out',attack_type,true)}
+  return {target=target,profile=profile,event={attack_type=attack_type,tags=breed.tags,source_breed=breed.name,warp=damage_type~=nil and DamageSettings.warp_damage_types[damage_type]==true},state=Engine.snapshot(target,true,'local','out',attack_type,true)}
  end
  function F.enter_report(state)local previous=report_context;report_context=state;return previous end
  local function capture_damage(...)
@@ -150,8 +165,17 @@ return function(mod,options,api,observer)
   end
  end
  local damage_error
+ -- read by the place of each argument (37 today); a call of another shape inside an attack means a patch has moved them, so this stands down
+ local shape
+ local function fits(...)
+  if shape~=nil then return shape end
+  local n,profile,kind=select('#',...),(select(1,...)),(select(17,...))
+  shape=n==37 and (not profile or type(profile)=='table')and (not kind or type(kind)=='string')
+  if not shape then mod:error('Attribution damage metadata: the game\'s damage calculation has changed (%d arguments where 37 are read), so it is left out',n)end
+  return shape
+ end
  observer:wrap(Damage,'calculate',function(func,...)
-  if executing then local ok,err=pcall(capture_damage,...);if not ok and not damage_error then damage_error=true;mod:error('Attribution damage metadata: %s',tostring(err))end end
+  if executing and fits(...)then local ok,err=pcall(capture_damage,...);if not ok and not damage_error then damage_error=true;mod:error('Attribution damage metadata: %s',tostring(err))end end
   return func(...)
  end)
  function F.impact(hit)
@@ -182,8 +206,8 @@ return function(mod,options,api,observer)
   local map,list=ext._buff_index_map,ext._buffs_by_index;if type(map)~='table'or type(list)~='table'then return end
   if type(index)=='table'then for _,i in ipairs(index)do Engine.buff_added(list[map[i]or false])end else Engine.buff_added(list[map[index]or false])end
  end
- function F.crit(run,unit,attack_type)
-  if prepare(run,unit)then Engine.observe(attack_type=='ranged'and 'crit_check_ranged'or 'crit_check','local',{attack_type=attack_type or 'melee'},Engine.snapshot(unit))end
+ function F.crit(run,unit,attack_type,wielded)
+  if prepare(run,unit)then Engine.observe(attack_type=='ranged'and 'crit_check_ranged'or 'crit_check','local',{attack_type=attack_type or 'melee',slot=weapon_slot(wielded)},Engine.snapshot(unit))end
  end
  -- The action wrapper supplies one opportunity, after native chance reads but before roll procs.
  function F.crit_bonus_enabled()return active()and session~=nil and Engine.crit_bonus_wants()end
@@ -210,12 +234,39 @@ return function(mod,options,api,observer)
   local e=event(unit,attacker,{attack_type=attack_type},breed);e.damage_type=profile and profile.damage_type;e.damage=amount
   Engine.observe('incoming','local',e,Engine.snapshot(unit))
  end
+ -- A client hears of a block a round trip after the server judged it, so its own perfect windows are kept and read at the newest
+ -- server frame it holds. Within EDGE seconds of either end the hit is not known to be inside.
+ local EDGE,windows=.05,{}
+ local function block_started(t,ends)
+  if type(t)~='number'or type(ends)~='number'or synchronous_reports()then return end
+  -- an online correction plays the block's start again
+  for i=#windows,1,-1 do if windows[i].start>=t then windows[i]=nil end end
+  if #windows>=4 then table.remove(windows,1)end
+  windows[#windows+1]={start=t,ends=ends}
+ end
+ local block_error
+ observer:wrap(Block,'start_block_action',function(func,t,...)
+  local result=pack(func(t,...));local ok,err=pcall(block_started,t,result[1])
+  if not ok and not block_error then block_error=true;mod:error('Attribution perfect blocks: %s',tostring(err))end
+  return unpack(result,1,result.n)
+ end)
+ local function perfect_at_server(data)
+  local step=Managers.state.game_session.fixed_time_step
+  local frame=data and type(data.last_received_fixed_frame)=='function'and data:last_received_fixed_frame()
+  if type(step)~='number'or type(frame)~='number'then return end
+  local t=frame*step
+  for i=#windows,1,-1 do local w=windows[i]
+   if t>=w.start+EDGE then if t<=w.ends-EDGE then return true elseif t>=w.ends+EDGE then return false end;return end
+   if t>w.start-EDGE then return end
+  end
+ end
  function F.block(run,unit,attack_type)
   unit=unit or local_unit
   if prepare(run,unit)then
    local data=ScriptUnit.has_extension(unit,'unit_data_system');local block=data and data:read_component('block');local inventory=Engine.block_source_wants()and data and data:read_component('inventory')
    local slot=inventory and inventory.wielded_slot=='slot_primary'and 'melee'or inventory and inventory.wielded_slot=='slot_secondary'and 'ranged'or nil
-   Engine.observe('block','local',{attack_type=attack_type,slot=slot,perfect=block and block.is_perfect_blocking},Engine.snapshot(unit))
+   local perfect;if synchronous_reports()then perfect=block and block.is_perfect_blocking else perfect=perfect_at_server(data)end
+   Engine.observe('block','local',{attack_type=attack_type,slot=slot,perfect=perfect},Engine.snapshot(unit))
   end
  end
  function F.target(run,target,scope,attack_type,unit,breed,profile)
@@ -225,6 +276,7 @@ return function(mod,options,api,observer)
   local context=scope=='local'and report_context
   if context and (context.target~=target or context.profile~=profile)then context=nil end
   local e=context and context.event or generic and event(unit,target,{attack_type=attack_type},breed)or {attack_type=attack_type,tags=breed and breed.tags,source_breed=breed and breed.name}
+  if e.warp==nil then e.warp=Effects.warp(profile,DamageSettings.warp_damage_types)end
   local snapshot=context and context.state or Engine.snapshot(target,true,scope,'out',attack_type,not generic)
   Engine.enemy_event('out',scope,e,snapshot)
   if generic then Engine.observe('enemy_target',scope,e,snapshot)end
@@ -241,11 +293,13 @@ return function(mod,options,api,observer)
  -- a target's Hyper-Critical execution counts once, as the Career page counts it; a reused handle is a new extension
  local executions,executed_in
  local function executed(target)if executed_in~=session then executed_in=session;executions=setmetatable({},{__mode='k'})end;local seen=executions[target];executions[target]=true;return seen end
- function F.report(profile,target,attacker,result,amount,attack_type,critical,weakspot)
+ function F.report(profile,target,attacker,result,amount,attack_type,critical,weakspot,dead_breed)
   -- A 0-damage report still is a hit: the Discharge explosion and the field's arcs arrive online as 'damaged' with 0 (match 596). Shield results are not hits.
   if not session or not active()or attacker~=local_unit or type(amount)~='number'or amount<0 or amount==0 and result~='died'and result~='staggered'and result~='hit'and result~='damaged'then return end
   local data=target and ScriptUnit.has_extension(target,'unit_data_system');local breed=data and data:breed()
-  if breed and breed.breed_type=='minion'then if HyperCritical.signature(profile,result,attack_type,critical)and HyperCritical.counts(breed)and not executed(data)then Engine.metric('hyper_critical','execution_kills',true)end;Engine.report(profile,result,breed,target,attack_type,weakspot);Engine.blitz(Blitz.profiles[profile and profile.name],result,target,amount,profile and profile.name)end
+  -- a client's killing report leaves the enemy out; the squad tally says which kind it settled, and its kill metrics need no more
+  if not target and result=='died'and dead_breed and dead_breed.breed_type=='minion'then Engine.report(profile,result,dead_breed,nil,attack_type,weakspot);Engine.blitz(Blitz.profiles[profile and profile.name],result,nil,amount,profile and profile.name,Blitz.ticks[profile and profile.name]);return end
+  if breed and breed.breed_type=='minion'then if HyperCritical.signature(profile,result,attack_type,critical)and HyperCritical.counts(breed)and not executed(data)then Engine.metric('hyper_critical','execution_kills',true)end;Engine.report(profile,result,breed,target,attack_type,weakspot);Engine.blitz(Blitz.profiles[profile and profile.name],result,target,amount,profile and profile.name,Blitz.ticks[profile and profile.name])end
  end
  function F.lucky_check(action)
   if not session or not active()or action._player_unit~=local_unit or not Engine.lucky_wants()then return end
@@ -276,7 +330,9 @@ return function(mod,options,api,observer)
   local results=pack(func(ext,kind,amount,...))
   if buff and ext._unit==local_unit then
    local ok,err=pcall(function()
-    local metric=kind=='combat_ability'and 'cooldown'or kind=='pocketable_ability'and 'stimm_cooldown'or kind=='grenade_ability'and 'blitz_charge'or 'ability_resource'
+    -- an ability that spends a pool (a Sister's Faith) gets points back, not seconds or charges
+    local ability=(ext._equipped_abilities or {})[kind]
+    local metric=ability and ability.usage_cost_type=='resource'and 'faith'or kind=='combat_ability'and 'cooldown'or kind=='pocketable_ability'and 'stimm_cooldown'or kind=='grenade_ability'and 'blitz_charge'or 'ability_resource'
     local requested,actual=results[1],results[2]
     if metric=='blitz_charge'then local cost=ext:get_ability_resource_cost_per_charge(kind);if cost and cost>0 then requested=(requested or 0)/cost;actual=(actual or 0)/cost end end
     Engine.resource(buff,metric,requested,actual)
@@ -304,6 +360,8 @@ return function(mod,options,api,observer)
    Engine.ability(ext._equipped_abilities[ability_type].name)
   end
  end)
+ -- a use the game makes no call for here (Telekine Shield, Stimm Supply, Chorus, Brain Burst, Smite), seen by the Support page
+ function F.ability_used(name)if session and active()then Engine.ability(name)end end
  -- Grenadier (139): the server spawns the extra grenade beside the first; every client builds both projectiles' fx extensions with owner and template.
  local grenade_projectiles={frag_grenade=true,krak_grenade=true,smoke_grenade=true}
  observer:after('ProjectileFxExtension','init',function(ext,context,unit,data)

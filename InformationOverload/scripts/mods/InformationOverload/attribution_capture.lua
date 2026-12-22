@@ -59,9 +59,9 @@ return function(mod, api, discovery)
         local run=current()
         if run then run.controls[unit]=name end
     end
-    function P.crit_check(unit,attack_type)
+    function P.crit_check(unit,attack_type,wielded_slot)
         local run=current()
-        if run then generic("crit",run,unit,attack_type)end
+        if run then generic("crit",run,unit,attack_type,wielded_slot)end
     end
     function P.exclude_incoming(reason)
         if current() then exclude(reason) end

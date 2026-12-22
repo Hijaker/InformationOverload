@@ -7,16 +7,15 @@ return function(mod,api,collectors)
   {key="endscreen_time_records",label="Mission Time And Records",help="Your clear time and any records you set, bottom left, under the squad.",kind="toggle",default=true},
   {key="endscreen_debrief",label="Mission Debrief",help="Hover the time and records, or press Y (Triangle) on a controller, for the mission's records, kills, damage and how it compares with your others.",kind="toggle",default=true},
   {key="endscreen_debrief_auto",label="Open Debrief Automatically",help="Opens the debrief by itself when the end screen comes up.",kind="toggle",default=false},
-  {key="endscreen_mission_clock",label="Minute By Minute",picture="clock",help="A bar for each minute of the mission across the debrief, with each death marked at the time it happened. Off, downs and deaths show on two lanes in the debrief instead.",kind="toggle",default=true},
+  {key="endscreen_mission_clock",label="Minute By Minute",picture="clock",help="A bar for each minute of the mission across the debrief, with each down and death marked at the time it happened. Off, downs and deaths show on two lanes in the debrief instead.",kind="toggle",default=true},
   {key="hide_mission_rating",label="Remove Game's Mission Rating",help="Hides the thumbs up and down on the end screen that ask you to rate the mission.",kind="toggle",default=true},
   {key="hide_game_scoreboard",label="Remove Game's Scoreboard",help="Remove the game's own end of mission scoreboard and prompt.",kind="toggle",default=true},
  }}
- local defaults={};for _,r in ipairs(M.rows)do defaults[r.key]=r.default end
+ local Parts=mod:io_dofile(base.."screen_parts");local row=Parts.rows(mod,M.rows)
  local function on()return mod:is_enabled()and mod:get("screen_endscreen")~=false end
  -- Prolong End Screen keeps its own keys and is drawn under the rows on the tab by Settings
  local Hold=mod:io_dofile(base.."end_screen_hold")(mod,on)
  M.KEEP,M.keep_minutes=Hold.KEEP,Hold.minutes
- local function row(key)local v=mod:get(key);if v==nil then return defaults[key]end;return v==true end
  -- Remove Game's Mission Rating is on unless switched off; its key is new, so an older saved "off" does not hold it back
  local function hide_rating()return on()and mod:get("hide_mission_rating")~=false end
  -- Remove Game's Scoreboard is one setting shown in both Scoreboard and End Screen, on unless switched off, and holds while either of them is on
@@ -26,10 +25,10 @@ return function(mod,api,collectors)
  local function basis()local o=mod.io_display_options and mod.io_display_options()or {};return o.boss_map_timing and "boss"or "victory"end
  -- what a saved run broke: a first or faster clear of its map on its patch, then each Dossier best of its mode it beat; the second list is its class's alone
  function M.broken(tracker,run,how)return debrief().broken(tracker,run,how)end
- -- worked out once a mission, and again only if the history or the timing and overkill settings move while the end screen is up
+ -- worked out once a mission, and again only if the history or the timing setting moves while the end screen is up
  local shown
  local function summary(f,sb)
-  local d=f.tracker and f.tracker.data or {};local o=mod.io_display_options and mod.io_display_options()or {};local seq,n,rev=d.run_sequence,#(d.run_history or {}),tostring(d.history_policy_revision)..":"..tostring(mod.io_times_revision)..":"..basis()..":"..tostring(o.includes_overkill==true)
+  local d=f.tracker and f.tracker.data or {};local seq,n,rev=d.run_sequence,#(d.run_history or {}),tostring(d.history_policy_revision)..":"..tostring(mod.io_times_revision)..":"..basis()
   if shown and shown.m==f.m and shown.seq==seq and shown.n==n and shown.rev==rev then return shown end
   local run=sb.saved_run(f);local s={m=f.m,seq=seq,n=n,rev=rev,run=run,list={},cls={}}
   if run then s.list,s.cls=M.broken(f.tracker,run,basis())end
@@ -54,8 +53,19 @@ return function(mod,api,collectors)
  -- the bar's text block from the skull corner to the eagle, as x, height up from the bottom and width
  M.HIT={255.4,104.6,493.4}
  -- the card is laid out in the game's 1920 wide frame at the screen's own height, centred on a wider screen
- local Card,Model
+ local Card,Model,model_ready
  local function card_mod()Card=Card or mod:io_dofile(base.."endscreen_card");return Card end
+ -- the Debrief, the card and its model are large, so a loading screen loads them, one a call, before the End Screen's first frame needs them; true while one was loaded
+ function M.preload()
+  if not on()then return false end
+  -- the card reads the held scoreboard's model with Scoreboard and Tracker off too
+  local sb=mod.io_scoreboard;if sb and sb.preload and sb.preload(true)then return true end
+  if not Debrief then debrief();return true end
+  if not Card then card_mod();return true end
+  if not Model then Model=mod:io_dofile(base.."endscreen_card_model");return true end
+  if not model_ready then model_ready=true;Model.preload();return true end
+  return false
+ end
  function M.origin(sw)return (sw-1920)/2 end
  local PREVIEW,CLOSE=.15,.12
  -- hover opens it after a moment, a click keeps it until a click, Back or Esc; Full History asks for the mission's own page
@@ -79,9 +89,11 @@ return function(mod,api,collectors)
  local over_input,over_seen
  function M.state()return st end
  local drop_portraits
- function M.reset()shown=nil;st={mode="closed"};widths={};over_input,over_seen=nil,nil;if drop_portraits then drop_portraits()end end
+ -- what a fault turned off: the records, the debrief, the lines, the portrait and the vote's place; each is told once and stays off for that end screen, and the next mission's tries again
+ local lost,dead,broken,faceless,stuck
+ function M.reset()shown=nil;st={mode="closed"};widths={};over_input,over_seen=nil,nil;lost,dead,broken,faceless,stuck=nil,nil,nil,nil,nil;if drop_portraits then drop_portraits()end end
  local function inside(x,y,r)return x~=nil and x>=r[1]and x<r[1]+r[3]and y>=r[2]and y<r[2]+r[4]end
- local function input_get(input,name)if not input then return nil end;local ok,v=pcall(input.get,input,name);if ok then return v end end
+ local input_get=Parts.input_get
  local tmp={0,0,0,0}
  local function col(c,a)tmp[1]=c[1]*a;tmp[2]=c[2];tmp[3]=c[3];tmp[4]=c[4];return tmp end
  local Z=600
@@ -99,8 +111,9 @@ return function(mod,api,collectors)
   if s.card then return s.card end
   local D=debrief();local secs=seconds(f,sb,s)
   if not s.model then s.model=D.model(f.tracker,f.m,s.run,basis(),s.list,s.cls)
-   -- a solo run's id counts in the solo history, and the panel opens runs of the dashboard's, so it gets no Full History
-   if f.tracker~=(api.dashboard_tracker and api.dashboard_tracker())then s.model.run_id=nil end
+   -- the panel opens matches of the dashboard's history, which a SoloPlay match is saved in too; a run of any other history gets no Full History
+   local dash=api.dashboard_tracker and api.dashboard_tracker()
+   if not (dash and type(f.tracker)=="table"and rawequal(f.tracker.data,dash.data))then s.model.run_id=nil end
   end
   Model=Model or mod:io_dofile(base.."endscreen_card_model")
   -- the squad's tables the held scoreboard chose, so the plates and the card are read from the same mission
@@ -113,11 +126,11 @@ return function(mod,api,collectors)
   s.card=Model.model(f.tracker,f,run,s.model,live and live.squad or {},team,party,secs,counts)
   return s.card
  end
- -- laid out again only when the selected operative, Minute By Minute, the screen's height or the squad average changes; the hovered minute or marker
+ -- laid out again only when the selected operative, Minute By Minute, the screen's height or the squad average changes, or a weapon's icon loads; the hovered minute or marker
  -- puts only its highlight and readout on that layout
  local function layout(view,f,sb,s,sh)
   local Mc=card_model(f,sb,s);local clock=row("endscreen_mission_clock");local hv=st.hover;local squad=mod:get("endscreen_squad_average")==true
-  local key=tostring(st.sel)..(clock and "c"or "n")..(squad and "s"or "y")..sh
+  local key=tostring(st.sel)..(clock and "c"or "n")..(squad and "s"or "y")..sh.."i"..Model.icons_arrived()
   local measure
   if not (s.lay and s.lay_key==key)then measure=function(t,size,font)return width(view,t,size,widths,font)end
    s.lay=card_mod().layout(Mc,{sh=sh,clock=clock,sel=st.sel,measure=measure,squad=squad});s.lay_key=key end
@@ -151,7 +164,8 @@ return function(mod,api,collectors)
   local k=renderer.scale or 1
   Renderer.script_draw_bitmap(renderer,held.m,Vector3((ox+slot.x)*k,slot.y*k,Z+slot.l+1),Vector3(slot.w*k,slot.h*k,0),col(WHITE,a))
  end
- drop_portraits=function()for r,held in pairs(mats)do pcall(Renderer.destroy_material,r,held.m);mats[r]=nil end end
+ -- on leaving, the game has let the end view's renderer go, and its materials with it, before this runs: only a renderer still up has one to free
+ drop_portraits=function()for r,held in pairs(mats)do if r.gui then pcall(Renderer.destroy_material,r,held.m)end;mats[r]=nil end end
  local function frame(view,sh,lit,link,link_lit,pad)
   local key=st.mode..sh..(lit and "l"or "")..(link and "h"or "")..(link_lit and "k"or "")..(pad and pad.back..pad.keys or "")
   if st.frame and st.frame_key==key then return st.frame end
@@ -165,7 +179,6 @@ return function(mod,api,collectors)
   ui:open_view("information_overload_view",nil,false,false,nil,{use_transition_ui=false,io_tap=true,io_run=id})
  end
  -- the records failing loses them and the debrief; the debrief failing loses only itself
- local lost,dead
  local function fail_records(err)lost=true;st.mode="closed";mod:error("I/O end screen records: %s",tostring(err))end
  local function fail_debrief(err)dead=true;st.mode="closed";mod:error("I/O mission debrief: %s",tostring(err))end
  -- until the debrief has been opened once, I/O's cog and a tip cover the time and records, the place to hover, and go once it opens
@@ -211,8 +224,16 @@ return function(mod,api,collectors)
  local function pad_bar(lay)
   return {back=glyph("back").." Back",keys=glyph("navigate_left")..glyph("navigate_right").." Change Operative"..(lay.sel==lay.own and "     "..glyph("navigate_up").." Change Average"or "")}
  end
+ -- under the open card, a mouse on it reaches none of the game's own buttons, the thumbs and its scoreboard's prompts; their keys still work
+ local covered=false
+ local function cover(view,v)
+  if (view.io_covered==true)==v then return end;view.io_covered=v
+  local w,e=view._widgets_by_name or {},view._session_stats_element
+  local function set(x,id)local h=x and x.content and x.content[id];if h then h.force_disabled=v or nil end end
+  set(w.rate_match,"positive_hotspot");set(w.rate_match,"negative_hotspot");set(w.session_stats_prompt,"hotspot")
+  set(e and e._padding_prompt_widget and e:_padding_prompt_widget(),"hotspot")
+ end
  -- a portrait that fails to draw is told once and the slot stays dark
- local faceless
  local function talk(view,renderer,f,sb,s,input,t,a,k,sw,sh,hx,hy)
   local lay=layout(view,f,sb,s,sh)
   -- Boss Damage's average reads one match file a frame; once it is in, or fails, the card is laid out again
@@ -247,6 +268,7 @@ return function(mod,api,collectors)
   if (hv and (not st.hover or st.hover.kind~=hv.kind or st.hover.i~=hv.i))or (not hv and st.hover)then st.hover=hv end
   local act=not held and M.step(st,where,press and not pad,input_get(input,"back")==true,t)
   if act=="link"then open_history(s.model.run_id)end
+  covered=st.mode~="closed"and where~=nil and where~="bar"
   -- opened by itself it teaches no hover, so the tip waits for one
   if st.mode~="closed"and not st.auto and not seen then mod:set(M.TIP_KEY,true);seen=true end
   if not seen and not held and not pad and st.mode=="closed"then tip(view,renderer,sh,t,a,k)end
@@ -282,14 +304,14 @@ return function(mod,api,collectors)
   end
   if more and s and not dead then local ok,err=pcall(talk,view,renderer,f,sb,s,input,t or os.clock(),a,k,sw,sh,hx,hy);if not ok then fail_debrief(err)end end
  end
- local broken
  local function fail(err)broken=true;mod:error("I/O end screen: %s",tostring(err))end
  -- the end view draws its bar on a layer over the player view, so the lines are always drawn in the end view's pass, with the player view's input while it is up
  local function draw(view,renderer,name,input,t)
   if not renderer or not mod:is_enabled()then return end
   if name=="end_player_view"then over_input,over_seen=input,true
-  elseif not broken then local ui=Managers.ui;local up=over_input and ui and ui:view_active("end_player_view")
-   local ok,err=pcall(lines,view,renderer,up and over_input or input,t,over_seen);if not ok then fail(err)end
+  else covered=false;if not broken then local ui=Managers.ui;local up=over_input and ui and ui:view_active("end_player_view")
+   local ok,err=pcall(lines,view,renderer,up and over_input or input,t,over_seen);if not ok then fail(err)end end
+   cover(view,covered)
   end
   local sb=mod.io_scoreboard;if sb and sb.over_end then sb.over_end(renderer,name,input)end
  end
@@ -335,7 +357,6 @@ return function(mod,api,collectors)
   else moved=node(view,"rate_match")or moved end
   if moved and view._force_update_scenegraph then view:_force_update_scenegraph()end
  end
- local stuck
  local function place(view)if stuck then return end;local ok,err=pcall(arrange,view);if not ok then stuck=true;mod:error("I/O end screen vote: %s",tostring(err))end end
  -- the thumbs follow Remove Game's Mission Rating either way on the screen already up, and come back with the mod turned off; the game never sets their visibility itself
  local function rating(self)local w=self._widgets_by_name and self._widgets_by_name.rate_match;if not w then return end
@@ -343,20 +364,21 @@ return function(mod,api,collectors)
   elseif self.io_rating_hidden then w.visible=true;self.io_rating_hidden=nil end
  end
  -- the game puts its scoreboard prompt right only on its own events, never each frame, so Remove Game's Scoreboard switched either way on the screen already up is put to it here
- local function board(self)local h=hide_board();if self.io_board~=h then self.io_board=h;self:_update_session_stats_prompt()end end
+ local function prompt(view)if view._update_session_stats_prompt then return view:_update_session_stats_prompt()end end
+ local function board(self)local h=hide_board();if self.io_board~=h then self.io_board=h;prompt(self)end end
  -- the mod turned off stops its hooks, so an end screen already up gets the game's rating, vote and scoreboard prompt back at once, and its scoreboard is hidden again when the mod comes back
- function M.off()Hold.off();local ui=Managers.ui;local v=ui and ui:view_instance("end_view");if v then rating(v);place(v);v.io_board=nil;v:_update_session_stats_prompt()end end
+ function M.off()Hold.off();local ui=Managers.ui;local v=ui and ui:view_instance("end_view");if v then rating(v);place(v);v.io_board=nil;cover(v,false);prompt(v)end end
  mod:hook_require("scripts/ui/views/end_view/end_view",function(EndView)
   if EndView.io_endscreen==M then return end;EndView.io_endscreen=M
   mod:hook_safe(EndView,"_setup_rate_match",rating)
   -- hidden, the thumbs up and down send no rating, even by their keys
-  mod:hook(EndView,"rate_match",function(func,self,rating)
+  mod:hook(EndView,"rate_match",function(func,self,...)
    if hide_rating()then return end
-   return func(self,rating)
+   return func(self,...)
   end)
   mod:hook_safe(EndView,"update",function(self)rating(self);board(self);if mod:is_enabled()or self.io_kept then place(self)end end)
   -- the game's own scoreboard stays shut while hidden, by its prompt or its key, and a press shuts one left open; shown, the game's own prompt is put back
-  mod:hook(EndView,"_toggle_session_stats",function(func,self,...)if hide_board()then return self:_update_session_stats_prompt()end;return func(self,...)end)
+  mod:hook(EndView,"_toggle_session_stats",function(func,self,...)if hide_board()then return prompt(self)end;return func(self,...)end)
   mod:hook(EndView,"_update_session_stats_prompt",function(func,self,...)
    if not hide_board()then return func(self,...)end
    local w=self._widgets_by_name and self._widgets_by_name.session_stats_prompt;if w then w.visible=false end

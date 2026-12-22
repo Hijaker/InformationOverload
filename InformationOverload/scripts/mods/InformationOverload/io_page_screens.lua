@@ -11,7 +11,7 @@ local LIST={
  {id="social",name="Squad Social",place="Mourningstar",icon="social",desc="When using the social menu you can hover over squad members to see stats I/O might have for them."},
  {id="board",name="Mission Board",place="Mourningstar",icon="board",desc="When at the mission board, hover over a mission to see a briefing for that level."},
  {id="havoc",name="Havoc Board",place="Mourningstar",icon="havoc_board",desc="A complete redesign for the Havoc menu. See other I/O users' missions and vote for each one you want to play."},
- {id="scoreboard",name="Scoreboard",place="Mission",icon="scoreboard",desc="An in mission scoreboard, simple but effective. Comes in a few customisable styles."},
+ {id="scoreboard",name="Scoreboard",place="Mission",icon="scoreboard",desc="An in-mission scoreboard, simple but effective. Comes in a few customisable styles."},
  {id="tracker",name="Tracker",place="Mission",icon="speed",desc="Tracks basic mission stats much like a scoreboard but with focus on the level rather than the players themselves."},
  {id="endscreen",name="End Screen",place="Mission",icon="endscreen",desc="A mission breakdown, viewable at the end of mission debriefing."}}
 local PLACES={"Main Menu","Mourningstar","Mission"}
@@ -33,6 +33,7 @@ local function fit(view)
  for z=22,16,-1 do local ok=true;for _,s in ipairs(LIST)do if view:_w(s.name,z,F.title)>nw then ok=false;break end end;if ok then return z,sw end end
  return 16,sw
 end
+local strip
 local function card(view,cv,s,x,y,nz,sw,foot,W,PH)
  local on=S.on(s.id);local h=PH+foot;local key="screen_card_"..s.id
  cv.z=4;cv:rect(x,y,W,h,D.rgba(10,13,10,.7));if on then cv:rect(x+1,y+1,W-2,PH-1,C.on)end
@@ -41,12 +42,11 @@ local function card(view,cv,s,x,y,nz,sw,foot,W,PH)
  if on then cv:corners(x-1,y-1,W+2,h+2,C.gold);cv:rect(x+1,y+h-4,W-2,3,C.gold)end
  cv:text(s.name,x+PAD,y+PH,W-2*PAD-sw,foot,nz,on and C.gold_hi or C.label,"left",F.title)
  cv:text(on and "On"or "Off",x+W-PAD-sw,y+PH,sw,foot,16,on and C.gold or C.muted,"right")
- view:_hit("base",x,y,W,h,function()mod:set("screen_"..s.id,not on,true);if not on then view.io_unlock={s.id,view.now or 0}end;return true end,{edge=C.corner},nil,nil,key)
+ local hit=view:_hit("base",x,y,W,h,function()mod:set("screen_"..s.id,not on,true);if not on then view.io_unlock={s.id,view.now or 0}end;return true end,{edge=C.corner},nil,nil,key)
+ if hit then hit.lit=function(top)strip(view,top,s,D.top+696)end end
 end
--- the strip: the hovered card's name and its full line, nothing at all until a card is hovered
-local function strip(view,cv,y)
- local id=type(view.io_hkey)=="string"and view.io_hkey:match("^screen_card_(.+)$");local s;for _,e in ipairs(LIST)do if e.id==id then s=e end end
- if not s then return end
+-- the strip: the hovered card's name and its full line, drawn over the page by View:_light, nothing at all until a card is hovered
+function strip(view,cv,s,y)
  local x,w,h=D.left,PW,44;local z=13
  for t=16,14,-1 do local ok=true;for _,e in ipairs(LIST)do if view:_w(e.name,t+4,F.title)+20+view:_w(e.desc,t,F.medium)>w-32 then ok=false;break end end;if ok then z=t;break end end
  local nw=view:_w(s.name,z+4,F.title)
@@ -62,6 +62,5 @@ function S.draw(view,cv)
  local top={};for _,s in ipairs(by["Main Menu"])do top[#top+1]=s end;for _,s in ipairs(by.Mourningstar)do top[#top+1]=s end
  for i,s in ipairs(top)do card(view,cv,s,x0+(i-1)*(W+G),y1,nz,sw,foot,W,PH)end
  for i,s in ipairs(by.Mission)do card(view,cv,s,x0+(i-1)*(W3+G),y2,nz,sw,foot,W3,PH3)end
- strip(view,cv,y1+658)
 end
 return S

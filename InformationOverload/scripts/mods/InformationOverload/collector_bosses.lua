@@ -3,6 +3,7 @@ return function(mod,api,C,D)
     local breed,extension,is_enemy,enemy_display,local_unit,live_context,member=D.breed,D.extension,D.is_enemy,D.enemy_display,D.local_unit,D.context,D.member
     local marker,timeline,Timeline=D.marker,D.timeline,D.Timeline
     local BossIdentity,EnemyCatalog,Grouping,last_enemy_attack,predicted_kill=D.BossIdentity,D.EnemyCatalog,D.Grouping,D.last_enemy_attack,D.predicted_kill
+    local invoke=D.invoke or function(fn,...)fn(...)end
     local credited_kills=setmetatable({}, {__mode="k"})
     local boss_identity_cache=setmetatable({},{__mode="k"})
     -- ids and handles are reused, so each spawn seen at health init gets its own serial
@@ -52,9 +53,11 @@ return function(mod,api,C,D)
         if mod.io_small_boards then pcall(mod.io_small_boards.dead,m,unit,label)end
     end
     -- DMF takes one hook a mod per function, so the Support page's pinned saves hear of each death here too
-    mod:hook_safe("MinionDeathManager","set_dead",function(_,unit,_,_,profile_name)if C.support then C.support.dead(unit)end;boss_death(unit,profile_name)end)
+    mod:hook_safe("MinionDeathManager","set_dead",function(manager,unit,_,_,profile_name)if C.support then invoke(C.support.dead,unit)end;if C.enemy_dead then pcall(C.enemy_dead,manager,unit,profile_name)end;invoke(boss_death,unit,profile_name)end)
     local function boss_report_credit(target,attacker,profile,result)
-        if not api.enabled()or result~="died"or not attacker or not live_context()then return end
+        if not api.enabled()or result~="died"or not attacker then return end
+        if not target and D.found_kill then target=D.found_kill()end
+        if not (C.live_frame~=nil and C.live_frame==C.frame and api.tracker().mission) and not live_context()then return end
         local m=api.tracker().mission;if not m then return end
         local b=breed(target);local cached=target and boss_identity_cache[target]
         if not cached and not BossIdentity.is_boss(b)then return end
@@ -69,9 +72,12 @@ return function(mod,api,C,D)
         if attacker~=local_unit() then return end
         local c=live_context()
         if not c then return end
+        -- an enemy the report left out is the one the squad tally found for it, so both sort the kill alike
+        local found_breed
+        if not target and D.found_kill then target,found_breed=D.found_kill()end
         if not target and profile then local _,e=predicted_kill(profile,damage,weakspot,attack_type);target=e and e.target end
         if target and credited_kills[target] then return end
-        local enemy,b=is_enemy(target)
+        local enemy,b=is_enemy(target);if found_breed then enemy,b=true,found_breed end
         if target and not enemy then return end
         local tags=b and b.tags or {};local boss=BossIdentity.is_boss(b)
         local category
@@ -84,7 +90,8 @@ return function(mod,api,C,D)
             if id and id~="hexbound_ritual" then api.tracker():boss_killing_blow(id,boss_label(id,label,b),boss_token(target),weakened)end
         end
         if target then credited_kills[target]=true end
-        if enemy then local data,t=timeline();if data then Timeline.kill(data,t)end end
+        -- a kill whose enemy was never found still counts, so it still moves the kill streaks
+        if enemy or not target then local data,t=timeline();if data then Timeline.kill(data,t)end end
         local m=api.tracker().mission;local before=m and m.kills
         api.tracker():kill_credit(c,category,b and Grouping.trash_ranged(b.name,b.ranged,last_enemy_attack[target]));
         if m and m.kills~=before and D.kill_minute then D.kill_minute(m,attacker)end
@@ -92,5 +99,6 @@ return function(mod,api,C,D)
     return {watch_prophet=watch_prophet,sample_prophet=sample_prophet,
         boss_report_credit=boss_report_credit,kill_credit=kill_credit,
         reset_kills=function()credited_kills=setmetatable({}, {__mode="k"})end,
+        leave=function()credited_kills=setmetatable({}, {__mode="k"});boss_identity_cache=setmetatable({},{__mode="k"});spawn_serial=setmetatable({},{__mode="k"})end,
         forget=function(unit)if unit then credited_kills[unit]=nil;boss_identity_cache[unit]=nil;serials=serials+1;spawn_serial[unit]=serials end end}
 end

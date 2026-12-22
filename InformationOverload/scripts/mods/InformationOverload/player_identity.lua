@@ -6,7 +6,7 @@ function I.learn(data)
  local list=data and data.run_history;if type(list)~="table"then return end
  local m=state.maps[data];local seq,pol,n=data.run_sequence,data.history_policy_revision,#list
  if not (m and m.own and m.seq==seq and m.pol==pol and m.n==n)then local ids,own,names={},{},{}
-  for _,run in ipairs(list)do for _,set in ipairs({run.context and run.context.operative_roster or {},run.operative_clutches or {}})do for _,p in pairs(set)do
+  for _,run in ipairs(list)do for _,set in ipairs({run.context and run.context.operative_roster or {},run.operative_clutches or {}})do for _,p in pairs(type(set)=="table"and set or {})do
    if type(p)=="table"and p.account_id then local a=tostring(p.account_id);if p.personal then own[a]=true end
     if p.steam_id then ids[a]=tostring(p.steam_id);names[a]=p.steam_name or names[a]end end end end end
   local acc={};for a,s in pairs(ids)do acc[s]=a end
@@ -34,6 +34,8 @@ function I.key(p)if p.account_id then return "account:"..tostring(p.account_id)e
 function I.steam_id(id)id=tostring(id);local acc=id:match("^account:(.+)$");if acc then return state.ids and state.ids[acc]end;if not id:find(":",1,true)then return id end end
 -- Read old Steam-keyed settings and newer account-keyed settings in either direction.
 function I.lookup(t,id)if t[id]~=nil then return t[id]end;local acc=tostring(id):match("^account:(.+)$");if acc then local sid=state.ids and state.ids[acc];return sid and t[sid]end;acc=state.acc and state.acc[tostring(id)];if acc then return t["account:"..acc]end end
+-- every key a saved row answers to: its own, its Steam id's and the Steam id its account is known by
+function I.keys(p)return I.key(p),p.steam_id and tostring(p.steam_id)or nil,p.account_id and state.ids and state.ids[tostring(p.account_id)]or nil end
 function I.matches(p,id)return I.key(p)==tostring(id)or p.steam_id and tostring(p.steam_id)==tostring(id)or p.account_id and state.ids and state.ids[tostring(p.account_id)]==tostring(id)end
 -- a bot by its saved flags or the [BOT] tag in its name
 function I.is_bot(p)if p.human==false or p.is_bot then return true end;return type(p.name)=="string"and p.name:find("[BOT]",1,true)~=nil end

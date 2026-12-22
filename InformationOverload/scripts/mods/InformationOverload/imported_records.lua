@@ -7,4 +7,9 @@ function R.on()
 end
 -- a match that may hold a record or best
 function R.ranked(run)return not run.imported or R.on()end
+-- your kills of one kind in a match: nil where they are not known, as a kind a DOPAMINE save did not hold; any other match's missing kind is a 0
+function R.kind(run,k)
+ local c,i=run.kill_categories,run.imported;if type(c)~="table"then return nil end
+ if c[k]==nil and type(i)=="table"and i.from=="dopamine"then return nil end;return c[k]or 0
+end
 return R

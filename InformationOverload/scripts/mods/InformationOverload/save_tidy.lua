@@ -3,7 +3,9 @@
 -- step, its file read a slice a step. A match held by a line from before the damage figures changed has its file read the same way
 -- to work them out again. Each batch goes with the next save, and what is left goes after a relaunch.
 -- trackers() gives each history's records by its saved name; a batch marks them changed, so the next save writes them
-return function(storage,Saved,trackers,log)
+-- Hits (single_hits.lua) then puts right the biggest hits a match saved too high, each match's file read the same way. recounted() is
+-- told once a batch when damage figures were worked out again, so the pages that keep them count again
+return function(storage,Saved,trackers,log,Hits,recounted)
  local D={}
  local RETIRED=Saved.RETIRED
  -- the parts the cut changes, and team damage, which it leaves as it is: those a match leaves in its file go into memory as cut, so
@@ -52,13 +54,46 @@ return function(storage,Saved,trackers,log)
   if moved then run.trim_version=t.trim_version end;return moved
  end
  -- the match's file read over several steps, the read, the decode and the unpacking each a step of their own, and held for the cut
+ local reading
  local function read(run)
-  local mt=getmetatable(run);local file=mt and mt.io_file and mt.io_file()
+  local mt=getmetatable(run);local file=mt and mt.io_file and mt.io_file();reading=file
   if not file or not storage.read_sliced then return end
   local value=storage:read_sliced(file,coroutine.yield)
   if type(value)=="table"and mt.io_file()==file then storage:hold_details(file,value);return true end
  end
  local current
+ -- The main history's matches, lowest number first, each looked at once: how far this got is saved with them, so it picks up there after
+ -- a relaunch, and once all are done the statistics are counted again if any changed. One whose file cannot be read holds that place, so
+ -- the next launch tries it again. true when there is something to save, false when there is more to do, nil when all is done.
+ local HITS="lifetime_records_v1"
+ local unwanted=setmetatable({},{__mode="k"})
+ local function hits()
+  local t=Hits and trackers()[HITS];local data=t and t.data;if type(data)~="table"then return nil end
+  local done=tonumber(data[Hits.DONE])or 0;local at,top,stuck=nil,0,nil;local walked=0
+  for _,run in ipairs(history(HITS))do local id=type(run)=="table"and tonumber(run.id)
+   if id then top=math.max(top,id)
+    if id>done then
+     if failed[run]then stuck=math.min(stuck or id,id)
+     elseif not unwanted[run]and (not at or id<at.id)then
+      if Hits.wants(run)then at=run else unwanted[run]=true end
+      walked=walked+1;if walked%32==0 then coroutine.yield()end
+     end
+    end
+   end
+  end
+  if at then
+   local id=at.id;current=at;read(at);local moved=Hits.fix(at,coroutine.yield);storage:release_details();current=nil
+   unwanted[at]=true;if moved then data[Hits.OWED]=true end -- one that fails is passed by in D.step
+   if not stuck then data[Hits.DONE]=id end
+   held.hits=(held.hits or 0)+1;if held.hits>=BATCH[HITS]then held.hits=0;changed(HITS);return true end
+   return false
+  end
+  local to=stuck and stuck-1 or top;local owed=data[Hits.OWED]
+  if owed then data[Hits.OWED]=nil;data.history_policy_revision=(data.history_policy_revision or 0)+1;data.history_cache_rebuild_required=true end
+  -- where no match needed reading, the place goes with the next save rather than asking for one
+  if to>done then data[Hits.DONE]=to end
+  if owed or (held.hits or 0)>0 then held.hits=0;changed(HITS);return true end
+ end
  local function step()
   for _,key in ipairs(KEYS)do local n=0
    -- a retired field leaves the match wherever it is kept, its file or its line, whatever its stamp
@@ -79,7 +114,7 @@ return function(storage,Saved,trackers,log)
     if work=="line"then ok,moved=pcall(cut_line,run);if not ok then failed[run]=true end
      -- a long run of these is spread over frames
      if ok and not moved then settled[run]=true;work=nil;walked=walked+1;if walked%32==0 then coroutine.yield()end end
-    elseif work=="figures"then current=run;ok=read(run)and pcall(storage.refresh_line,storage,run)or false;storage:release_details();current=nil;if not ok then failed[run]=true end
+    elseif work=="figures"then current=run;ok=read(run)and pcall(storage.refresh_line,storage,run)or false;storage:release_details();current=nil;if ok then D.owed=true else failed[run]=true end
     elseif work then current=run;read(run)
      -- a match whose file cannot be read is passed by until the next launch, which tells the player about it
      ok=pcall(cut,run);storage:release_details();current=nil;if not ok then failed[run]=true end
@@ -92,10 +127,13 @@ return function(storage,Saved,trackers,log)
    end
    if (held[key]or 0)>0 then held[key]=0;changed(key);return true end
   end
+  local more=hits();if more~=nil then return more end
   D.done=true
   if log and count.dropped+count.cut>0 then log(count.dropped,count.cut)end
   return false
  end
+ -- also called when the tidy has to wait part way through a batch
+ function D.tell()if D.owed then D.owed=nil;if recounted then recounted()end end end
  local job
  -- one step; true when it left matches for the next save. D.busy while a file is part read or a long walk is part done, so the next step comes straight after
  function D.step()
@@ -104,12 +142,13 @@ return function(storage,Saved,trackers,log)
   local ok,more=coroutine.resume(job)
   if coroutine.status(job)=="suspended"then D.busy=true;return false end
   job,D.busy=nil,false
-  if ok then return more end
+  if ok then if more then D.tell()end;return more end
   -- a file that fails to read fails its match alone
   if current then failed[current]=true;storage:release_details();current=nil;return false end
   error(more,0)
  end
  -- a read cut short is let go rather than held until the tidy can go on, and its match is read again from the start
- function D.drop()job,D.busy,current=nil,false,nil end
+ -- One the open panel has put in its place is the panel's, and stays
+ function D.drop()if current and reading and storage.detail_file==reading then storage:release_details()end;job,D.busy,current=nil,false,nil end
  return D
 end

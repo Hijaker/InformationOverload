@@ -7,6 +7,7 @@ local D=mod:io_dofile(base.."io_view_definitions")
 local P=mod:io_dofile(base.."io_data_people")
 local Overview=mod:io_dofile(base.."io_overview")
 local B=mod:io_dofile(base.."io_bench_dps")
+local Names=mod:io_dofile(base.."attribution_blessing_names")
 local C,F,DASH=D.c,D.font,P.dash
 -- session A and session B, in every mark that tells the two apart
 local AB={D.rgba(185,138,46),D.rgba(74,136,207)}
@@ -18,11 +19,7 @@ local fit=D.fit
 local function shrink(view,t,size,w)while size>11 and view:_w(t,size)>w do size=size-1 end;return size end
 local function per(b)return b and b.n>0 and b.dmg/b.n or nil end
 local function strip(s)return s and (s:gsub(" [IVX]+,",","):gsub(" [IVX]+$",""))or nil end
-local function popup(title,body,label,fn)
- if not (Managers.event and Managers.event.trigger)then return fn()end
- Managers.event:trigger("event_show_ui_popup",{title_text_unlocalized=title,description_text_unlocalized=body,
-  options={{text=label,no_localization=true,close_on_pressed=true,callback=function()if mod.io_current()then fn()end end},{text="Cancel",no_localization=true,close_on_pressed=true,hotkey="back"}}})
-end
+local popup=P.confirm
 local function frame(cv,x,y,w,h,labels,drawn)
  cv.z=5;cv:edges(x,y,w,h,1,C.frame)
  for i=1,3 do cv:rect(x+1,y+h*i/4,w-2,1,C.line)end
@@ -40,8 +37,8 @@ local function scale(cv,x,y,h,vmax)local step=nice(vmax*1.1/4);for i=0,4 do cv:t
 local function spark(cv,sp,x,y,c)for i=2,#sp do cv:line(x+(i-2)*56/(#sp-1),y+33-sp[i-1]*22,x+(i-1)*56/(#sp-1),y+33-sp[i]*22,1.3,c)end end
 local function trace(cv,run,X,Y,c,t)for i=2,#run do local p,q=run[i-1],run[i];cv:line(X(p[1]),Y(p[2]),X(q[1]),Y(q[2]),t or 2,c)end end
 -- the last minute: the 2 second window every quarter second, the best 10 seconds when they fall in it, and a dot at now
-local function live_graph(cv,tl,best,fx,fy,fw,fh)
- local runs,t0,now=B.live(tl,60,2,.25);local vmax=1
+local function live_graph(cv,tl,run,best,fx,fy,fw,fh)
+ local runs,t0,now=B.live(tl,60,2,.25,run);local vmax=1
  for _,r in ipairs(runs)do for _,p in ipairs(r)do vmax=math.max(vmax,p[2])end end
  local top=scale(cv,fx,fy,fh,vmax)
  local function X(t)return fx+(t-t0)/60000*fw end;local function Y(v)return fy+fh-math.min(1,v/top)*fh end
@@ -69,9 +66,9 @@ local function dps_card(view,cv,popup_cv,s,y,data)
  P.select(view,cv,popup_cv,"psyk_tgt",x+w-243,y+11,230,"Target:  "..shown,opts,function(v)view.io_psyk_tgt=v end)
  local wh=tgt=="all"and s.dps and s.dps.wh
  -- the session's hits carry no armour, so a single target keeps the dash
- local tl=s.live and tgt=="all"and live_tl();if tl and not B.has_events(tl)then tl=nil end
- local d=tl and B.live_digest(tl);local now,l10,b10,cap=DASH,DASH,DASH
- if d then now,l10,b10=P.commas(B.window(tl,2)),P.commas(B.window(tl,10)),P.commas(d.best.dps)
+ local tl=s.live and tgt=="all"and live_tl();if tl and not B.has_events(tl,s.run)then tl=nil end
+ local d=tl and B.live_digest(tl,s.run);local now,l10,b10,cap=DASH,DASH,DASH
+ if d then now,l10,b10=P.commas(B.window(tl,2,s.run)),P.commas(B.window(tl,10,s.run)),P.commas(d.best.dps)
   -- no claim until every saved session with this weapon has been read
   local prev,waiting=0,false;for _,o in ipairs(data.saved)do if o.weapon==s.weapon then if mod.io_bench_runs[o.run]==nil then waiting=true end
    local c=B.cached(o.run);if c and c.best.dps>prev then prev=c.best.dps end end end
@@ -84,7 +81,7 @@ local function dps_card(view,cv,popup_cv,s,y,data)
   if c[3]then local room=cx[i+1]and cx[i+1]-cx[i]-28 or 180;local size=shrink(view,c[3],14,room);cv:text(fit(view,c[3],size,room,F.medium),cx[i],y+96,room+6,18,size,c[4]and C.gold or C.muted,"left",F.medium)end end
  tip(view,cx[3]-8,y+46,cx[4]-cx[3]-14,70,B10_TIP)
  local fx,fy,fw,fh=x+82,y+126,w-105,190;local ok,drawn=true,false
- if d then ok,drawn=pcall(live_graph,cv,tl,d.best,fx,fy,fw,fh);if not ok then said(view,"I/O bench graph: %s",drawn);drawn=false end end
+ if d then ok,drawn=pcall(live_graph,cv,tl,s.run,d.best,fx,fy,fw,fh);if not ok then said(view,"I/O bench graph: %s",drawn);drawn=false end end
  frame(cv,fx,fy,fw,fh,{"-60 s","-45 s","-30 s","-15 s","Now"},drawn)
 end
 local function session_card(view,cv,s,data,y)
@@ -105,7 +102,7 @@ local function session_card(view,cv,s,data,y)
  local top=data.single
  if top then cv:text("Best Single Hit",x+37,yy,250,24,16,C.label);cv:text(P.commas(top.v),x+w-313,yy,300,24,16,C.gold,"right")
   local cap=top.enemy and "On "..top.enemy..(top.diff and ", "..top.diff or "")or top.diff;if cap then cv:text(fit(view,cap,13,w-200,F.medium),x+37,yy+21,w-200,18,13,C.muted,"left",F.medium)end end
- local tl=s.live and live_tl();local lh=tl and B.last_hit(tl)
+ local tl=s.live and live_tl();local lh=tl and B.last_hit(tl,s.run)
  yy=y+316;cv.z=5;cv:edges(x+37,yy,w-63,42,1,C.frame);cv:text("Last Hit",x+51,yy,100,42,16,C.label);cv:text(lh and P.commas(lh)or DASH,x+51+view:_w("Last Hit",16)+12,yy,100,42,20,lh and C.value or C.muted)
 end
 -- the best single hit any mission recorded with the bench's weapon, matched by the name the loadout shows; worked out again only when the history moves
@@ -156,13 +153,15 @@ local function armour_card(view,cv,data,cur,y)
   cv:text(gap[1].." hits "..gap[2].." "..string.format("%.1f",gv).." times as hard as "..cur.weapon..", "..P.commas(gap[3]).." against "..P.commas(gap[4]).." per hit.",x+51,yy,w-100,32,14,C.value)end
  if data.counting then yy=yy+10;cv:rect(x+37,yy,w-74,32,C.fill);cv:rect(x+37,yy,2,32,C.frame);cv:text(data.counting,x+51,yy,w-100,32,14,C.muted)end
 end
+-- a session kept as another melee weapon was equipped, saved on its own once confirmed
+local function save_held(s)popup("Save Session","Move your "..s.weapon.." session to Saved Sessions?","Save",function()mod.io_save_psykhanium_log(s.run,s.weapon)end)end
 local function saved_card(view,cv,data,y)
  local x,w=R,RW;local ticks=view.io_psyk_ticks
- local list={};if data.live then list[1]=data.live end;for _,s in ipairs(data.saved)do list[#list+1]=s end
+ local list={};if data.live then list[1]=data.live end;for _,s in ipairs(data.held)do list[#list+1]=s end;for _,s in ipairs(data.saved)do list[#list+1]=s end
  -- best 10 seconds and shape for each row; the gold flag goes to the highest of each weapon's sessions
  local fig,top,many={},{},{}
  for _,s in ipairs(list)do local d
-  if s.live then local tl=live_tl();d=tl and B.has_events(tl)and B.live_digest(tl)else d=B.cached(s.run)end
+  if s.live then local tl=live_tl();d=tl and B.has_events(tl,s.run)and B.live_digest(tl,s.run)else d=B.cached(s.run);P.bench_melee(s,d)end
   fig[s]=d;local v=d and d.best.dps or 0;many[s.weapon]=(many[s.weapon]or 0)+1;top[s.weapon]=math.max(top[s.weapon]or 0,v)
  end
  -- Select brings up a tick box on every row and turns into Compare, for two ticked sessions as A and B, and Delete, for every ticked saved session,
@@ -197,7 +196,7 @@ local function saved_card(view,cv,data,y)
  local yy=y+89
  if #list==0 then cv:text("No saved sessions yet.",x+36,yy+6,300,26,14,C.muted,"left",F.medium)end
   for _,s in ipairs(list)do local ti;for i,id in ipairs(ticks)do if id==s.id then ti=i end end
-  local tip={s.weapon,s.op..", "..(s.blessings or DASH),"Duration: "..P.mss(s.dur)}
+  local tip={s.weapon,s.op..", "..(s.blessings or DASH),"Duration: "..P.mss(s.dur),s.held and "Not saved yet."or nil}
   if del then local on=ti~=nil
    local h=view:_hit("base",x+12,yy,w-24,44,function()tick(s.id,not on)end,{bg=C.row_h},nil,tip)
    -- held and dragged, the press ticks or clears every session the pointer passes over
@@ -205,25 +204,26 @@ local function saved_card(view,cv,data,y)
    cv.z=5;cv:edges(x+16,yy+15,14,14,1,on and C.sel or C.hover);if on then cv:rect(x+19,yy+18,8,8,C.gold)end
    if #ticks>2 then ti=nil end
   else
-   -- a click on a row starts selecting with that session ticked
-   view:_hit("base",x+12,yy,w-24,44,function()view.io_psyk_deleting=true;view.io_psyk_ticks={s.id}end,{bg=C.row_h},nil,tip)
+   -- a click on a row starts selecting with that session ticked, or saves one kept from before a change of weapon
+   view:_hit("base",x+12,yy,w-24,44,s.held and function()save_held(s)end or function()view.io_psyk_deleting=true;view.io_psyk_ticks={s.id}end,{bg=C.row_h},nil,tip)
    ti=nil
   end
   local nx=x+41;if ti then cv:rect(nx,yy+5,16,16,AB[ti],nil,.4);cv:text(ti==1 and "A"or "B",nx,yy+5,16,16,13,C.value,"center");nx=nx+22 end
   cv:text(fit(view,s.weapon,15,x+216-nx),nx,yy+4,x+220-nx,20,15,C.value)
-  local sub={};if s.live then sub[1]="This Session"end;sub[#sub+1]=s.op;local b=strip(s.blessings);if b then sub[#sub+1]=(b:match("^[^,]+"))end;sub[#sub+1]=P.mss(s.dur)
+  local sub={};if s.live then sub[1]="This Session"elseif s.held then sub[1]="Not Saved"end;sub[#sub+1]=s.op;local b=strip(s.blessings);if b then sub[#sub+1]=strip(Names(s.blessings)[1])end;sub[#sub+1]=P.mss(s.dur)
   cv:text(fit(view,table.concat(sub,", "),13,176,F.medium),x+41,yy+23,180,18,13,C.muted,"left",F.medium)
   local d=fig[s];local sp=d and d.spark
   local ok,err=true,nil;if sp then ok,err=pcall(spark,cv,sp,x+227,yy,ti and AB[ti]or C.label);if not ok then said(view,"I/O session shape: %s",err)end end;if not (sp and ok)then cv:text(DASH,x+227,yy,56,44,16,C.muted,"left")end
   local b=d and d.best.dps;local gold=b and b>0 and many[s.weapon]>1 and b>=top[s.weapon]
-  cv:text(s.dps and s.dps.wh and P.commas(s.dps.wh)or DASH,x+w-183,yy,80,44,16,C.value,"right");cv:text(b and P.commas(b)or DASH,x+w-93,yy,80,44,16,not b and C.muted or gold and C.gold or C.value,"right")
+  cv:text(s.dps and s.dps.wh and (s.live or mod.io_bench_runs[s.run])and P.commas(s.dps.wh)or DASH,x+w-183,yy,80,44,16,C.value,"right");cv:text(b and P.commas(b)or DASH,x+w-93,yy,80,44,16,not b and C.muted or gold and C.gold or C.value,"right")
   cv:rect(x+12,yy+43,w-24,1,C.line,true);yy=yy+44
  end
 end
 local function compare(view,cv,data)
- local byid={};if data.live then byid[data.live.id]=data.live end;for _,s in ipairs(data.saved)do byid[s.id]=s end
+ local byid={};if data.live then byid[data.live.id]=data.live end;for _,s in ipairs(data.held)do byid[s.id]=s end;for _,s in ipairs(data.saved)do byid[s.id]=s end
  local a,b=byid[view.io_psyk_ticks[1]],byid[view.io_psyk_ticks[2]]
  if not a or not b then view.io_psyk_view=nil;return false end
+ for _,s in ipairs({a,b})do if not s.live then B.read(s.run);P.bench_melee(s,B.cached(s.run))end end
  view.io_crumbs={{"Psykhanium",function()view.io_psyk_view=nil end},{"Compare Sessions"}}
  for k,s in ipairs({a,b})do local bx=k==1 and D.left or D.col2
   cv.z=4;cv:rect(bx,D.top,D.col,44,C.fill);cv.z=5;cv:edges(bx,D.top,D.col,44,1,C.frame);cv:corners(bx-1,D.top-1,D.col+2,46,C.corner)
@@ -232,8 +232,8 @@ local function compare(view,cv,data)
  end
  view:_sheet(cv,D.top+54);local y=D.top+54;cv.z=5
  view:_card(cv,D.left,y,D.width,290,"Damage Per Second Over Each Session","Session Time, 6 Second Window");cv.z=5
- local function digest_of(s)if s.live then local tl=live_tl();return tl and B.has_events(tl)and B.live_digest(tl)or nil end;B.read(s.run);return B.cached(s.run)end
- local da,db=digest_of(a),digest_of(b);local tmax=math.max(60,a.dur,b.dur)
+ local function digest_of(s)if s.live then local tl=live_tl();return tl and B.has_events(tl,s.run)and B.live_digest(tl,s.run)or nil end;B.read(s.run);return B.cached(s.run)end
+ local da,db=digest_of(a),digest_of(b);local tmax=math.max(60,a.dur,b.dur,da and da.dur or 0,db and db.dur or 0)
  local function graph()
   local vmax,shown=1,false;for _,d in ipairs({da or {runs={}},db or {runs={}}})do for _,r in ipairs(d.runs)do for _,p in ipairs(r)do if p[1]<=tmax then vmax=math.max(vmax,p[2])end end end end
   local fx,fy,fw,fh=164,y+56,1100,200;local top=scale(cv,fx,fy,fh,vmax)
@@ -249,7 +249,7 @@ local function compare(view,cv,data)
  frame(cv,164,y+56,1100,200,{"0:00",P.mss(tmax)},drawn);y=y+300
  local function f(v,fn)return v and (fn or P.commas)(v)or DASH end
  local function pc(x1,x2)if not x1 or not x2 or x1==0 then return ""end;local p=math.floor((x2/x1-1)*100+.5);return (p>0 and "+"or "")..p.."%"end
- local rows={{"Duration",a.dur,b.dur,P.mss,true},{"Damage",a.dmg,b.dmg,nil,true},{"Hits",a.hits,b.hits,nil,true},{"Per Hit",a.hits>0 and a.dmg/a.hits or nil,b.hits>0 and b.dmg/b.hits or nil},
+ local rows={{"Time Hitting",a.dur,b.dur,P.mss,true},{"Damage",a.dmg,b.dmg,nil,true},{"Hits",a.hits,b.hits,nil,true},{"Per Hit",a.hits>0 and a.dmg/a.hits or nil,b.hits>0 and b.dmg/b.hits or nil},
   {"DPS While Hitting",a.dps and a.dps.wh,b.dps and b.dps.wh},{"Best 10 Seconds",da and da.best.dps,db and db.best.dps},{"Best Hit",a.best,b.best}}
  local h=52+30+#rows*32;view:_card(cv,100,y,560,h,"Session");cv.z=5
  local hx={300,400,520};cv:text("A",100+hx[1]-100,y+46,100,30,14,C.muted,"right");cv:text("B",100+hx[2]-100,y+46,100,30,14,C.muted,"right");cv:text("B Against A",100+hx[3]-130,y+46,130,30,14,C.muted,"right")
@@ -270,31 +270,34 @@ end
 return function(view,cv,popup_cv)
  local tracker=view:_tracker()
  local data=P.psyk(tracker or {data={}})
+ local tl=data.live and live_tl();if tl then P.bench_melee(data.live,B.has_events(tl,data.live.run)and B.live_digest(tl,data.live.run)or not B.has_events(tl,data.live.run)and {count={}}or nil)end
  view.io_psyk_ticks=view.io_psyk_ticks or {}
- local valid={};if data.live then valid[data.live.id]=true end;for _,s in ipairs(data.saved)do valid[s.id]=true end
+ local valid={};if data.live then valid[data.live.id]=true end;for _,s in ipairs(data.held)do valid[s.id]=true end;for _,s in ipairs(data.saved)do valid[s.id]=true end
  for i=#view.io_psyk_ticks,1,-1 do if not valid[view.io_psyk_ticks[i]]then table.remove(view.io_psyk_ticks,i)end end
  if view.io_psyk_view=="compare"and #view.io_psyk_ticks==2 and compare(view,cv,data)then return end
  view.io_psyk_view=nil
  view.io_crumbs=view.io_psyk_deleting and {{"Psykhanium"},{"Weapon Bench",function()view.io_psyk_deleting=nil end},{"Select Sessions"}}or {{"Psykhanium"},{"Weapon Bench"}}
- local s=data.live;local cur=s or data.saved[1]
+ local s=data.live;local cur=s or data.held[1]or data.saved[1]
  if cur then local nw=math.min(view:_w(cur.weapon,16),400)
   cv:text(cur.weapon,112,D.top,nw+6,34,16,C.value)
   local sub=cur.op..", "..P.class_name(cur.cls)..", Melee Slot"
-  if cur.blessings then sub=sub.."  ·  "..cur.blessings:gsub(", "," / ")end;if cur.perks and cur.perks~="None"then sub=sub.."  ·  "..cur.perks:gsub("{#[^}]*}",""):gsub(" / ",", ")end
+  if cur.blessings then sub=sub.."  ·  "..table.concat(Names(cur.blessings)," / ")end;if cur.perks and cur.perks~="None"then sub=sub.."  ·  "..cur.perks:gsub("{#[^}]*}",""):gsub(" / ",", ")end
   cv:text(fit(view,sub,14,1020-nw-124),124+nw,D.top+1,1020-nw-124,34,14,C.label)
  end
- local live_hits=s and s.hits or 0;local inside=mod.io_is_training and mod.io_is_training()
+ local live_hits=s and s.hits or 0;local any=s and s.any or 0;local inside=mod.io_is_training and mod.io_is_training()
  if inside then
- P.button(view,cv,1034,D.top,120,34,"Save Session",function()popup("Save Session","Move this session to Saved Sessions and start a new one?","Save",function()
-  local run=mod.io_capture_psykhanium and mod.io_capture_psykhanium();if run and mod.io_save_psykhanium_log(run,s.weapon)then mod.io_reset_psykhanium()end end)end,{dis=not s or live_hits<5})
- P.button(view,cv,1164,D.top,126,34,"Reset Session",function()popup("Reset Session","Clear the session under way? Saved sessions are kept.","Reset",function()if mod.io_reset_psykhanium then mod.io_reset_psykhanium()end end)end,{dis=live_hits==0,danger=true})
+ -- with too little of a new session to save, the button is for the one before it
+ local held=live_hits<5 and data.held[1]or nil
+ P.button(view,cv,1034,D.top,120,34,"Save Session",held and function()save_held(held)end or function()popup("Save Session","Move this session to Saved Sessions and start a new one?","Save",function()
+  local run=mod.io_capture_psykhanium and mod.io_capture_psykhanium();if run and mod.io_save_psykhanium_log(run,s.weapon)then mod.io_reset_psykhanium()end end)end,{dis=not held and (not s or live_hits<5)})
+ P.button(view,cv,1164,D.top,126,34,"Reset Session",function()popup("Reset Session","Clear the session under way? Saved sessions are kept.","Reset",function()if mod.io_reset_psykhanium then mod.io_reset_psykhanium()end end)end,{dis=any==0,danger=true})
  end
  if not cur then local y=inside and D.top+54 or D.top;view:_card(cv,D.left,y,D.width,112,"No Bench Sessions Yet")
   cv:text("Hit the training targets in the Psykhanium and your session shows up here.",D.left+36,y+48,D.width-72,22,16,C.label)
   cv:text("Save a session to keep it and compare loadouts.",D.left+36,y+72,D.width-72,22,16,C.label);return end
  local blank=s or {id="none",weapon=cur.weapon,op=cur.op,arm={},hits=0,dmg=0,dur=0}
  -- one saved session read a draw, those with the bench's weapon first, as the Best 10 Seconds caption waits on them
- local runs={};for k=1,2 do for _,o in ipairs(data.saved)do if (o.weapon==blank.weapon)==(k==1)then runs[#runs+1]=o.run end end end;B.warm(view,runs)
+ local runs={};for _,o in ipairs(data.held)do runs[#runs+1]=o.run end;for k=1,2 do for _,o in ipairs(data.saved)do if (o.weapon==blank.weapon)==(k==1)then runs[#runs+1]=o.run end end end;B.warm(view,runs)
  if not s then for _,a in ipairs(SHOW)do blank.arm[a[1]]={dmg=0,n=0}end end
  view:_sheet(cv,D.top+44);local y=D.top+44
  -- outside the Psykhanium there is no session under way, so only the saved ones show
@@ -307,7 +310,7 @@ return function(view,cv,popup_cv)
  end
  local rh=82+#(data.rows or {})*46+((#(data.rows or {})>1 or data.counting)and 52 or 16)
  -- Corner brackets sit 1px outside the card, so fill to 11px above the bottom to stay clear of the scrollbar.
- local sh=99+math.max(1,(data.live and 1 or 0)+#data.saved)*44+12;local h=math.max(math.min(316,D.bottom-11-y),rh,sh)
+ local sh=99+math.max(1,(data.live and 1 or 0)+#data.held+#data.saved)*44+12;local h=math.max(math.min(316,D.bottom-11-y),rh,sh)
  view:_card(cv,L,y,LW,h,"Damage Per Hit By Armour","Bench Over Mission Average");view:_card(cv,R,y,RW,h,"Saved Sessions")
  cv.z=5;armour_card(view,cv,data,cur,y);saved_card(view,cv,data,y)
  view:_sheet_end(cv)

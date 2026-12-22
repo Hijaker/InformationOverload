@@ -49,11 +49,14 @@ return function(observer,engine,own,active,mod)
   safe('progress',advance,handler,data,action,t)
   return func(handler,data,action,dt,t,...)
  end)
- observer:wrap('ActionHandler','_finish_action',function(func,handler,data,reason,detail,t,...)
+ local function finish(handler,data,t)
   if data.running_action then safe('finish',advance,handler,data,data.running_action,t)end
   -- a resimulated finish may be undone by the replay, so the row waits for a live finish
   local unit_data=ScriptUnit.has_extension(handler._unit,'unit_data_system')
   if not (unit_data and unit_data.is_resimulating)then running[data]=nil end
+ end
+ observer:wrap('ActionHandler','_finish_action',function(func,handler,data,reason,detail,t,...)
+  safe('finish',finish,handler,data,t)
   return func(handler,data,reason,detail,t,...)
  end)
 end

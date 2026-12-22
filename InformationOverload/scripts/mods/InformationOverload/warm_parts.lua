@@ -10,9 +10,9 @@ local function damage(run)local d=run.damage;return type(d)=="table"and d or nil
 local function team(run)local t=run.team_damage;return type(t)=="table"and t or nil end
 -- what the match keeps for key, or nil
 function W.saved(run,key)local mt=getmetatable(run);local w=mt and mt.io_warm;return type(w)=="table"and w[key]or nil end
--- armour buckets with hits, each as hits, total, useful and overkill, and a DoT's lowest and highest tick where kept
+-- armour buckets with hits or damage, each as hits, total, useful and overkill, and a DoT's lowest and highest tick where kept
 local function buckets(d)local out={};if type(d)~="table"then return out end
- for armour,b in pairs(d)do if type(b)=="table"and (b.hits or 0)>0 then out[armour]={b.hits,b.total or 0,b.useful or 0,b.overkill or 0,b.tick_low,b.tick_high}end end
+ for armour,b in pairs(d)do if type(b)=="table"and ((b.hits or 0)>0 or (b.total or 0)>0)then out[armour]={b.hits or 0,b.total or 0,b.useful or 0,b.overkill or 0,b.tick_low,b.tick_high}end end
  return out
 end
 local SLOTS={"melee","ranged","brain_burst","smite"}
@@ -40,7 +40,7 @@ function W.share(run)
   for id in pairs(data.members or {})do if id~="unknown_operative"then local u=Team.summary(data,id,"total").useful
    if ids[id]then me.v=me.v+u;total=total+u elseif u>0 then ops[#ops+1]={id=id,v=u,me=false};total=total+u end end end
   table.sort(ops,function(a,b)if a.me~=b.me then return a.me end;return a.v>b.v end)
-  if total>0 and me then o.team={ops=ops,total=total,mine=me.v,share=me.v/total}end
+  if total>0 and me and not Team.no_share(data,ids)then o.team={ops=ops,total=total,mine=me.v,share=me.v/total}end
   if me then local arm={}
    for id in pairs(ids)do for _,groups in pairs(data.members[id].groups or {})do for key,b in pairs(groups)do if key~="void_shield"and (b.reported or 0)>0 then
     local a=arm[key]or {t=key,dmg=0,useful=0,over=0,unc=key=="unknown"};arm[key]=a;a.dmg=a.dmg+(b.reported or 0);a.useful=a.useful+(b.useful or 0);a.over=a.over+(b.overkill or 0)end end end end
@@ -48,17 +48,25 @@ function W.share(run)
  end
  return o
 end
+-- a weapon slot's useful damage from its armour buckets, as the file holds them or as W.slots packs them, split by attack or not; all it dealt
+-- where none of it was split into useful and overkill, and nil with no buckets
+function W.landed(p,split)
+ if type(p)~="table"then return nil end
+ local total,useful,over,any=0,0,0,false
+ for _,g in pairs(split and p or {p})do if type(g)=="table"then for a,b in pairs(g)do if a~="all"and a~="void_shield"and type(b)=="table"then
+  any=true;total=total+(tonumber(b.total or b[2])or 0);useful=useful+(tonumber(b.useful or b[3])or 0);over=over+(tonumber(b.overkill or b[4])or 0)end end end end
+ return any and (useful+over>0 and useful or total)or nil
+end
 function W.social(run)
  local h={};local d=damage(run)
- if d then for _,slot in ipairs({"melee","ranged"})do local g=d[slot];if type(g)=="table"then local n=0
-  for a,b in pairs(g)do if a~="all"and a~="void_shield"and type(b)=="table"then n=n+(tonumber(b.total)or 0)end end;h[slot]=n end end end
+ if d then local split=type(d.weapons)=="table";for _,slot in ipairs({"melee","ranged"})do h[slot]=W.landed((split and d.weapons or d)[slot],split)end end
  local t=team(run);if t then h.members={};for id in pairs(t.members or {})do h.members[tostring(id)]=Team.summary(t,id,"total").useful end end
  return h
 end
-local ARMOUR={"unarmored","armored","berserker","super_armor","resistant","disgustingly_resilient"}
+W.ARMOUR={"unarmored","armored","berserker","super_armor","resistant","disgustingly_resilient"}
 function W.melee(run)
  local d=damage(run);local g=d and d.melee or {};local out={}
- for _,a in ipairs(ARMOUR)do local b=g[a];out[a]={dmg=b and b.total or 0,n=b and b.hits or 0}end
+ for _,a in ipairs(W.ARMOUR)do local b=g[a];out[a]={dmg=b and b.total or 0,n=b and b.hits or 0}end
  local all=g.all;out.all={dmg=all and all.total or 0,n=all and all.hits or 0};return out
 end
 -- your useful damage to bosses, for the End Screen's averages; none where the match kept no boss damage apart

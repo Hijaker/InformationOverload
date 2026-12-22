@@ -19,16 +19,21 @@ function Records.run_damage_info(run)
  return damage and math.max(0,(damage.total or 0)-(total.void_shield and total.void_shield.total or 0))or 0,nil,damage and damage.total
 end
 function Records.run_damage_total(run)local total=Records.run_damage_info(run);return total end
--- the player's own useful damage, then the squad's, shields left out; the player's is nil for a run with no squad tally, and a saved run keeps both resident
+-- the player's own useful damage, then the squad's, shields left out; the player's is nil for a run with no squad tally, and a saved run keeps both resident.
+-- It is nil too where none of the player's damage is known to have landed, as a match from a save that kept only the damage dealt: unknown, not 0
 function Records.run_useful(run)
  local mt=getmetatable(run)
  if mt and mt.io_damage_useful~=nil and rawget(run,"team_damage")==nil then return mt.io_damage_useful or nil,mt.io_team_damage_useful or nil end
  local data=rawget(run,"team_damage");if type(data)~="table"then return nil end
  local character,own,team,found=tostring(run.context and run.context.character),0,0,false
+ local reported,unknown=0,0
  for id,member in pairs(data.members or {})do if id~="unknown_operative"then
-  local sum=0;for _,groups in pairs(member.groups or {})do for armour,bucket in pairs(groups)do if armour~="void_shield"then sum=sum+(bucket.useful or 0)end end end
-  team=team+sum;if member.personal==true or tostring(id)==character then own=own+sum;found=true end
+  local mine=member.personal==true or tostring(id)==character
+  local sum=0;for _,groups in pairs(member.groups or {})do for armour,bucket in pairs(groups)do if armour~="void_shield"then sum=sum+(bucket.useful or 0)
+   if mine then reported=reported+(bucket.reported or 0);unknown=unknown+(bucket.unknown or 0)end end end end
+  team=team+sum;if mine then own=own+sum;found=true end
  end end
+ if found and reported>0 and unknown>=reported then found=false end
  return found and own or nil,team
 end
 -- the player's own damage over a whole mission as the pages show it: useful damage, overkill left out; a match saved before squad damage was

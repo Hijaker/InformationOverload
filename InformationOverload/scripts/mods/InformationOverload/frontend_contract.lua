@@ -6,6 +6,7 @@ local function copy(v)if type(v)~='table'then return v end;local mt=getmetatable
 local fields={'id','context','victory','full','run_kind','started_at','started_unix','imported','completion_time','completion_markers','timing_origin','segments','resumed','records','damage','team_damage','party_records','enemy_kill_counts','boss_kills','boss_operatives','incidents','friendly_fire_pairs','pickup_pairs','team_psykers','field_improvisation','hyper_critical','class_events','clutches','operative_clutches','kill_categories','support','all_departures','departure_events','combat_timeline','measurements'}
 -- a saved match's packed parts are read back by the modules that pack them, its timeline's hits, its kills by enemy and its squad's minutes;
 -- F.events, F.kills and F.minutes, when set, stand in for them
+-- F.incidents, when set, counts a match's incidents as the pages do, a down that ended in death being that death alone
 local found
 local function readers()
  if F.events or F.kills or F.minutes then return F end
@@ -14,7 +15,7 @@ local function readers()
    if ok and t and p and d then found={events=t.events,kills=p.kills,minutes=d.minutes}end end end
  return found or {}
 end
-function F.accepted(run)return type(run.victory)=='boolean'and not run.data_only and not run.discarded and not run.hidden_contributions and not run.stats_excluded end
+function F.accepted(run)return type(run.victory)=='boolean'and not run.data_only and not run.discarded and not run.hidden_contributions and not run.stats_excluded and not run.part_lost end
 function F.build(runs,filters)
  local out={contract_version=F.version,filters=copy(filters or {}),matches={},excluded=0,deferred={'allied_peril_validation','general_modifier_snapshots','universal_projectile_linkage','talent_blessing_calculations','ehp'}}
  for _,run in ipairs(runs or {})do
@@ -22,6 +23,7 @@ function F.build(runs,filters)
    -- a saved match's line holds only your own build; the whole match, the squad's builds included, is in its file
    local mt=getmetatable(run);if mt and mt.io_materialize then run=mt.io_materialize(run)end
    local row={};for _,k in ipairs(fields)do row[k]=copy(run[k])end
+   if F.incidents and type(row.incidents)=='table'then row.incidents=F.incidents(run)end
    -- a saved match's packed parts are handed out read back, as the mission kept them
    local u=readers()
    local tl=row.combat_timeline;if u.events and type(tl)=='table'then for _,s in ipairs(type(tl.segments)=='table'and tl.segments or {})do if type(s)=='table'and s.hits then s.events=u.events(s);s.hits=nil end end end

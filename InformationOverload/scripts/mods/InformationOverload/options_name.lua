@@ -51,19 +51,27 @@ local function pinned(text)
 end
 -- the list entry is found by its mod rather than its text, as a pinned name reads differently
 local function mine(content)local e=content and content.entry;return e~=nil and e.mod_name==mod:get_name()and type(e.display_name)=="string"end
-mod:hook_safe("BaseView","update",function(self)
- if self.view_name~="dmf_options_view"then return end
+-- SortModMenu's Remove Colors & Glyphs from Mod Names, when on, leaves this name plain like the rest
+local function plain()local ok,on=pcall(function()local s=get_mod("SortModMenu");return s~=nil and s:is_enabled()and s:get("modname_cleaned")==true end);return ok and on end
+local broken
+local function paint(self)
  local now=Application.time_since_launch()
  if now-last<.12 then return end
  last=now
+ if plain()then O.off();return end
  local t=math.floor(now/.12)
  for _,widget in ipairs(self._category_content_widgets or {})do
   local content=widget.content
   if mine(content)then claimed[content]=true;local e=content.entry
    local text=O.named(t,e.display_name);content.text=e.is_favorited and pinned(text)or text end
  end
+end
+-- every view's update runs this, so a fault in it is told once and the name then left as DMF draws it
+mod:hook_safe("BaseView","update",function(self)
+ if broken or self.view_name~="dmf_options_view"then return end
+ local ok,err=pcall(paint,self);if not ok then broken=true;mod:error("I/O mod list name: %s",tostring(err));pcall(O.off)end
 end)
 -- switched off, the hook no longer runs, so each name it painted is put back as DMF draws it
-function O.off()for content in pairs(claimed)do local e=content.entry;if e and e.display_name then content.text=e.is_favorited and pinned(e.display_name)or e.display_name end end end
+function O.off()for content in pairs(claimed)do local e=content.entry;if e and e.display_name then content.text=e.is_favorited and pinned(e.display_name)or e.display_name end end;claimed=setmetatable({},{__mode="k"})end
 return O
 end

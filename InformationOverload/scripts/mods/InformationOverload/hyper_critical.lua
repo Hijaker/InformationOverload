@@ -21,6 +21,26 @@ function H.signature(profile,result,attack_type,critical)
 end
 -- bosses, monsters and captains are never executed
 function H.counts(breed)return breed~=nil and not breed.is_boss and not(breed.tags and(breed.tags.monster or breed.tags.captain))end
+-- A match from before executions were kept out of the biggest hits can hold one as an operative's biggest single-target hit, at all the
+-- enemy's health and with no weapon. True only where it can be told from a real hit: the player's own by the match's own list of their
+-- hits, a teammate's by the executions counted for them. The Crowbar's real hits could lose their weapon too, so its bearer's stands.
+function H.saved_execution(run,id,you,hit,Timeline,builds)
+ local c=run and run.context or {}
+ if type(hit)~="table"or type(hit.value)~="number"or hit.category~="melee"or hit.weapon~=nil or c.single_hits_v1 then return false end
+ if you then
+  local found=false
+  for _,s in ipairs(run.combat_timeline and run.combat_timeline.segments or {})do local names,kinds,results=s.profiles or {},s.attack_types or {},s.results or {}
+   for _,e in ipairs(Timeline.events(s)or {})do if type(e[2])=="number"and math.abs(e[2]-hit.value)<.5 and kinds[e[5]]=="melee"then
+    local name,critical=names[e[4]],math.floor((e[7]or 0)/2)%2==1
+    if results[e[6]]=="died"and (name=="killing_blow"or name=="default"and critical)then found=true else return false end
+   end end
+  end
+  return found
+ end
+ local row=run.hyper_critical and run.hyper_critical[tostring(id)];if not row or (row.kills or 0)<=0 then return false end
+ local b=(builds and builds(run)or {})[tostring(id)];local weapon=b and b.melee_template
+ return type(weapon)=="string"and not weapon:find("^crowbar_")
+end
 function H.summary(tracker,patch,mode)
  local out={games=0,total=0,highest=0}
  for _,run in ipairs(tracker.data.run_history or {})do

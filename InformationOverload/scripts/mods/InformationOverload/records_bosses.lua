@@ -1,4 +1,3 @@
--- Existing boss reducers, composed into the shared Records facade.
 return function(Records,Private)
 function Records:class_bosses(patch,mode,class)
  self.data.class_boss_tallies=self.data.class_boss_tallies or {};local g=self.data.class_boss_tallies;g[patch]=g[patch] or {};g[patch][mode]=g[patch][mode] or {};g[patch][mode][class]=g[patch][mode][class] or {};return g[patch][mode][class]

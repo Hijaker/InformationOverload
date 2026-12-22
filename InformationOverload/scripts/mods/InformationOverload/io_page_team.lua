@@ -18,7 +18,7 @@ return function(view,cv,popup)
  local tracker=view:_tracker();local m=view.model
  if not tracker or not m or m.empty then view:_card(cv,D.left,D.row2,D.width,92,"No Missions Recorded Yet");return end
  view:_scope(cv,popup,m,true,true)
- local s=view.scope;local mode=s.mode;local mn=P.mode_names[mode]or ""
+ local s=view.scope;local mode=s.mode;local mn=mode=="expedition"and "Expedition"or mode=="mortis"and "Mortis Trial"or P.mode_names[mode]or ""
  local t=P.team(tracker,s.patch,mode,s.all_patches)
  view.io_team_tab=view.io_team_tab or "bosses";local tab=view.io_team_tab
  local name="Bosses";for _,e in ipairs(TABS)do if e[1]==tab then name=e[2]end end
@@ -42,7 +42,7 @@ return function(view,cv,popup)
     local cy=col[c];view:_card(cv,x2[c],cy,D.col,h,p.name);cv.z=5;view:_rows(cv,x2[c],cy+45,D.col,p.rows);col[c]=cy+h+10
    end
    y=math.max(col[1],col[2])
-   if (t.more or 0)>0 then note(cv,102,y,t.more==1 and "1 other teammate has fewer clutch wins and is not listed."or t.more.." other teammates have fewer clutch wins and are not listed.");y=y+26 end
+   if (t.more or 0)>0 then note(cv,102,y,t.more==1 and "1 other teammate with clutch wins is not listed."or t.more.." other teammates with clutch wins are not listed.");y=y+26 end
    if t.quiet>0 then note(cv,102,y,t.quiet==1 and "1 other teammate has no clutch wins and is not listed."or t.quiet.." other teammates have no clutch wins and are not listed.")end
   end
  else
@@ -51,13 +51,13 @@ return function(view,cv,popup)
   if open then
    for _,r in ipairs(t.fun)do add("row",r[1],r[2],r[3])end
    add("head","Leave Abuse")
-   if not t.named then add("row","Leaves To Escape",tostring(t.leave_total));add("note","Names are hidden while Name Leave Abusers is off in Settings › Display.")
-   elseif #t.leave==0 then add("note","No leave abuse recorded.")else for _,e in ipairs(t.leave)do add("row",e[1],e[2])end end
+   if not t.named then add("note",P.LEAVE_NOTE);add("row","Leaves To Escape",tostring(t.leave_total));add("note","Names are hidden while Name Leave Abusers is off in Settings › Display.")
+   elseif #t.leave==0 then add("note","No leave abuse recorded.")else add("note",P.LEAVE_NOTE);for _,e in ipairs(t.leave)do add("row",e[1],e[2])end end
    add("head","Clutch By Bot")
    if #t.bots==0 then add("note","No clutches by bots recorded.")else for _,e in ipairs(t.bots)do add("row",e[1],e[2])end end
   end
   local h=52+26+14;for _,it in ipairs(items)do h=h+(it[1]=="head"and 31 or it[1]=="note"and 24 or 26)end
-  view:_card(cv,x,y+2,w,h,"Fun","Team-Wide, Not Records");cv.z=5
+  view:_card(cv,x,y+2,w,h,"Fun");cv.z=5
   local ry=y+2+45
   view:_hit("base",x+25,ry,w-50,26,function()view.io_team_fun=not open end,{bg=C.row_h})
   cv:chevron(open and x+37 or x+39,open and ry+11 or ry+9,open and "down"or "right",open and 6 or 8,C.value);cv:text((open and "Hide"or "Show").." Fun Stats",x+52,ry,300,26,16,C.value)

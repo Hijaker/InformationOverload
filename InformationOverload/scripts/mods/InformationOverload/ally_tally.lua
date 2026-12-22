@@ -10,7 +10,7 @@ return function(tally,id,p,victory)
   if victory and clutch.seen then row.clutch_wins=row.clutch_wins+1;class.clutch_wins=(class.clutch_wins or 0)+1
    if (clutch.episodes or 0)>row.clutch_episodes then row.clutch_episodes=clutch.episodes;row.clutch_record_class=p.class end
    for _,kind in ipairs({"full","semi"})do local n=clutch[kind.."_episodes"]or 0;if n>0 then row[kind.."_clutch_wins"]=(row[kind.."_clutch_wins"]or 0)+1;if n>(row[kind.."_clutch_episodes"]or 0)then row[kind.."_clutch_episodes"]=n;row[kind.."_clutch_record_class"]=p.class end end end
-  elseif not victory and (clutch.attempts or 0)>row.failed_clutches_game then row.failed_clutches_game=clutch.attempts;row.failed_clutch_record_class=p.class end
+  elseif not victory and (clutch.failed_stands or math.max(0,(clutch.attempts or 0)-(clutch.episodes or 0)))>row.failed_clutches_game then row.failed_clutches_game=(clutch.failed_stands or math.max(0,(clutch.attempts or 0)-(clutch.episodes or 0)));row.failed_clutch_record_class=p.class end
  end
  return row
 end

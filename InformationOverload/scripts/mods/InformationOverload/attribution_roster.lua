@@ -1,5 +1,5 @@
 -- Compile only selectable, equipped talents and actual equipped item traits.
-return function(Buffs,Traits,Sources,Effects,Overrides,StimmSettings,Scope)
+return function(Buffs,Traits,Sources,Effects,Overrides,StimmSettings,Scope,Names)
  local R={};local by_rule,by_talent={},{}
  for buff,source in pairs(Sources)do
   for _,rule in ipairs(source.rules or {})do by_rule[rule]=by_rule[rule]or {};by_rule[rule][buff]=true end
@@ -35,14 +35,24 @@ return function(Buffs,Traits,Sources,Effects,Overrides,StimmSettings,Scope)
   end
   for field,value in pairs(template)do if type(field)=='string'and field:match('stat_buffs$')and type(value)=='table'then visit(value)end end
  end
- local function expand(roots,allowed)
+ -- a blessing's rank gives its own conditional, proc or lerped stats in place of the template's, as Buff.update_stat_buffs reads them;
+ -- its plain stat_buffs only sets the value of a stat the template already has, so it names none
+ local function buff_stats(name,ranks)
+  local template=Buffs[name];local out,given,replaced={},{},{}
+  for _,rank in pairs(type(ranks)=='table'and type(ranks[name])=='table'and ranks[name]or {})do if type(rank)=='table'then
+   for field,value in pairs(rank)do if field~='stat_buffs'and type(value)=='table'then given[field]=true;stat_fields({[field]=value},out)end end
+  end end
+  for field,value in pairs(template)do stat_fields({[field]=value},given[field]and replaced or out)end
+  for _,stat in ipairs((Sources[name]or {}).stats or {})do if not replaced[stat]then out[stat]=true end end
+  return out
+ end
+ local function expand(roots,allowed,ranks)
   local result,stats,enemy={},{},{}
   local function visit(name)
    if result[name]or not Buffs[name]or allowed and not allowed[name]then return end;result[name]=true
    local source=Sources[name]or {};local template=Buffs[name]
    if source.enemy or name:find('debuff',1,true)or name=='increase_damage_received_while_staggered'then enemy[name]=true end
-   for _,stat in ipairs(source.stats or {})do stats[stat]=true end
-   stat_fields(template,stats)
+   for stat in pairs(buff_stats(name,ranks))do stats[stat]=true end
    local links={};add_roots(template,links)
    for _,n in ipairs(source.links or {})do links[n]=true end
    for n in pairs(links)do visit(n)end
@@ -58,7 +68,7 @@ return function(Buffs,Traits,Sources,Effects,Overrides,StimmSettings,Scope)
    local stimm=StimmSettings and StimmSettings[id]and StimmSettings[id].buff_data
    local roots={};add_roots(definition,roots)
    for _,buff in ipairs(override.roots or {})do if Buffs[buff]then roots[buff]=true end end
-   if stimm then roots.syringe_broker_buff=true;if stimm.buff_target then roots[stimm.buff_target]=true end end
+   if stimm then roots.syringe_broker_buff=true;if Buffs.syringe_broker_buff_stimm_field then roots.syringe_broker_buff_stimm_field=true end;if stimm.buff_target then roots[stimm.buff_target]=true end end
    if Buffs[id]then roots[id]=true end
    -- Native equipped definitions take precedence over advisory related_talents metadata.
    -- Shared source generators can stamp the same related talent onto unrelated buffs.
@@ -69,8 +79,13 @@ return function(Buffs,Traits,Sources,Effects,Overrides,StimmSettings,Scope)
     elseif type(value)=='table'then for _,v in pairs(value)do special(v)end end
    end
    if not direct then special(definition.special_rule)end
-   local templates,stats,enemy=expand(roots,override.only_templates);local kinds={};local non_toughness=false;local only_toughness=true
+   local ranks=trait and definition.buffs;local templates,stats,enemy=expand(roots,override.only_templates,ranks);local kinds={};local non_toughness=false;local only_toughness=true
    for name in pairs(override.enemy_templates or {})do if templates[name]then enemy[name]=true end end
+   -- a buff only another talent gives: without that talent, a live one is an ally's
+   for buff,talent in pairs(override.needs_talent or {})do
+    local taken=false;for _,t in ipairs(snapshot.talents or {})do if t.id==talent then taken=true end end
+    if not taken then templates[buff]=nil end
+   end
    for stat in pairs(stats)do if not stat:find('toughness',1,true)then only_toughness=false end;local kind=Kind(stat);if kind~="excluded"then non_toughness=true;kinds[kind]=true end end
    if stimm then
     stats={};for stat in pairs(stimm.stat_buffs or {})do stats[stat]=true end
@@ -87,9 +102,15 @@ return function(Buffs,Traits,Sources,Effects,Overrides,StimmSettings,Scope)
     for n in pairs(templates)do for _,keyword in ipairs(Buffs[n].keywords or {})do if keyword=='guaranteed_melee_critical_strike'then constant_guarantee_ok=true end end end
    end
    local status=not constant_guarantee_ok and 'unmapped'or override.status or not next(templates)and not ability_name and not override.metric and not blitz_ids[id]and "unmapped"or not non_toughness and next(stats)and (only_toughness and "excluded_toughness"or "excluded_scope")or "experimental"
+   -- an entry with no rule of its own whose stats all ask for the enemy's stagger state can't be read on a client (177), whatever weapon it comes on
+   local reason=override.reason
+   if status=='experimental'and non_toughness and not next(enemy)and not(Overrides and Overrides[id])then
+    local stagger=true;for stat in pairs(stats)do if Kind(stat)~='excluded'and not Effects.stagger_state(stat)then stagger=false end end
+    if stagger then status='deferred';reason='Stagger state is server-only (177).'end
+   end
    if Scope and (Scope.excluded[id]or Scope.applications[id])then status='excluded_scope'end
    if Scope and Scope.context[id]then status='loadout_context'end
-   audit[#audit+1]={id=id,name=name,group=group,status=status,slot=slot,trait_id=trait,reason=override.reason}
+   audit[#audit+1]={id=id,name=name,group=group,status=status,slot=slot,trait_id=trait,reason=reason}
    if status~="experimental"then return end
    for stat in pairs(stats)do if Kind(stat)=='excluded'then stats[stat]=nil end end
    local enemy_stats,own_stats={},{};local actions={}
@@ -97,8 +118,7 @@ return function(Buffs,Traits,Sources,Effects,Overrides,StimmSettings,Scope)
    for n in pairs(templates)do
     for _,method in ipairs((Sources[n]or {}).actions or {})do actions[method]=true end
     local destination=enemy[n]and enemy_stats or own_stats
-    for _,stat in ipairs((Sources[n]or {}).stats or {})do if Kind(stat)~='excluded'then destination[stat]=true end end
-    local fields={};stat_fields(Buffs[n],fields);for stat in pairs(fields)do if Kind(stat)~='excluded'then destination[stat]=true end end
+    for stat in pairs(buff_stats(n,ranks))do if Kind(stat)~='excluded'then destination[stat]=true end end
    end
    if stimm then own_stats={};enemy_stats={};for stat in pairs(stats)do if Kind(stat)~='excluded'then own_stats[stat]=true end end end
    if override.owned_stats then
@@ -111,6 +131,8 @@ return function(Buffs,Traits,Sources,Effects,Overrides,StimmSettings,Scope)
    local has_resources=false
    for method in pairs(actions)do if method:find('^Stamina%.add')or method:find('^WarpCharge%.decrease')or method:find('^Health%.add')or method:find('^Ammo%.')or method:find('^restore_ability_')or method=='reduce_permanent_damage'then has_resources=true end end
    if stimm then has_resources=false;for _,method in ipairs((Sources[stimm.buff_target]or {}).actions or {})do if method:find('^Stamina%.add')or method:find('^WarpCharge%.decrease')or method:find('^Health%.add')or method=='restore_ability_resource'or method=='reduce_permanent_damage'then has_resources=true end end end
+   local heals={};local function heal(method)if method:find('^Health%.add')or method=='add_heal'then heals.health=true elseif method=='reduce_permanent_damage'then heals.corruption=true end end
+   if stimm then for _,method in ipairs((Sources[stimm.buff_target]or {}).actions or {})do heal(method)end else for method in pairs(actions)do heal(method)end end
    if status=='experimental'and not non_toughness and not ability_name and not override.window and not override.resource and not override.metric and not blitz_ids[id]and not has_resources then
     local recovery=false;for method in pairs(actions)do if method:find('^Toughness%.')then recovery=true end end
     if recovery then audit[#audit].status='excluded_toughness';return end
@@ -138,8 +160,14 @@ return function(Buffs,Traits,Sources,Effects,Overrides,StimmSettings,Scope)
      audit[#audit].status='loadout_context';return
     end
    end
+   -- the higher chance is the talent's only while the game's own template rolls it
+   local gain=override.gain_share
+   if gain and gain.template then
+    local handlers=(Buffs[gain.template]or {}).specific_proc_func
+    if not(handlers and handlers[gain.event])then gain={chance=gain.base,base=gain.base,mixed=gain.mixed}end
+   end
    -- A no-stat proc is observed as a trigger, never as permanent parent-buff benefit.
-   bindings[#bindings+1]={id=id,name=name,group=group,slot=slot,trait_id=trait,templates=templates,enemy_coverage=override.enemy_coverage,health_damage_coverage=override.health_damage_coverage,connected_strength=override.connected_strength,ability_attacks=override.ability_attacks,claw_stacks=override.claw_stacks,connected_stat=override.connected_stat,impact_bonus=override.impact_bonus,own_stack=override.own_stack,hit_strength=override.hit_strength,heat_bonus=override.heat_bonus,penetration=override.penetration,penetration_infinite=override.penetration_infinite,stack_time=override.stack_time,charge_bonus=override.charge_bonus,activation_bonus=override.activation_bonus,wind_slash=override.wind_slash,ammo_saved=override.ammo_saved,special_reach=override.special_reach,cleave_bonus=override.cleave_bonus,cleave_consumption=override.cleave_consumption,cleave_bypass=override.cleave_bypass,cleave_unstoppable=override.cleave_unstoppable,cleave_refund=override.cleave_refund,reload_bonus=override.reload_bonus,block_coverage=override.block_coverage,strength_attack_type=override.strength_attack_type,crit_bonus=override.crit_bonus,lucky_bonus=override.lucky_bonus,crit_any_melee=override.crit_any_melee,relevance=relevance,relevance_only=not next(own_stats)and not next(enemy_stats)and (next(relevance.out)~=nil or next(relevance['in'])~=nil)and not ability_name and not has_resources and not override.metric and not override.perfect_blocks,stats=stats,kinds=kinds,enemy=enemy,enemy_stats=enemy_stats,own_stats=own_stats,observation=override.observation or not override.owned_stats and not direct and next(templates)and 'linked_state'or nil,ability_name=ability_name,metric=override.metric,out_of_melee=override.out_of_melee,blitz=blitz_ids[id],uptime=override.uptime,perfect_blocks=override.perfect_blocks,guaranteed=override.guaranteed,constant_guarantee=override.constant_guarantee,window=override.window,resource=override.resource,proc_resource=override.proc_resource,resource_update=override.resource_update,actions=actions,has_resources=has_resources,stimm=stimm,warp=override.warp,stack_changes=override.stack_changes,next_attack=override.next_attack,next_attack_trigger=override.next_attack_trigger,gain_share=override.gain_share}
+   bindings[#bindings+1]={id=id,name=name,group=group,slot=slot,trait_id=trait,templates=templates,enemy_coverage=override.enemy_coverage,health_damage_coverage=override.health_damage_coverage,connected_strength=override.connected_strength,ability_attacks=override.ability_attacks,claw_stacks=override.claw_stacks,connected_stat=override.connected_stat,impact_bonus=override.impact_bonus,own_stack=override.own_stack,own_marks=override.own_marks,hit_strength=override.hit_strength,heat_bonus=override.heat_bonus,penetration=override.penetration,penetration_infinite=override.penetration_infinite,stack_time=override.stack_time,charge_bonus=override.charge_bonus,activation_bonus=override.activation_bonus,wind_slash=override.wind_slash,ammo_saved=override.ammo_saved,special_reach=override.special_reach,cleave_bonus=override.cleave_bonus,cleave_consumption=override.cleave_consumption,cleave_bypass=override.cleave_bypass,cleave_unstoppable=override.cleave_unstoppable,cleave_refund=override.cleave_refund,reload_bonus=override.reload_bonus,block_coverage=override.block_coverage,strength_attack_type=override.strength_attack_type,crit_bonus=override.crit_bonus,lucky_bonus=override.lucky_bonus,crit_any_melee=override.crit_any_melee,relevance=relevance,relevance_only=not next(own_stats)and not next(enemy_stats)and (next(relevance.out)~=nil or next(relevance['in'])~=nil)and not ability_name and not has_resources and not override.metric and not override.perfect_blocks,stats=stats,kinds=kinds,enemy=enemy,enemy_stats=enemy_stats,own_stats=own_stats,observation=override.observation or not override.owned_stats and not direct and next(templates)and 'linked_state'or nil,ability_name=ability_name,metric=override.metric,out_of_melee=override.out_of_melee,blitz=blitz_ids[id],uptime=override.uptime,perfect_blocks=override.perfect_blocks,guaranteed=override.guaranteed,constant_guarantee=override.constant_guarantee,window=override.window,resource=override.resource,proc_resource=override.proc_resource,server_only=override.server_only,resource_update=override.resource_update,actions=actions,has_resources=has_resources,heals=heals,stimm=stimm,warp=override.warp,stack_changes=override.stack_changes,next_attack=override.next_attack,next_attack_trigger=override.next_attack_trigger,gain_share=gain}
    if override.movement then
     -- Movement speed (182): the buff's own ceiling, for the longest-at-max figure
     local nb=bindings[#bindings];nb.movement=true
@@ -173,9 +201,9 @@ return function(Buffs,Traits,Sources,Effects,Overrides,StimmSettings,Scope)
    local item=items and items[ref.id];local key=item and item.trait
    if key and Traits[key]then
     local name=ref.name or item.display_name or key
-    local labels={};for part in (snapshot[slot..'_blessings']or ''):gmatch('[^,]+')do labels[#labels+1]=part:match('^%s*(.-)%s*$'):gsub(' [IV]+$','')end
+    local labels=Names and Names(snapshot[slot..'_blessings'])or {}
     local i=1;for j,r in ipairs(snapshot[slot..'_traits'])do if r==ref then i=j;break end end
-    name=labels[i]or name;bind(key,name,'blessings',Traits[key],slot,ref.id)
+    name=labels[i]and labels[i]:gsub(' [IV]+$','')or name;bind(key,name,'blessings',Traits[key],slot,ref.id)
    else audit[#audit+1]={id=ref.id,name=ref.name or ref.id,group='blessings',slot=slot,status='unmapped'}end
   end end
   return bindings,audit

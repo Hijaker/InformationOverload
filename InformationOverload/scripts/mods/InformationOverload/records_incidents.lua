@@ -89,13 +89,41 @@ function Records:friendly_fire_pair(actor,victim,damage,outcome,source)
  if outcome=="murder"then row.murders=row.murders+1 elseif outcome=="suicide"then row.suicides=row.suicides+1 end
  self.dirty=true
 end
+-- one of a match's incident counts. A match converted from a Scores, Scoreboard or DOPAMINE save holds only the counts that save held:
+-- one it lacks is not known, nil, where a match I/O or Power DI recorded reads it as 0
+function Records.incident_count(run,counts,field)
+ local n=counts and counts[field]
+ if n==nil and type(run.imported)=="table"and run.imported.from~=nil and run.imported.from~="power_di"then return nil end
+ return n or 0
+end
+-- a match known to have had none of your downs or deaths; not one whose save kept no count of either
+function Records.never_down(run)
+ if not run.incidents then return false end
+ local own=run.incidents.personal;return Records.incident_count(run,own,"downs")==0 and Records.incident_count(run,own,"deaths")==0
+end
+-- a match that would name what downed you; one from a Scores, Scoreboard or DOPAMINE save never can, with downs in it or not
+function Records.keeps_causes(run)
+ if run.lethality_events then return true end
+ if type(run.imported)=="table"and run.imported.from~=nil and run.imported.from~="power_di"then return false end
+ return Records.never_down(run)
+end
+-- the downs and deaths of yours a match counts but names no cause for
+function Records.lost_causes(run)
+ if Records.keeps_causes(run)then return 0,0 end
+ local own=run.incidents and run.incidents.personal or {};return own.downs or 0,own.deaths or 0
+end
+function Records.lost_line(downs,deaths,tail)
+ local n=downs+deaths;local noun=deaths==0 and "down"or downs==0 and "death"
+ return "No cause was saved for your "..(n==1 and "one "..noun or noun and noun.."s"or "downs and deaths")..(tail or "").."."
+end
 function Records.incident_counts(run)
  local stats=deep_copy(run.incidents or {personal={},team={},members={}});local converted=0
  for _,e in ipairs(run.lethality_events or {})do if e.outcome=="down_to_death"then
   converted=converted+1;local counts=e.personal and stats.personal or e.victim and stats.members and stats.members[e.victim]and stats.members[e.victim].counts
   if counts then counts.downs=math.max(0,(counts.downs or 0)-1)end
  end end
- if stats.team then stats.team.downs=math.max(0,(stats.team.downs or 0)-converted)end
+ -- a team count the match never held stays unset
+ if stats.team and (converted>0 or stats.team.downs~=nil)then stats.team.downs=math.max(0,(stats.team.downs or 0)-converted)end
  return stats
 end
 
@@ -203,6 +231,13 @@ function Records:lethality_sole(victim,source)
  local m=self.mission;local index=m and m.lethality_active and m.lethality_active[victim];local e=index and m.lethality_events[index]
  if not e or type(source)~="table"then return end
  e.sources={deep_copy(source)};e.assists=nil;self.dirty=true
+end
+-- a cause only assumed, and since shown wrong, comes off the open down or death; with none left it is unknown until the real one is named
+function Records:lethality_not(victim,enemy)
+ local m=self.mission;local index=m and m.lethality_active and m.lethality_active[victim];local e=index and m.lethality_events and m.lethality_events[index]
+ if not e then return end
+ for i=#e.sources,1,-1 do if e.sources[i].enemy==enemy then table.remove(e.sources,i)end end
+ if #e.sources==0 then e.sources[1]={enemy="unknown_cause",label="Unknown Cause",group="unknown"}end;self.dirty=true
 end
 function Records:lethality_recovered(victim)
  local m=self.mission;if m and m.lethality_active then m.lethality_active[victim]=nil end

@@ -97,12 +97,35 @@ function O.time(s)
  local y,mo,d,h,mi,se=tostring(s or ""):match("^(%d%d%d%d)%-(%d%d)%-(%d%d)[T ](%d%d):(%d%d):(%d%d)")
  if y and os and os.time then local ok,t=pcall(os.time,{year=tonumber(y),month=tonumber(mo),day=tonumber(d),hour=tonumber(h),min=tonumber(mi),sec=tonumber(se)});if ok then return t end end
 end
+-- when a match began: the true time it kept, which no change of the PC's time zone moves, else its clock text
+function O.began(run)local u=run.started_unix;if type(u)=="number"and u>0 and u<math.huge then return u end;return O.time(run.started_at)end
 -- the patch a match from then was played on: that of the player's own latest match from before it, none of theirs imported; one from before
 -- their first, or with none to go by, goes under the unknown patch
 function O.patches(history,pause)
- local out={};for i,run in ipairs(history or {})do if pause and i%200==0 then pause()end;local c=type(run.context)=="table"and run.context;local t=O.time(run.started_at)
+ local out={};for i,run in ipairs(history or {})do if pause and i%200==0 then pause()end;local c=type(run.context)=="table"and run.context;local t=O.began(run)
   if t and c and run.imported==nil and type(c.patch)=="string"and c.patch~=Patch.UNKNOWN then out[#out+1]={t,c.patch}end end
  table.sort(out,function(a,b)return a[1]<b[1]end);return out
+end
+-- the patch group a game version's matches go under, as the player's own went: the group their matches of that very version went under,
+-- else the group their latest matches of that patch (x.y) went under, so a hotfix joins its patch and a patch they kept on their current
+-- records stays there; nil for a version none of their own matches was played on
+function O.patch_groups(history,pause)
+ local exact,minor={},{}
+ for i,run in ipairs(history or {})do if pause and i%200==0 then pause()end;local c=type(run.context)=="table"and run.context
+  if c and run.imported==nil and type(c.patch)=="string"and c.patch~=Patch.UNKNOWN then
+   local v=Patch.normalize(run.game_version)or Patch.normalize(c.patch)
+   if v then exact[v]=c.patch;minor[Patch.display(v)]=c.patch end
+  end end
+ return function(version)local v=Patch.normalize(version);return v and (exact[v]or minor[Patch.display(v)])or nil end
+end
+-- the player's own characters by name and class, from the matches that name them by character: their own and Power DI's
+function O.characters(history,pause)
+ local out={}
+ for i,run in ipairs(history or {})do if pause and i%200==0 then pause()end;local c=type(run.context)=="table"and run.context
+  if c and (run.imported==nil or type(run.imported)=="table"and run.imported.from=="power_di")and c.character~=nil and c.character_name~=nil and c.class~=nil then
+   out[tostring(c.character_name).."|"..tostring(c.class)]=tostring(c.character)
+  end end
+ return out
 end
 function O.patch_at(list,t)
  local p;for _,e in ipairs(list)do if e[1]<=t then p=e[2]else break end end
@@ -154,7 +177,7 @@ local function base_context(e,o)
   teammates={},operative_roster={},operative_identities={}}
 end
 local function new_run(e,c)
- local run={started_at=os.date("%Y-%m-%d %H:%M:%S",e.start),victory=e.won,imported={from=e.kind,session=e.id,stop=e.stop},
+ local run={started_at=os.date("%Y-%m-%d %H:%M:%S",e.start),started_unix=e.start,victory=e.won,imported={from=e.kind,session=e.id,stop=e.stop},
   exploded=false,failed={},players_left=0,context=c,incidents={personal={},team={},members={}},
   -- a whole match as Counting and the clear rules take it, as a Power DI import from the start is
   full=true,run_kind="full"}
@@ -176,8 +199,10 @@ local function dopamine(e,o)
  local kv=e.kv;local function n(k)local v=tonumber(kv[k]);return v and v==v and v>=0 and v<math.huge and v or nil end
  local c=base_context(e,o);local class=CLASSES[kv.archetype]and kv.archetype or "unknown-class"
  c.class,c.character_name=class,kv.player_name
- -- the player's rows are under their account, so the match names them by it too
- if o.own then c.character=o.own end
+ -- DOPAMINE names the player by character name and class alone: the match goes under the character of that name and class the player's own
+ -- matches know, so each character keeps its own, and under their account where none does
+ local self=o.own and (type(o.characters)=="table"and kv.player_name~=nil and o.characters[tostring(kv.player_name).."|"..class]or o.own)
+ if self then c.character=self end
  if kv.is_havoc=="1"and n("havoc_rank")and n("havoc_rank")>0 then c.mode="havoc";c.difficulty=tostring(math.floor(n("havoc_rank")))
  else c.difficulty=kv.is_auric=="1"and n("difficulty")==5 and "auric"or Names.danger_name(n("difficulty"))or tostring(kv.difficulty or "unknown-difficulty")end
  c.circumstance=kv.circumstance_name~="default"and kv.circumstance_name or nil
@@ -188,9 +213,10 @@ local function dopamine(e,o)
  -- DOPAMINE keeps no horde count, so it is worked out, with no melee and ranged split
  if next(k)then if run.kills then k.horde=O.horde(run.kills,k)end;run.kill_categories=k end
  if n("damage")then run.damage={dot_version=1,total={all={total=n("damage")}}}end
- local downs=n("downs");if downs then run.incidents.personal.downs=downs;run.incidents.team.downs=downs;if downs>0 then run.failed.knocked_down=true end end
- -- the player's own row, under their account where the other mods' saves name it
- if o.own then local id=o.own
+ -- DOPAMINE keeps the player's own downs alone, so the team's are left unset: not known, rather than the player's passed off as the squad's
+ local downs=n("downs");if downs then run.incidents.personal.downs=downs;if downs>0 then run.failed.knocked_down=true end end
+ -- the player's own row, under the key the match names them by
+ if o.own then local id=self
   c.operative_roster[id]={name=kv.player_name,class=class,account_id=o.own,personal=true,present=true}
   c.operative_identities[id]={name=kv.player_name,class=class,human=true,personal=true}
   if kv.player_name then c.teammates[kv.player_name]=class end
@@ -222,7 +248,7 @@ local function squad(run,text,o,pause,mates)
  local catalog=Catalog.catalog and (function()local ok,v=pcall(Catalog.catalog);return ok and type(v)=="table"and v or {}end)()or {}
  local team_damage=run.team_damage or {version=1,members={},basis="other_mods"}
  -- boss damage is known only where the save has its row, and on a DOPAMINE match only where DOPAMINE kept the player's too
- local mine=mates and team_damage.members[o.own]
+ local mine=mates and team_damage.members[c.character]
  team_damage.shield_partition=(rows.boss_damage_dealt~=nil and not (mates and not (mine and mine.boss)))or nil
  local party,counts=run.party_records or {version=2,members={}},run.enemy_kill_counts or {members={}}
  -- melee and ranged kills are known only from the rows named after each enemy, and only where the game says how each fights
@@ -252,7 +278,7 @@ local function squad(run,text,o,pause,mates)
    end
    -- a kill row with no lines at all is left unread, as Scores writes its total kills that way
    local total=sum(a,"melee_kills","ranged_kills")or sum(a,"melee_killed","ranged_killed")or rows.kills and rows.kills.seen and (rows.kills.values[a]or 0)or #breeds>0 and typed or nil
-   kills.total=total or typed
+   kills.total=total
    party.members[id]={class=class,personal=personal,kills=kills,best={}}
    if next(by)then counts.members[id]={personal=personal,class=class,enemy_kills=by}end
    if personal then run.kills=total
@@ -305,7 +331,7 @@ function O.convert(e,text,o,pause)
   -- the player's own kills stand in the party's records beside the teammates', as DOPAMINE gives them
   if run and o.own and type(o.squad)=="string"then local k=run.kill_categories or {}
    -- DOPAMINE gives no horde split, so the player's horde count is read from the match's kill_categories, not saved here as zero
-   run.party_records={version=2,members={[o.own]={class=run.context.class,personal=true,kills={total=run.kills or 0,boss=k.boss or 0,elite=k.elite or 0,special=k.special or 0},best={}}}}
+   run.party_records={version=2,members={[run.context.character]={class=run.context.class,personal=true,kills={total=run.kills or 0,boss=k.boss or 0,elite=k.elite or 0,special=k.special or 0},best={}}}}
    if squad(run,o.squad,o,pause,true)then run.imported.squad_from="scoreboard"else run.party_records=nil end
   end
   return run

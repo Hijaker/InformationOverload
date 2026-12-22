@@ -7,15 +7,16 @@ local DASH="—"
 local GOLD,VALUE,MUTED="{#color(221,183,99)}","{#color(216,229,207)}","{#color(132,149,120)}"
 -- made once here, since the overlay draws every frame the key is held
 local CORNERS={{0,0},{1,0},{0,1},{1,1}}
--- the plain table stays 950 wide, short of the Tab overlay's Penances
+-- the plain table stays 950 wide, short of the Tab overlay's Penances; the Support page's, 1060, comes down in scale to stay short of them
 local COLS={{"Damage",520,"damage"},{"Kills",600,"kills"},{"Elites",680,"elites"},{"Specials",760,"specials"},{"Downs",840,"downs"},{"Deaths",920,"deaths"}}
 local CARD={{"Kills","kills"},{"Elites","elites"},{"Specials","specials"}}
--- their Support page: Time In Coherency where Damage is, then three counts, Downs and Deaths kept
-local SUP_COLS={{"Coherency",520,"coherency"},{"Revives",600,"revives"},{"Saves",680,"saves"},{"Blocked",760,"blocked"},{"Downs",840,"downs"},{"Deaths",920,"deaths"}}
-local SUP_CARD={{"Revives","revives"},{"Saves","saves"},{"Attacks Blocked","blocked"}}
+-- their Support page: Time In Coherency where Damage is, then three counts and Health Lost, Downs and Deaths kept; a column's own width
+-- comes fourth where it is not 80, and the table runs 1060 wide for it
+local SUP_COLS={{"Coherency",520,"coherency"},{"Revives",600,"revives"},{"Saves",670,"saves"},{"Blocked",755,"blocked"},{"Health Lost",875,"hp_lost",115},{"Downs",950,"downs"},{"Deaths",1030,"deaths"}}
+local SUP_CARD={{"Revives","revives"},{"Saves","saves"},{"Attacks Blocked","blocked"},{"Health Lost","hp_lost"}}
 -- the Strip's line of figures on each page: the field, then its name for one and for any other number
 local STRIP={{"kills","kill","kills"},{"elites","elite","elites"},{"specials","special","specials"},{"downs","down","downs"},{"deaths","death","deaths"}}
-local STRIP_SUPPORT={{"revives","revive","revives"},{"saves","save","saves"},{"blocked","blocked","blocked"},{"dodged","dodged","dodged"},{"blitzes","blitz","blitzes"},{"abilities","ability","abilities"}}
+local STRIP_SUPPORT={{"revives","revive","revives"},{"saves","save","saves"},{"blocked","blocked","blocked"},{"dodged","dodged","dodged"},{"blitzes","blitz","blitzes"},{"abilities","ability","abilities"},{"hp_lost","health lost","health lost"}}
 local function box(pen,x,y,w,h,edge)
  pen:rect(x,y,w,h,C.box)
  pen:rect(x,y,w,2,edge,1);pen:rect(x,y+h-2,w,2,edge,1);pen:rect(x,y,2,h,edge,1);pen:rect(x+w-2,y,2,h,edge,1)
@@ -57,11 +58,11 @@ local function cell(t,i,raw)
  return t.downs,"Deaths "..VALUE..(raw and t.deaths or num(t.deaths)).."{#reset()}"
 end
 -- a label set at size, smaller to 11 where the pen can measure and it runs past w, else cut
-local function fit(pen,s,x,y,w,h,size,c,align)
- if pen.width then while size>11 and mw(pen,s,size,F.medium)>w do size=size-1 end
-  local n,full=#s,s;while n>4 and mw(pen,s,size,F.medium)>w do n=n-1;s=S.cut(full,n)end
+local function fit(pen,s,x,y,w,h,size,c,align,font)
+ font=font or F.medium;if pen.width then while size>11 and mw(pen,s,size,font)>w do size=size-1 end
+  local n,full=#s,s;while n>4 and mw(pen,s,size,font)>w do n=n-1;s=S.cut(full,n)end
  end
- pen:text(s,x,y,w,h,size,c,align or "left",F.medium)
+ pen:text(s,x,y,w,h,size,c,align or "left",font)
 end
 -- a label on up to two lines of 15, broken at the space nearest its middle where one line runs past w; a second line still too long is fitted
 local function label2(pen,s,x,y,w,c)
@@ -243,46 +244,47 @@ function W.tab(pen,x,y,t,seconds,f,ic,fx,fy)
  return ow,oh
 end
 local function gold(r,f)if f=="coherency"and r.coherency_share then f="coherency_share"end;return r.top[f]and C.gold or C.value end
--- downs and deaths are never gold
-local plain={downs=true,deaths=true}
+-- downs, deaths and health lost are never gold
+local plain={downs=true,deaths=true,hp_lost=true}
 local function name_colour(r)return r.you and C.gold_hi or r.left and C.muted or C.value end
 local function class_line(r)return r.class..(r.left and " · Left"or "")end
 -- the Support page's figures, worked out further down
 local fig
 local function table_rows(pen,x,y,rows,page)
- local w,h=S.size("squad","table",#rows);box(pen,x,y,w,h,C.frame)
+ local w,h=S.size("squad","table",#rows,false,page);box(pen,x,y,w,h,C.frame)
  local sup=page=="support";local cols=sup and SUP_COLS or COLS
  pen:text("PLAYER",x+30,y+14,200,26,15,C.muted,"left",F.body);pen:text(sup and "SUPPORT"or "COMBAT",x+110,y+14,120,26,15,C.gold_hi,"left",F.body)
- for j,c in ipairs(cols)do local cw=j==1 and 120 or 80;pen:text(c[1]:upper(),x+c[2]-cw,y+14,cw,26,15,C.muted,"right",F.body)end
+ for j,c in ipairs(cols)do local cw=c[4]or j==1 and 120 or 80;pen:text(c[1]:upper(),x+c[2]-cw,y+14,cw,26,15,C.muted,"right",F.body)end
  for i,r in ipairs(rows)do local ry=y+50+(i-1)*58
   pen:rect(x+20,ry,w-40,1,C.rule,1)
   if r.you then pen:rect(x+20,ry+1,w-40,57,C.on,1);pen:rect(x+20,ry+1,4,57,C.gold,2)end
-  pen:text(S.cut(r.name,20),x+30,ry+6,290,26,20,name_colour(r),"left",F.body);pen:text(class_line(r),x+30,ry+31,290,20,15,C.muted,"left",F.medium)
+  fit(pen,S.cut(r.name,20),x+30,ry+6,290,26,20,name_colour(r),"left",F.body);pen:text(class_line(r),x+30,ry+31,290,20,15,C.muted,"left",F.medium)
   if sup then pen:text(fig(r,"coherency"),x+320,ry+4,200,32,26,gold(r,"coherency"),"right",F.title);if r.coherency_share then bar(pen,x+400,ry+40,120,r.coherency_share,r.you and C.gold or C.label)end
   else pen:text(commas(r.damage),x+320,ry+4,200,32,26,gold(r,"damage"),"right",F.title);bar(pen,x+400,ry+40,120,r.share,r.you and C.gold or C.label)end
-  for j=2,#cols do local c=cols[j];pen:text(commas(r[c[3]]),x+c[2]-80,ry,80,58,26,plain[c[3]]and C.value or gold(r,c[3]),"right",F.title)end
+  for j=2,#cols do local c=cols[j];local cw=c[4]or 80;pen:text(commas(r[c[3]]),x+c[2]-cw,ry,cw,58,26,plain[c[3]]and C.value or gold(r,c[3]),"right",F.title)end
  end
  return w,h
 end
 local function cards(pen,x,y,rows,page)
- local w,h=S.size("squad","cards",#rows);local sup=page=="support"
+ local w,h=S.size("squad","cards",#rows,false,page);local sup=page=="support"
  for i,r in ipairs(rows)do local cx=x+(i-1)*240;local cw=230
   box(pen,cx,y,cw,h,r.you and C.gold or C.frame)
-  pen:text(S.cut(r.name,16),cx+16,y+12,cw-32,26,20,name_colour(r),"left",F.body);pen:text(class_line(r),cx+16,y+38,cw-32,20,15,C.muted,"left",F.medium)
+  fit(pen,S.cut(r.name,16),cx+16,y+12,cw-32,26,20,name_colour(r),"left",F.body);pen:text(class_line(r),cx+16,y+38,cw-32,20,15,C.muted,"left",F.medium)
   pen:text(sup and "Time In Coherency"or "Damage",cx+16,y+62,cw-32,20,15,C.muted,"left",F.medium);pen:text(sup and "SUPPORT"or "COMBAT",cx+16,y+62,cw-32,20,13,C.muted,"right",F.body)
   if sup then pen:text(fig(r,"coherency"),cx+16,y+82,cw-32,46,40,gold(r,"coherency"),"left",F.title)
    if r.coherency_share then bar(pen,cx+16,y+134,cw-32,r.coherency_share,r.you and C.gold or C.label);pen:text("With at least one teammate",cx+16,y+144,cw-32,20,15,C.muted,"left",F.medium)end
   else pen:text(commas(r.damage),cx+16,y+82,cw-32,46,40,gold(r,"damage"),"left",F.title)
    bar(pen,cx+16,y+134,cw-32,r.share,r.you and C.gold or C.label)
-   pen:text(string.format("%.0f%% of the squad's damage",100*r.share),cx+16,y+144,cw-32,20,15,C.muted,"left",F.medium)
+   pen:text(string.format("%.0f%% of the team's damage",100*r.share),cx+16,y+144,cw-32,20,15,C.muted,"left",F.medium)
   end
   pen:rect(cx+16,y+172,cw-32,1,C.rule,1)
   for j,f in ipairs(sup and SUP_CARD or CARD)do local ry=y+176+(j-1)*26
-   pen:text(f[1],cx+16,ry,120,26,17,C.label,"left",F.medium);pen:text(commas(r[f[2]]),cx+16,ry,cw-32,26,22,gold(r,f[2]),"right",F.title)
+   pen:text(f[1],cx+16,ry,120,26,17,C.label,"left",F.medium);pen:text(commas(r[f[2]]),cx+16,ry,cw-32,26,22,plain[f[2]]and C.value or gold(r,f[2]),"right",F.title)
   end
-  pen:rect(cx+16,y+258,cw-32,1,C.rule,1)
-  pen:text("Downs",cx+16,y+262,90,26,17,C.label,"left",F.medium);pen:text(commas(r.downs),cx+16,y+262,90,26,22,C.value,"right",F.title)
-  pen:text("Deaths",cx+124,y+262,90,26,17,C.label,"left",F.medium);pen:text(commas(r.deaths),cx+124,y+262,cw-140,26,22,C.value,"right",F.title)
+  -- Support's fourth row puts Downs and Deaths 26 further down
+  local dy=sup and 284 or 258;pen:rect(cx+16,y+dy,cw-32,1,C.rule,1)
+  pen:text("Downs",cx+16,y+dy+4,90,26,17,C.label,"left",F.medium);pen:text(commas(r.downs),cx+16,y+dy+4,90,26,22,C.value,"right",F.title)
+  pen:text("Deaths",cx+124,y+dy+4,90,26,17,C.label,"left",F.medium);pen:text(commas(r.deaths),cx+124,y+dy+4,cw-140,26,22,C.value,"right",F.title)
  end
  return w,h
 end
@@ -297,21 +299,22 @@ local BAR_COLS={{"damage","DAMAGE",455,170},{"boss","BOSS DMG",565,105},{"weak",
 local CARD_ROWS={{"Boss Dmg","boss",176,"small"},{"Weakspots Hit","weak",202,"small"},{"Critical Hits","crit",228,"small"},{"Kills","kills",262},
  {"Horde","lesser",290,"in"},{"Elites","elites",312,"in"},{"Specials","specials",334,"in"},{"Bosses","monst",356,"in"},
  {"Melee Enemies","melee",386,"in"},{"Ranged Enemies","ranged",408,"in"},{"Downs","downs",446,"half"},{"Deaths","deaths",446,"half2"}}
--- the Support page: Revives, Saves and Time In Coherency, then Attacks Blocked and Dodged, then Blitzes and Abilities Used, Downs and Deaths kept at the foot
+-- the Support page: Revives, Saves and Time In Coherency, then Attacks Blocked and Dodged and Health Lost, then Blitzes and Abilities Used, Downs and Deaths kept at the foot
 local SUPPORT_ROWS={{"Revives","revives",176,"small"},{"Saves","saves",202,"small"},{"Time In Coherency","coherency",228,"small"},
- {"Attacks Blocked","blocked",275},{"Attacks Dodged","dodged",303},{"Blitzes Used","blitzes",365},{"Abilities Used","abilities",393},
+ {"Attacks Blocked","blocked",264},{"Attacks Dodged","dodged",290},{"Health Lost","hp_lost",316},{"Blitzes Used","blitzes",365},{"Abilities Used","abilities",393},
  {"Downs","downs",446,"half"},{"Deaths","deaths",446,"half2"}}
-local SUPPORT_COLS={{"revives","REVIVES",395,95},{"saves","SAVES",492.5,95},{"coherency","COHERENCY",590,95},{"blocked","BLOCKED",687.5,95},{"dodged","DODGED",785,95},{"blitzes","BLITZES",882.5,95},{"abilities","ABILITIES",980,95}}
+local SUPPORT_COLS={{"revives","REVIVES",370,75},{"saves","SAVES",435,65},{"coherency","COHERENCY",535,100},{"blocked","BLOCKED",620,85},{"dodged","DODGED",705,85},{"blitzes","BLITZES",780,75},{"abilities","ABILITIES",870,90},{"hp_lost","HEALTH LOST",980,110}}
 -- what each figure counts, shown under the scoreboard while the cursor is over it, one sentence a line
-local TIPS={damage={"Damage","Damage dealt to enemies."},boss={"Boss Damage","Damage dealt to Monstrosities and Captains."},
+local TIPS={damage={"Damage","Damage dealt to enemies.","Overkill is left out."},boss={"Boss Damage","Damage dealt to Monstrosities, Captains and Daemonhosts."},
  weak={"Weakspots","Hits that landed on a weakspot."},crit={"Critical Hits","Hits that were critical."},kills={"Kills","Enemies killed."},
  lesser={"Horde","Horde enemies killed, melee and ranged."},elites={"Elites","Elites killed."},specials={"Specials","Specials killed."},
- monst={"Bosses","Monstrosities and Captains killed."},melee={"Melee Enemies","Horde and elite enemies that fight up close, killed."},
- ranged={"Ranged Enemies","Horde and elite enemies that shoot, killed."},downs={"Downs","Times knocked down."},deaths={"Deaths","Times killed."},
+ monst={"Bosses","Monstrosities, Captains and Daemonhosts killed."},melee={"Melee Enemies","Horde and elite enemies that fight up close, killed."},
+ ranged={"Ranged Enemies","Horde and elite enemies that shoot, killed."},downs={"Downs","Times knocked down.","A down that ended in death is counted as a death."},deaths={"Deaths","Times killed."},
  revives={"Revives","Downed teammates helped back up."},
  saves={"Saves","Teammates pulled up from a ledge, cut out of a net or freed after a respawn.","Killing an enemy that has a teammate pinned counts too."},
- coherency={"Time In Coherency","Time spent in coherency with at least one teammate."},blocked={"Attacks Blocked","Enemy attacks blocked."},
- dodged={"Attacks Dodged","Melee attacks dodged."},
+ coherency={"Time In Coherency","Time spent in coherency with at least one teammate.","A Cyber-Mastiff counts if its Arbitrator's talent says so."},blocked={"Attacks Blocked","Enemy attacks blocked."},
+ dodged={"Attacks Dodged","Enemy attacks dodged up close.","Melee attacks, pounces, grabs and Trapper nets count."},
+ hp_lost={"Health Lost","Health damage taken while standing, not counting Toughness."},
  blitzes={"Blitzes Used","Blitzes used.","A teammate's are worked out from their charges, so they can be slightly off."},
  abilities={"Abilities Used","Combat abilities used.","A teammate's are worked out from their charges, so they can be slightly off."}}
 local EMPTY={}
@@ -327,7 +330,7 @@ local function cut(s,n)
  if cut_n>200 then CUT,cut_n={},0 end
  local by=CUT[n];if not by then by={};CUT[n]=by end;local v=by[s];if not v then v=S.cut(s,n);by[s]=v;cut_n=cut_n+1 end;return v
 end
-local function pct(k)k=math.floor(100*k+.5);local s=PCT[k];if not s then s=string.format("%d%% of the squad's damage",k);PCT[k]=s end;return s end
+local function pct(k)k=math.floor(100*k+.5);local s=PCT[k];if not s then s=string.format("%d%% of the team's damage",k);PCT[k]=s end;return s end
 local CLK,SHARE,clk_n,share_n={}, {},0,0
 local share
 function fig(r,f)
@@ -460,13 +463,13 @@ local function cards_extra(rows,page)
  end
  return w,h
 end
--- a text's words in lines no wider than room, each kept for the next frame
+-- a text's words in lines no wider than room at the caption's own size, whatever the board's, each kept for the next frame
 local WRAP=setmetatable({},{__mode="k"})
 local function wrap(lines,room)
  local kept=WRAP[lines];if kept and kept.room==room then return kept end
  local out={room=room}
  for i=2,#lines do local line
-  for word in lines[i]:gmatch("%S+")do if line and width(line.." "..word,16,F.medium)<=room then line=line.." "..word else if line then out[#out+1]=line end;line=word end end
+  for word in lines[i]:gmatch("%S+")do if line and tw(PEN,line.." "..word,16,F.medium,.55)<=room then line=line.." "..word else if line then out[#out+1]=line end;line=word end end
   if line then out[#out+1]=line end
  end
  WRAP[lines]=out;return out
@@ -481,15 +484,16 @@ local function caption(bw,bh)
  local falls=HR and HR.falls or EMPTY
  if HIT=="downs"or HIT=="deaths"then local list={}
   for _,e in ipairs(falls)do local died=e.outcome~="down"
-   if HIT=="downs"and e.outcome~="direct_death"or HIT=="deaths"and died then local t=HIT=="deaths"and e.died_t or e.t
-    list[#list+1]=(t and S.clock(t).." "or "")..(e.what or "Unknown Cause")..(HIT=="downs"and e.outcome=="down_to_death"and ", then died"or "")end end
+   -- Downs lists what the figure counts: a down that ended in death is under Deaths, with when they went down
+   if HIT=="downs"and e.outcome=="down"or HIT=="deaths"and died then local t=HIT=="deaths"and e.died_t or e.t
+    list[#list+1]=(t and S.clock(t).." "or "")..(e.what or "Unknown Cause")..(HIT=="deaths"and e.outcome=="down_to_death"and e.t and ", downed "..S.clock(e.t)or "")end end
   if #list>0 then lines={TIPS[HIT][1],unpack(list)}elseif CARDS then lines=nil end
  elseif HIT=="revives"then local list={}
   for _,q in ipairs(HR and HR.lifted or EMPTY)do list[#list+1]=q.name..(q.n>1 and " x"..q.n or "")end
   if #list>0 then lines={"Revived",unpack(list)}elseif CARDS then lines=nil end
  end
  if HIT=="coherency"and HR and HR.coherency_share and HR.tracked then
-  lines={"Time In Coherency","The share of their time alive in the mission spent in coherency with at least one teammate.",S.clock(HR.coherency or 0).." of "..S.clock(HR.tracked).."."}
+  lines={"Time In Coherency","The share of their time alive in the mission spent in coherency with at least one teammate.",S.clock(HR.coherency or 0).." of "..S.clock(HR.tracked)..".",TIPS.coherency[3]}
  elseif HIT=="kind"then local d=HR.kind_damage;local sum=0;for _,k in ipairs(KIND)do sum=sum+(d[k]or 0)end
   lines={TIPS[HK]and TIPS[HK][1]or KIND_NAME[HK],math.floor(100*(d[HK]or 0)/math.max(sum,1e-9)+.5).."% of their damage.",commas(HR[HK]or 0).." killed."}end
  if HR and key and lines and lines~=TIPS[HIT]then local all=BUILT[HR]or {};BUILT[HR]=all;if HIT=="kind"then all.kind=all.kind or {};all=all.kind end;all[key]=lines end

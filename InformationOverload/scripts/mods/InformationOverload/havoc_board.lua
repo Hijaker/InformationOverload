@@ -26,6 +26,7 @@ return function(mod, api, ports)
                 times = mod:io_dofile(base .. "mission_times"),
                 identity = mod:io_dofile(base .. "player_identity"),
                 imported = mod:io_dofile(base .. "imported_records"),
+                private = mod:io_dofile(base .. "private_games"),
             }
         end
         local Overview, Records = history_modules.overview, history_modules.records
@@ -38,7 +39,7 @@ return function(mod, api, ports)
         local history = {}
         for _, run in ipairs(tracker.data.run_history or {}) do
             local context = run.context
-            if context and context.mode == "havoc" and context.mission_name == map and Overview.accepted(run) then
+            if context and history_modules.private.mode(context) == "havoc" and context.mission_name == map and Overview.accepted(run) then
                 history[#history + 1] = run
                 result.runs = result.runs + 1
                 local outcome = run.victory and "wins" or "losses"

@@ -27,6 +27,8 @@ return function(mod, protocol)
     local hooked, guarded, registered, blind = false, false, false, false
     -- The hook points the game's code no longer has, once its presence is up, and whether the log has said so.
     local changed, said = nil, false
+    -- The method a teammate's value is read by, when the game's presence entry no longer has it.
+    local unread = nil
     local elapsed = 2
 
     local function copy(t) local out = {}; for k, v in pairs(t) do out[k] = v end; return out end
@@ -48,8 +50,8 @@ return function(mod, protocol)
         end
     end
 
-    local function guard(original, grpc, key_values)
-        if type(key_values) ~= "table" then return original(grpc, key_values) end
+    local function guard(original, grpc, key_values, ...)
+        if type(key_values) ~= "table" then return original(grpc, key_values, ...) end
         local fresh = registering > 0
         local mine, new, says = false, false, false
         for key, value in pairs(key_values) do
@@ -66,22 +68,24 @@ return function(mod, protocol)
             entries[key] = true
             if OURS[key] then if fresh then opened_with[key] = value elseif not pushing then sent[key] = value end end
         end
-        return original(grpc, key_values)
+        return original(grpc, key_values, ...)
     end
 
     local function register(original, grpc, ...)
         registering, entries, opened_with = registering + 1, {}, {}
-        local ok, stream = pcall(original, grpc, ...)
+        local results = {n = 0}
+        local function keep(...) results = {n = select("#", ...), ...} end
+        keep(pcall(original, grpc, ...))
         registering = registering - 1
-        if not ok then error(stream, 0) end
-        opened = stream
-        return stream
+        if not results[1] then error(results[2], 0) end
+        opened = results[2]
+        return unpack(results, 2, results.n)
     end
 
     local function hook_presence(class)
         if hooked or type(class) ~= "table" or type(class.create_key_values) ~= "function" then return end
-        mod:hook(class, "create_key_values", function(original, self, whitelist)
-            local result = original(self, whitelist)
+        mod:hook(class, "create_key_values", function(original, self, whitelist, ...)
+            local result = original(self, whitelist, ...)
             if guarded and type(result) == "table" then
                 for _, key in ipairs(KEYS) do
                     local value = wire[key]
@@ -129,7 +133,7 @@ return function(mod, protocol)
 
     function transport.available() return hooked and guarded and not full end
     function transport.full() return full end
-    function transport.changed() return changed ~= nil end
+    function transport.changed() return changed ~= nil or unread ~= nil end
 
     function transport.publish(next_values)
         local fields = {}
@@ -231,10 +235,13 @@ return function(mod, protocol)
         if not party then return result end
         local myself = party:get_myself()
         local me = myself and myself:account_id()
+        local missing = nil
         for _, member in ipairs(party:all_members() or {}) do
             local id = member:account_id()
             if id and id ~= me then
                 local presence = member:presence()
+                -- without the method every teammate would read as not running I/O with no word why, so it is said as a change in the game's code
+                if presence and not presence._key_value_string then missing = "PresenceEntryImmaterium._key_value_string" end
                 if presence and presence._key_value_string then
                     local first = presence:_key_value_string(KEYS[1])
                     local raw = protocol.join(first, presence:_key_value_string(KEYS[2]))
@@ -242,6 +249,8 @@ return function(mod, protocol)
                 end
             end
         end
+        unread = missing
+        if unread and not said and mod.info then said = true; mod:info("The game's presence code has changed (%s not found), so the Havoc board is off.", unread) end
         return result
     end
 

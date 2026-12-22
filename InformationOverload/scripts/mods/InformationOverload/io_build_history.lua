@@ -1,11 +1,14 @@
 local mod=get_mod("information_overload")
+-- one copy for the page and the loading screen's read-ahead, as io_dofile runs a file again on every call
+if mod.io_build_history then return mod.io_build_history end
 local base="InformationOverload/scripts/mods/InformationOverload/"
 local Tree=mod:io_dofile(base.."talent_tree")
 local Overview=mod:io_dofile(base.."io_overview")
-local K=mod:io_dofile(base.."io_data_career")
 local D=mod:io_dofile(base.."io_view_definitions")
 local Squad=mod:io_dofile(base.."squad_builds")
 local Labels=mod:io_dofile(base.."saved_labels")
+local Names=mod:io_dofile(base.."attribution_blessing_names")
+local Loadouts=mod:io_dofile(base.."operative_loadout")
 local H={}
 -- All, Me and Teammates on the top row, under the Class dropdown
 local AUDIENCES={{"all","All",D.right-250,64},{"me","Me",D.right-178,64},{"team","Teammates",D.right-106,106}}
@@ -21,7 +24,7 @@ local parts=setmetatable({},{__mode="k"})
 H.parts=parts
 
 -- only what the page reads of a build, as a build holds far more than that and the whole squad of every match is kept
-local KEEP={"archetype","blitz","ability","aura","keystone","melee","ranged","melee_perks","ranged_perks","melee_perk_details","ranged_perk_details",
+local KEEP={"archetype","blitz","ability","aura","keystone","melee","ranged","melee_template","ranged_template","melee_perks","ranged_perks","melee_perk_details","ranged_perk_details",
  "melee_blessings","ranged_blessings"}
 for i=1,3 do KEEP[#KEEP+1]="curio_"..i.."_blessings";KEEP[#KEEP+1]="curio_"..i.."_perks"end
 -- A build saved alike in many matches is kept once, and each talent once across builds; its node stays beside its id, as a stat node
@@ -37,11 +40,12 @@ local function compact(snap)
  if type(snap.talents)=="table"then
   talents={};sig[#sig+1]="T"
   for i,t in ipairs(snap.talents)do
-   local id,node=t.id,t.node
-   if not (plain(id) and plain(node))then ok=false end
-   local k=tostring(id)..SEP..tostring(node)
+   -- its saved name tells which slot an Act of Faith filled, whatever language the game is in now
+   local id,node,name=t.id,t.node,t.name
+   if not (plain(id) and plain(node) and plain(name))then ok=false end
+   local k=tostring(id)..SEP..tostring(node)..SEP..tostring(name)
    local kept=ok and talents_kept[k]
-   if not kept then kept={id=id,node=node};if ok then talents_kept[k]=kept end end
+   if not kept then kept={id=id,node=node,name=name};if ok then talents_kept[k]=kept end end
    talents[i]=kept;sig[#sig+1]=k
   end
  end
@@ -122,6 +126,40 @@ function H.data(view,tracker)
  return c
 end
 
+-- The loading screen's read-ahead: the matches of the scope the page opens on, read while more() says there is time into what the page keeps,
+-- so the page finds them read. Each is read ahead once a launch, so a scope the page has left is not read again, and the matches are
+-- picked again only when the history or the scope the page opens on changes; the call that picks them reads none. True once none is left.
+local ahead,picked,unreleased=setmetatable({},{__mode="k"}),setmetatable({},{__mode="k"})
+local function opens_on(d,h)
+ local k,o=mod:get("io_last_scope"),mod:get("pages_open_on");k=type(k)=="table"and k or {}
+ return table.concat({#h,tostring(d.run_sequence),tostring(d.history_policy_revision),tostring(o),tostring(k.mode),tostring(k.patch),tostring(k.all_patches),tostring(k.latest)},"|")
+end
+function H.warm(tracker,more)
+ local d=tracker.data;local h=d and d.run_history;if not h then return true end
+ local p,sig=picked[h],opens_on(d,h)
+ if not p or p.sig~=sig then
+  p={sig=sig,runs=eligible(tracker,Overview.defaults(tracker)),next=0};picked[h]=p
+  return #p.runs==0
+ end
+ local runs=p.runs
+ while p.next<#runs and more()do
+  p.next=p.next+1;local run=runs[p.next]
+  if not ahead[run]then
+   ahead[run]=true
+   if not parts[run]then
+    local ok,read=pcall(read_run,run)
+    unreleased=true
+    if ok then parts[run]=read;for _,e in ipairs(read)do H.build_key(e.snap,Tree.load(e.class,"main"))end end
+   end
+  end
+ end
+ if p.next<#runs then return false end
+ -- the last match file read is let go, not held through the mission
+ local store=unreleased and mod.io_storage;unreleased=nil
+ if store and store.release_details then store:release_details()end
+ p.runs,p.next={},0;return true
+end
+
 -- a match's builds sit side by side in every list made from c.classes, so a match is counted once by the last one counted
 local function credit(t,run)
  if t.last~=run then
@@ -153,8 +191,9 @@ local function choices(text,sep)
  if not known(text)then return end
  if not sep then return Labels.none(text) and {} or {text}end
  local values={}
- for l in (text..sep):gmatch("(.-)"..sep)do
-  l=l:match("^%s*(.-)%s*$")
+ local parts
+ if sep==","then parts=Names(text)else parts={};for l in (text..sep):gmatch("(.-)"..sep)do parts[#parts+1]=l:match("^%s*(.-)%s*$")end end
+ for _,l in ipairs(parts)do
   if not known(l)then return end
   if not Labels.none(l) then values[#values+1]=l end
  end
@@ -249,6 +288,15 @@ end
 -- a weapon's family, its pattern and mark taken off
 function H.short_weapon(l)return l:match("^(.-)%s+[%w%-']+%s+M[kG]%s+%w+$") or l end
 
+-- what a weapon is grouped and filtered by, and its name: its template, which no language or renaming changes, found from the name for a match saved without one
+local function weapon_of(snap,slot)
+ local id,name=snap[slot.."_template"],label(snap[slot])
+ if type(id)~="string" then id=name and (Loadouts.template_of(name) or name) or "" end
+ return id,name
+end
+-- the name each weapon had when it was picked as a filter, for its chip
+local picked_names={}
+
 local FIELDS={"keystone","ability","blitz","aura"}
 -- each saved build read once a session: its nodes on the tree and the key that groups it with builds alike; a build with neither talents nor names has no key
 local info=setmetatable({},{__mode="k"})
@@ -270,8 +318,10 @@ function H.build_key(snap,tree)
  elseif named.keystone or named.ability or named.blitz or named.aura then
   key="n:"..(named.keystone or "").."|"..(named.ability or "").."|"..(named.blitz or "").."|"..(named.aura or "")
  end
- if key then key=key.."|"..(label(snap.melee) or "").."|"..(label(snap.ranged) or "")end
- i={tree=tree,picked=picked,key=key,named=named}
+ i={tree=tree,picked=picked,named=named}
+ i.melee,i.melee_name=weapon_of(snap,"melee")
+ i.ranged,i.ranged_name=weapon_of(snap,"ranged")
+ i.key=key and key.."|"..i.melee.."|"..i.ranged
  info[snap]=i
  return i
 end
@@ -282,7 +332,8 @@ local function by_games(a,b)
  return a.key<b.key
 end
 -- Win Rate ranks by the lowest win rate a build's matches make likely (the Wilson bound at 95%), so a few lucky matches never top many
--- good ones: 4 wins in 5 ranks under 70 in 100.
+-- good ones: 4 wins in 5 ranks under 70 in 100. A build with under five matches, dimmed in the list, comes after every build with five
+-- or more, as the bound alone still puts 4 wins in 4 over 12 in 20.
 local Z=1.96
 function H.low_rate(wins,matches)
  if matches<=0 then return 0 end
@@ -290,6 +341,7 @@ function H.low_rate(wins,matches)
  return (p+z2/(2*matches)-Z*math.sqrt(p*(1-p)/matches+z2/(4*matches*matches)))/(1+z2/matches)
 end
 local function by_rate(a,b)
+ if a.few~=b.few then return b.few end
  if a.low~=b.low then return a.low>b.low end
  if a.rate~=b.rate then return a.rate>b.rate end
  return by_games(a,b)
@@ -312,7 +364,7 @@ local function name_builds(s)
  local by={}
  for _,g in ipairs(s.builds)do
   local n=g.named
-  g.melee,g.ranged=label(g.snap.melee),label(g.snap.ranged)
+  g.melee,g.ranged=s.weapon_names[g.melee_id],s.weapon_names[g.ranged_id]
   g.parts={n.ability or "",n.blitz or "",n.aura or "",g.melee and H.short_weapon(g.melee) or "",g.ranged and H.short_weapon(g.ranged) or ""}
   g.title=n.keystone or "No Keystone"
   g.ks=g.title
@@ -357,8 +409,8 @@ local function count(a,c,state,tree,row)
  for node in pairs(state.talents)do
   if not picked or not picked[node]then return end
  end
- for slot,l in pairs(state.weapons)do
-  if snap[slot]~=l then return end
+ for slot,id in pairs(state.weapons)do
+  if i[slot]~=id then return end
  end
  a.sample[#a.sample+1]=row
  add(a.outcomes,"sample",row.run)
@@ -369,10 +421,14 @@ local function count(a,c,state,tree,row)
  if i.key then
   local g=a.by_key[i.key]
   if not g then
-   g={key=i.key,rows={},picks=0,wins=0,matches=0,me=0,team=0,snap=snap,picked=picked,named=i.named}
+   g={key=i.key,rows={},picks=0,wins=0,matches=0,me=0,team=0,snap=snap,picked=picked,named=i.named,melee_id=i.melee,ranged_id=i.ranged}
    a.by_key[i.key]=g;a.builds[#a.builds+1]=g
   end
   g.rows[#g.rows+1]=row
+  -- the matches come newest first, so a weapon goes by its newest name
+  local names=a.weapon_names
+  if not names[i.melee] then names[i.melee]=i.melee_name end
+  if not names[i.ranged] then names[i.ranged]=i.ranged_name end
   g.picks=g.picks+1
   if row.mine then g.me=g.me+1 else g.team=g.team+1 end
   credit(g,row.run)
@@ -384,7 +440,7 @@ function H.summarize_builds(c,state,tree)
  local rows=c.classes[state.class] or {}
  local a=state.counting
  if not (a and a.tree==tree and a.rows==rows)then
-  a={tree=tree,rows=rows,at=0,sample={},nodes={},outcomes={},builds={},by_key={},covered=0,per={},sets={},n_sets=0}
+  a={tree=tree,rows=rows,at=0,sample={},nodes={},outcomes={},builds={},by_key={},weapon_names={},covered=0,per={},sets={},n_sets=0}
   state.counting=a
  end
  local began=H.clock()
@@ -402,7 +458,7 @@ function H.summarize_builds(c,state,tree)
  local nodes,covered,builds,sample=a.nodes,a.covered,a.builds,a.sample
  for _,g in ipairs(builds)do g.last=nil;g.few=g.matches<5;g.rate=g.matches>0 and g.wins/g.matches or 0;g.low=H.low_rate(g.wins,g.matches)end
  local o=a.outcomes.sample
- local s={tree=tree,nodes=nodes,covered=covered,total=#sample,outcome=o,builds=builds,by_key=a.by_key,distinct=#builds,
+ local s={tree=tree,nodes=nodes,covered=covered,total=#sample,outcome=o,builds=builds,by_key=a.by_key,weapon_names=a.weapon_names,distinct=#builds,
   avg=o and o.matches>0 and o.wins/o.matches or nil,order={},rate={},stats={}}
  for name,t in pairs(nodes)do
   s.rate[name]=covered>0 and t.picks/covered or 0
@@ -453,7 +509,7 @@ local function fold(sec,cap)
  local n=#rows-cap
  local tip={n.." More Choices"}
  for i=cap+1,#rows do
-  if #tip>24 then tip[#tip+1]="And "..(#rows-i+1).." More.";break end
+  if #tip>24 then tip[#tip+1]="And "..(#rows-i+1).." More";break end
   tip[#tip+1]=more_line(rows[i])
  end
  sec.shown,sec.more=shown,{text="+"..n.." More",tip=tip}
@@ -484,7 +540,7 @@ function H.build_detail(g)
   for _,src in ipairs({bless,perks})do
    for _,e in ipairs(src.rows)do rows[#rows+1]={label=e.label,tally=e.tally,of=src.coverage,at=#rows+1}end
   end
-  d.sections[#d.sections+1]={title=slot=="melee" and "Melee" or "Ranged",slot=slot,cap=H.CAPS[slot],weapon=g[slot],raw=g.snap[slot],rows=rows}
+  d.sections[#d.sections+1]={title=slot=="melee" and "Melee" or "Ranged",slot=slot,cap=H.CAPS[slot],weapon=g[slot],id=g[slot.."_id"],rows=rows}
  end
  local sets=summarize(saved,function(snap)
   local v=curio_choices(snap,"_blessings")
@@ -546,7 +602,7 @@ local function chips(view,state)
  end
  table.sort(list,function(a,b)return a[1]<b[1]end)
  for _,f in ipairs({{"melee","Melee"},{"ranged","Ranged"}})do
-  if state.weapons[f[1]] then list[#list+1]={f[2]..": "..state.weapons[f[1]],function()state.weapons[f[1]]=nil end}end
+  if state.weapons[f[1]] then list[#list+1]={f[2]..": "..(picked_names[state.weapons[f[1]]] or state.weapons[f[1]]),function()state.weapons[f[1]]=nil end}end
  end
  local w={}
  for i,chip in ipairs(list)do w[i]=math.min(CHIP_W,view:_w(chip[1],14)+38)end
@@ -560,11 +616,11 @@ local function chips(view,state)
  local out,cx={},CHIP_X
  for i=1,shown do
   local chip=list[i]
-  out[#out+1]={x=cx,w=w[i],text=w[i]>=CHIP_W and D.fit(view,chip[1],14,CHIP_W-38) or chip[1],fn=chip[2],tip={chip[1],"Click To Remove This Filter."}}
+  out[#out+1]={x=cx,w=w[i],text=w[i]>=CHIP_W and D.fit(view,chip[1],14,CHIP_W-38) or chip[1],fn=chip[2],tip={chip[1],"Click to remove this filter."}}
   cx=cx+w[i]+6
  end
  if shown<#list then
-  local tip={(#list-shown).." More Filters"}
+  local tip={(#list-shown)..(#list-shown==1 and " More Filter" or " More Filters")}
   for i=shown+1,#list do tip[#tip+1]=list[i][1]end
   out[#out+1]={x=cx,w=more_w(#list-shown),text="+"..(#list-shown).." More",tip=tip}
  end
@@ -662,7 +718,6 @@ local HEAD_Y=PANE_Y+46
 local HEADS={{sort="games",label="#",x=112,w=24,align="right",hx=102,hw=40,rank=true},{sort="name",label="Build",x=NM_X,w=120,hx=142,hw=182},
  {sort="games",label="Games",x=G_X+G_W-60,w=60,align="right",hx=326,hw=54},{sort="rate",label="Win Rate",x=WR_X,w=WR_W,hx=382,hw=118},
  {sort="run",label="Run By",x=RB_R-80,w=80,align="right",hx=502,hw=110}}
-H.HEADS=HEADS
 local function headings(view,cv,state)
  local C=D.c
  for _,h in ipairs(HEADS)do
@@ -688,7 +743,7 @@ local function list_pane(view,cv,state,s)
  headings(view,cv,state)
  cv.z=6;cv:rect(101,LIST_Y-1,518,1,C.frame)
  local order=ordered(s,state.sort,state.dir)
- if #order==0 then cv:text("No Matching Builds.",D.left,LIST_Y+20,520,22,16,C.muted,"center");return end
+ if #order==0 then cv:text("No Matching Builds",D.left,LIST_Y+20,520,22,16,C.muted,"center");return end
  local avg=s.avg
  view:_scroll_box(cv,state,"list_off",D.left,LIST_Y,520,LIST_H,#order*ROW,function(hit,off)
   local first=math.max(1,math.floor(off/ROW)+1)
@@ -757,7 +812,7 @@ H.TREE={640,PANE_Y+79,320,PANE_H-89}
 local function tree_column(view,cv,state,s,tree,g)
  local C=D.c
  cv.z=6;cv:rect(970,PANE_Y+60,1,PANE_H-66,C.line)
- if not tree then cv:text("No Talent Tree For This Class.",642,PANE_Y+66,320,22,14,C.muted);return end
+ if not tree then cv:text("No Talent Tree For This Class",642,PANE_Y+66,320,22,14,C.muted);return end
  rings_switch(view,cv)
  local lit=g and lit_of(g,tree) or {}
  local opt=s.tree_opt
@@ -813,7 +868,7 @@ local function loadout(view,cv,state,g)
  for i,sec in ipairs(d.sections)do
   header(sec.title,true)
   if sec.weapon then
-   local on=state.weapons[sec.slot]==sec.raw
+   local on=state.weapons[sec.slot]==sec.id
    if not sec.fit then
     sec.fit=D.fit(view,sec.weapon,14,LO_W-12)
     sec.tip_on,sec.tip_off={sec.weapon,"Click to stop filtering by this weapon."},{sec.weapon,"Click to filter by this weapon."}
@@ -821,15 +876,16 @@ local function loadout(view,cv,state,g)
    if on then cv.z=5;cv:rect(LO_X-4,y,LO_W+4,LO.weapon,C.on)end
    cv:text(sec.fit,LO_X,y,LO_W,LO.weapon,14,on and C.gold_hi or C.value)
    view:_hit("base",LO_X-4,y,LO_W+4,LO.weapon,function()
-    state.weapons[sec.slot]=not on and sec.raw or nil
+    state.weapons[sec.slot]=not on and sec.id or nil
+    picked_names[sec.id]=sec.weapon
     return changed(state)
    end,{bg=C.row_h},nil,on and sec.tip_on or sec.tip_off)
    y=y+LO.weapon
   elseif sec.slot then
-   cv:text("No Weapon Saved.",LO_X,y,LO_W,LO.weapon,14,C.muted)
+   cv:text("No Weapon Saved",LO_X,y,LO_W,LO.weapon,14,C.muted)
    y=y+LO.weapon
   end
-  if #sec.shown==0 and not sec.more then cv:text("No Choices Recorded.",LO_X,y,LO_W,LO.row,13,C.muted);y=y+LO.row end
+  if #sec.shown==0 and not sec.more then cv:text("No Choices Recorded",LO_X,y,LO_W,LO.row,13,C.muted);y=y+LO.row end
   for _,r in ipairs(sec.shown)do
    if not r.fit then
     local t=r.tally
@@ -862,7 +918,7 @@ local function detail_pane(view,cv,state,s,tree)
   local f=fitted(view,g)
   cv:text(f.title,646,PANE_Y+6,460,30,20,C.gold)
  else
-  cv:text("No Build Selected.",646,PANE_Y+6,460,30,20,C.gold)
+  cv:text("No Build Selected",646,PANE_Y+6,460,30,20,C.gold)
  end
  cv.z=6;cv:rect(631,PANE_Y+56,658,1,C.line)
  tree_column(view,cv,state,s,tree,g)
@@ -906,4 +962,5 @@ function H.draw(view,cv,_,c,class)
  detail_pane(view,cv,state,s,tree)
 end
 
+mod.io_build_history=H
 return H

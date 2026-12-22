@@ -144,7 +144,7 @@ return function(observer,settings)
   observer:wrap(class,'init',function(func,buff,context,template,...)
    if not enabled then instances[buff]=true;return func(buff,context,template,...)end
    local previous=active_buff
-   if enabled and template and resource_templates[template.name]and (not own_unit or context.unit==own_unit)then active_buff=buff end
+   if type(template)=='table'and resource_templates[template.name]and (not own_unit or type(context)=='table'and context.unit==own_unit)then active_buff=buff end
    local result=pack(func(buff,context,template,...));active_buff=previous
    instances[buff]=true;safe('attach',attach,buff)
    return unpack(result,1,result.n)

@@ -20,7 +20,7 @@ local rows_of,run_patch,best,patch_of=Model.record_rows,Model.run_patch,Model.be
 -- Overall: a tile for each record with what set it, the mission it was set in, which opens it, and its best against each armour type; the three
 -- tiles share their heights so each part lines up across them
 local TW,LH,MH,AH=390,26,100,24
-local function run_of(tracker,id)if id==nil then return end;for _,r in ipairs(tracker.data.run_history or {})do if r.id==id then return r end end end
+local function run_of(tracker,id)if id~=nil then return (Overview.run_by_id(tracker,id))end end
 -- a value over at most two lines, the second cut to fit, with whether it was cut
 local function wrap(view,s,size,w)
  if view:_w(s,size)<=w then return {s}end
@@ -35,7 +35,7 @@ local function wrap(view,s,size,w)
 end
 local function what_of(view,b,every)
  local out={};if not b then return out end
- local src=b.src;for _,r in ipairs({{"Class",CN[src.class]or DASH},{"Weapon",weapon(src.weapon)},{"Enemy",src.enemy and tostring(src.enemy)~=""and E.label(tostring(src.enemy))or nil},{"Patch",every and Patch.display(b.patch)or nil}})do
+ local src=b.src;for _,r in ipairs({{"Class",CN[src.class]or DASH},{"Weapon",weapon(src.weapon)},{"Enemy",src.enemy and tostring(src.enemy)~=""and E.label(tostring(E.now(src.enemy_id,src.enemy)))or nil},{"Patch",every and Patch.name(b.patch)or nil}})do
   if r[2]then local lines,cut=wrap(view,r[2],18,TW-142);out[#out+1]={r[1],lines,cut and r[2]or nil}end end
  if b.metric=="explosive_single_hit"then out[#out+1]={"Basis",{"Single Target"}}end
  return out
@@ -102,9 +102,9 @@ local function damage_cards(view,cv,tracker,rows,det,class,y)
   return y+K.table(view,cv,X,y,W,cols,list)+10
  end
  if det=="enemy"then
-  local hits={};for _,row in ipairs(rows)do if row.aggregate then for enemy,hit in pairs(row.enemy_hits or {})do local old=hits[enemy];local p=run_patch(tracker,rows,hit.run_id)or row.context.patch
+  local hits={};for _,row in ipairs(rows)do if row.aggregate then for saved,hit in pairs(row.enemy_hits or {})do local enemy=E.now(hit.enemy_id,saved);local old=hits[enemy];local p=run_patch(tracker,rows,hit.run_id)or row.context.patch
    if not old or hit.damage>old.damage or hit.damage==old.damage and Patch.older(p,old.patch)then hits[enemy]={damage=hit.damage,weapon=hit.weapon,class=hit.class or row.context.class,run=hit.run_id,patch=p}end end end end
-  local group={};for _,e in pairs(E.catalog())do group[e.label]=e.group end
+  local group=E.groups()
   local by={};for enemy,hit in pairs(hits)do local g=group[enemy]or "other";by[g]=by[g]or {};table.insert(by[g],{e=enemy,hit=hit})end
   local list={}
   for _,g in ipairs(GROUPS)do local items=by[g[1]];if items then table.sort(items,function(a,b)return a.e<b.e end);list[#list+1]={grp=g[2]}

@@ -7,7 +7,6 @@ local PLACEHOLDER={["unavailable"]=true,["unknown blessing"]=true,["unknown perk
 local function trim(s)return s:match("^%s*(.*%S)")or ""end
 -- the longest placeholder, so longer text is never lowered to check
 local LONGEST=16
-function L.placeholder(s)if type(s)~="string"then return false end;s=trim(s);return #s<=LONGEST and PLACEHOLDER[s:lower()]==true end
 -- "None", an empty slot, is a real answer, not a placeholder
 function L.none(s)return type(s)=="string"and trim(s):lower()=="none"end
 function L.known(s)if type(s)~="string"then return false end;s=trim(s);return s~=""and(#s>LONGEST or not PLACEHOLDER[s:lower()])end

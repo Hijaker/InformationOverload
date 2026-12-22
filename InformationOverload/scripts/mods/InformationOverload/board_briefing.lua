@@ -15,9 +15,9 @@ local C={rule=rgba(88,106,89),white=rgba(182,190,170),grey=rgba(117,136,119),bar
 B.C=C
 local MED,REG,BOLD="mono_tide_medium","mono_tide_regular","mono_tide_bold"
 local DASH=Overview.dash
-local MONTHS={"Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"}
 local DIFFS={sedition="Sedition",uprising="Uprising",malice="Malice",heresy="Heresy",damnation="Damnation",auric="Auric"}
-local function day(ts)local _,m,d=tostring(ts or ""):match("^(%d%d%d%d)%-(%d%d)%-(%d%d)");return m and tonumber(d).." "..MONTHS[tonumber(m)]or DASH end
+local Dates,Private=mod:io_dofile(base.."stamp_dates"),mod:io_dofile(base.."private_games")
+local function day(ts)return Dates.day(ts)or DASH end
 function B.diff(c)local l=Overview.diff_label(c);if l:find(" Maelstrom$")then return "Maelstrom"end;return l end
 local cls=Overview.class_name
 local function clear(run,basis)local c=run.context;local t=Times.build({run},c.mode,basis,true)[tostring(c.difficulty)];t=t and t[c.mission_name];if t then return t.completion_time.seconds,t.completion_time.source=="backend"end end
@@ -29,7 +29,7 @@ local timed=B.timed
 function B.best_damage(runs)local top;for _,r in ipairs(runs)do if r.dmg and r.ranked and (not top or r.dmg>top.dmg)then top=r end end;return top end
 -- the player's own useful damage, as Most Damage In A Mission counts it, so none for a match with no squad tally
 local function damage(run)return (Records.run_useful(run))end
-function B.clock(s)s=math.floor(s);return string.format("%d:%02d",math.floor(s/60),s%60)end
+B.clock=Times.clock
 -- a run's clear time as the board writes it, an imported match's estimate with its ~
 function B.time_text(r,s)s=s or r.time;return r.est and Times.estimate_text(s)or B.clock(s)end
 local function num(n)return Overview.commas(math.floor(n+.5))end
@@ -50,8 +50,8 @@ local G,E
 local KIND={special="special",boss="boss",environment="hazard"}
 local OUT={down=true,down_to_death=true,direct_death=true}
 local function events(run)
- local list,p=run.lethality_events,run.incidents and run.incidents.personal
- if not list then if not run.incidents or p and (p.downs or 0)+(p.deaths or 0)>0 then return nil end;return {}end
+ local list=run.lethality_events
+ if not list then return Records.keeps_causes(run)and {}or nil end
  G=G or mod:io_dofile(base.."enemy_grouping");E=E or mod:io_dofile(base.."enemy_catalog");local catalog=E.catalog()
  local out={}
  for _,e in ipairs(list)do if e.personal and OUT[e.outcome]then
@@ -59,16 +59,16 @@ local function events(run)
   local entry=catalog[s.enemy]or {};local group=s.group or entry.group or "unknown"
   if group=="unknown"or s.enemy=="unknown_cause"or tostring(s.label):lower()=="unknown cause"then out[#out+1]={nil,"unknown",e.outcome}
   else local sub=s.subgroup or G.classify(s.enemy,group,entry.horde_type=="ranged"or s.horde_type=="ranged",s.attack_type)
-   out[#out+1]={E.label(E.name(s.label or s.enemy)),KIND[group]or (sub=="ranged"and "ranged"or "melee"),e.outcome}end
+   out[#out+1]={E.label(entry.label or E.name(s.label or s.enemy)),KIND[group]or (sub=="ranged"and "ranged"or "melee"),e.outcome}end
  end end
  return out
 end
 -- a teammate's name cleaned as every other screen's, down the chain past any that clean to nothing
 local function mate_name(p)return Name.person(p,"Steam Name Unavailable")end
--- every counted mission by map, newest first, and each teammate's record with you over all maps; read once per history, with the ids the history ties to a Steam id learned first
+-- every counted mission by map, newest first, private ones left out while they are kept separate, and each teammate's record with you over all maps; read once per history, with the ids the history ties to a Steam id learned first
 function B.index(tracker)
  I.learn(tracker.data);local maps,people={},{}
- for _,run in ipairs(Overview.runs(tracker))do local c=run.context;local key=c.mission_name
+ for _,run in ipairs(Overview.runs(tracker))do local c=run.context;local key=Private.mode(c)~=Private.MODE and c.mission_name
   if key then local l=maps[key];if not l then l={};maps[key]=l end;l[#l+1]=run end
   local slot=run.victory and 1 or 2
   for _,t in ipairs(I.teammates(tracker.data,c))do local x=people[t[1]];if not x then x={0,0};people[t[1]]=x end;x[slot]=x[slot]+1 end
@@ -80,8 +80,8 @@ function B.map(index,key,basis)
  local name,kind,zone=names(key,list[1],index.tracker)
  local m={key=key,type=kind,zone=zone,runs={},won_with={}};m.base,m.desig=B.split(name)
  local byp,mates={},{}
- for _,run in ipairs(list)do local c=run.context;local ev=events(run);local time,backend=clear(run,basis)
-  m.runs[#m.runs+1]={date=day(run.started_at),diff=B.diff(c),cls=cls(c.class),won=run.victory==true,time=time,backend=backend,dmg=damage(run),imported=run.imported~=nil,ranked=Imported.ranked(run),est=Times.estimate(run)~=nil,tracked=ev~=nil,events=ev or {},partial=run.full==false}
+ for _,run in ipairs(list)do local c=run.context;local ev=events(run);local ld,lk=Records.lost_causes(run);local time,backend=clear(run,basis)
+  m.runs[#m.runs+1]={date=day(run.started_at),diff=B.diff(c),cls=cls(c.class),won=run.victory==true,time=time,backend=backend,dmg=damage(run),imported=run.imported~=nil,ranked=Imported.ranked(run),est=Times.estimate(run)~=nil,tracked=ev~=nil,events=ev or {},lost_downs=ld,lost_deaths=lk,partial=run.full==false or run.interrupted==true}
   if run.victory then for _,t in ipairs(I.teammates(index.tracker.data,c))do local k,p=t[1],t[2]
    if not byp[k]then local x={who=mate_name(p),cls=p.class and cls(p.class)or DASH,all=index.people[k]or {0,0}};byp[k]=x;mates[#mates+1]=x end end end
  end
@@ -120,7 +120,8 @@ function B.downs(m)
  for _,r in ipairs(m.runs)do if r.tracked then tracked=tracked+1;for _,e in ipairs(r.events)do ev[#ev+1]=e end end end
  if tracked==0 then return nil end
  local d={tracked=tracked,of=#m.runs}
- if #ev==0 then d.none="Nothing downed you here in "..(tracked==1 and "the tracked run"or "the "..word(tracked).." tracked runs").."."return d end
+ if #ev==0 then local ld,lk=0,0;for _,r in ipairs(m.runs)do ld,lk=ld+(r.lost_downs or 0),lk+(r.lost_deaths or 0)end
+  d.none=ld+lk>0 and Records.lost_line(ld,lk," here")or "Nothing downed you here in "..(tracked==1 and "the tracked run"or "the "..word(tracked).." tracked runs").."."return d end
  local byKind,byLabel,labels,unknown={},{},{},0
  for _,e in ipairs(ev)do if e[1]then byKind[e[2]]=(byKind[e[2]]or 0)+1;local b=byLabel[e[1]];if not b then b={n=0,kind=e[2]};byLabel[e[1]]=b;labels[#labels+1]=e[1]end;b.n=b.n+1 else unknown=unknown+1 end end
  local downs=0;for _,e in ipairs(ev)do if e[3]=="down"then downs=downs+1 end end
@@ -145,7 +146,7 @@ function B.downs(m)
  end
  if #labels>4 then local one=true;for i=5,#labels do if byLabel[labels[i]].n~=1 then one=false end end
   local p={};for i=5,#labels do p[#p+1]=one and labels[i]or labels[i].." "..byLabel[labels[i]].n end
-  d.rest[#d.rest+1]={one and "1 Each:"or "Also",p}
+  d.rest[#d.rest+1]={one and "1 Each:"or "Also:",p}
  end
  if unknown>0 then d.rest[#d.rest+1]={"Unknown Cause "..unknown,{}}end
  if top then d.key=#tied>1 and "Tied Causes"or KINDS[top][3];d.other=other end
@@ -188,9 +189,9 @@ local function flow(segs,w,ms)
  if #cur>0 then lines[#lines+1]=cur end
  return lines
 end
--- the scene's spacing loosens with air, 0 to 1; nrun caps the run list
-function B.layout(m,bd,rows,air,ms,nrun)
- local W,H=B.W,B.H;local ops={};local X,CW=23,458
+-- the scene's spacing loosens with air, 0 to 1; nrun caps the run list, nalso the lines of lesser causes, whose count comes back third
+function B.layout(m,bd,rows,air,ms,nrun,nalso)
+ local W,H=B.W,B.H;local ops={};local also=0;local X,CW=23,458
  local function rect(x,y,w,h,c,z)ops[#ops+1]={r=true,x=x,y=y,w=w,h=h,c=c,z=z or 3}end
  local function text(s,x,y,w,h,size,c,font,align)ops[#ops+1]={s=s,x=x,y=y,w=w,h=h,size=size,c=c,f=font or MED,a=align or "left",z=4}end
  local function outline(x,y,w,h,c)rect(x,y,w,1,c);rect(x,y+h-1,w,1,c);rect(x,y+1,1,h-2,c);rect(x+w-1,y+1,1,h-2,c)end
@@ -274,11 +275,12 @@ function B.layout(m,bd,rows,air,ms,nrun)
    local kx,km=X+CW-kw,ms(d.key,14,MED);rect(kx+10,y+4.5,14,8,C.bar);text(d.key,kx+29,y,km,17,14,C.grey)
    if d.other then local ox=kx+29+km;outline(ox+10,y+4.5,14,8,C.bar);text("Other",ox+29,y,ms("Other",14,MED),17,14,C.grey)end end
   local lw=CW-kw-(kw>0 and 14 or 0);local ry=y
-  -- names are kept whole; a line breaks only after a comma
-  for _,rest in ipairs(d.rest)do local line=rest[1]
-   for i,p in ipairs(rest[2])do local piece=p..(i<#rest[2]and ","or "");local try=line.." "..piece
-    if ms(try,14,MED)>lw and line~=""then text(line,X,ry,lw,17,14,C.grey);ry=ry+17;line=piece else line=try end end
-   text(line,X,ry,lw,17,14,C.grey);ry=ry+17 end
+  -- names are kept whole; a line breaks only after a comma, and causes past the cap are counted
+  for _,rest in ipairs(d.rest)do local all=rest[2];local lines
+   for k=#all,math.min(1,#all),-1 do lines={rest[1]};local n=k<#all and k+1 or k
+    for i=1,n do local piece=i>k and "And "..(#all-k).." More"or all[i]..(i<n and ","or "");local try=lines[#lines].." "..piece;if ms(try,14,MED)>lw then lines[#lines+1]=piece else lines[#lines]=try end end
+    if #lines<=(nalso or #lines)then break end end
+   if #all>0 then also=#lines end;for _,line in ipairs(lines)do text(line,X,ry,lw,17,14,C.grey);ry=ry+17 end end
   return math.max(ry,d.key and y+17 or y)
  end)}end
  local mates=rows.mates and m.won_with
@@ -296,15 +298,17 @@ function B.layout(m,bd,rows,air,ms,nrun)
   rect(0,top,W,2,C.rule,2);rect(0,y-2,W,2,C.rule,2);rect(0,top+2,2,y-top-4,C.rule,2);rect(W-2,top+2,2,y-top-4,C.rule,2)
   y=(gi==#groups and stop or y)+gap
  end
- return ops,y-gap
+ return ops,y-gap,also
 end
--- the loosest spacing that still fits, as the scene's fill() does, and only as many runs as fit when even the tightest does not
+-- the loosest spacing that still fits, as the scene's fill() does, and only as many runs as fit when even the tightest does not; then fewer of the lesser causes, then no teammates
 function B.fit(m,bd,rows,ms)
- local function try(a,n)local ops,h=B.layout(m,bd,rows,a,ms,n);return h<=B.H,ops,h end
+ local also;local function try(a,n)local ops,h,l=B.layout(m,bd,rows,a,ms,n,also);return h<=B.H,ops,h,l end
  local ok,ops=try(1);if ok then return ops end
  local n=#m.runs;local fits,_,h=try(0,n)
  -- a run row is 24 high at the tightest, so the overflow says how many to drop
- if not fits then n=math.max(3,n-math.ceil((h-B.H)/24));while n>3 and not try(0,n)do n=n-1 end end
+ if not fits then n=math.max(3,n-math.ceil((h-B.H)/24));while n>3 and not try(0,n)do n=n-1 end
+  local ok,_,h,l=try(0,n);if not ok and l>1 then also=math.max(1,l-math.ceil((h-B.H)/17));while also>1 and not try(0,n)do also=also-1 end;ok=try(0,n)end
+  if not ok and rows.mates then return B.fit(m,bd,{downs=rows.downs},ms)end end
  local lo,hi=0,1
  for _=1,6 do local mid=(lo+hi)/2;if try(mid,n)then lo=mid else hi=mid end end
  local _,best=try(lo,n);return best

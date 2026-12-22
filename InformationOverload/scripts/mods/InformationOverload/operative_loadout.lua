@@ -2,20 +2,28 @@
 local L={}
 local CAPTURE_SLOTS={{'melee','slot_primary'},{'ranged','slot_secondary'},
  {'curio_1','slot_attachment_1'},{'curio_2','slot_attachment_2'},{'curio_3','slot_attachment_3'}}
-local Items=require("scripts/utilities/items")
-local Master=require("scripts/backend/master_items")
+-- without one of these files names go unknown, and the rest of I/O loads
+local function game(path)local ok,v=pcall(require,path);return ok and type(v)=="table"and v or {}end
+local Items=game("scripts/utilities/items")
+local Master=game("scripts/backend/master_items")
+local told
+-- a name the game's own functions fail to give is no name, told once: it costs no hit its damage
+local function named(fn,...)
+ local ok,v=pcall(fn,...);if ok then return v end
+ if not told then told=true;local mod=get_mod and get_mod("information_overload");if mod and mod.error then mod:error("I/O loadouts: %s",tostring(v))end end
+end
 local function master_items()
  local backend=Managers and Managers.backend
  if not backend or not backend.interfaces or not backend.interfaces.master_data then return end
- return Master.get_cached()
+ return named(Master.get_cached)
 end
-local Parser=require("scripts/ui/views/talent_builder_view/utilities/talent_layout_parser")
+local Parser=game("scripts/ui/views/talent_builder_view/utilities/talent_layout_parser")
 local function valid(s) return type(s)=="string" and s~="" and not s:find("<unlocalized",1,true) end
 -- a description keeps the game's colour codes for the Build page; one that is only codes is no text
 local function shown(s) return valid(s) and valid((s:gsub("{#[^}]*}",""))) and s or nil end
 local function item_name(item)
     if type(item)~="table" then return end
-    local label=Items.display_name(item);return valid(label)and label or nil
+    local label=named(Items.display_name,item);return valid(label)and label or nil
 end
 local function blessings(item,curio)
     if type(item)~="table" or type(item.traits)~="table" then return end
@@ -25,7 +33,7 @@ local function blessings(item,curio)
         local definition=definitions and definitions[trait.id]
         local label=item_name(definition) or "Unknown Blessing"
         if curio and definition and type(trait.rarity)=="number" then
-            local description=shown(Items.trait_description(definition,trait.rarity,trait.value or 0))
+            local description=shown(named(Items.trait_description,definition,trait.rarity,trait.value or 0))
             if description then label=description end
         end
         local tier=not curio and tonumber(trait.rarity)
@@ -40,7 +48,7 @@ local function perks(item,shorten)
         local definition=definitions and definitions[perk.id]
         -- a perk is known by its rarity alone; the game gives it no value of its own
         if definition and type(perk.rarity)=="number"then
-            local label=shown(Items.trait_description(definition,perk.rarity,perk.value))
+            local label=shown(named(Items.trait_description,definition,perk.rarity,perk.value))
             if label then
                 if shorten then
                     local lower=label:lower()
@@ -97,6 +105,17 @@ function L.input_key(profile)
  end
  return table.concat(fields,'|')
 end
+-- what tells one melee weapon from another: its mark, its stats, its blessings and its perks
+function L.melee_key(item)
+ if type(item)~="table"then return end
+ local out={tostring(item.name)}
+ for _,group in ipairs({{"base_stats","name"},{"traits","id"},{"perks","id"}})do
+  local list=type(item[group[1]])=="table"and item[group[1]]or {};local rows={}
+  for _,e in ipairs(list)do rows[#rows+1]=tostring(e[group[2]])..":"..tostring(e.rarity)..":"..tostring(e.value)end
+  table.sort(rows);out[#out+1]=group[1].."="..table.concat(rows,",")
+ end
+ return table.concat(out,"|")
+end
 -- each node kind's saved field, as the talent screen groups them: a small keystone is drawn and named as a keystone
 local FIELD={tactical="blitz",ability="ability",aura="aura",keystone="keystone",keystone_small="keystone"}
 -- an Act of Faith (ability_choice) fills the loadout slot the player set, as CharacterSheet reads target_slot: the talent's own, else the node's chosen choice's, else the node's
@@ -132,6 +151,7 @@ function L.capture(profile)
     local archetype=profile.archetype
     if type(archetype)~="table" then return result end
     if type(archetype.name)=="string" then result.archetype=archetype.name end
+    if not Parser.archetype_layouts then return result end
     local definitions=archetype.talents or {};local selected=profile.selected_nodes or {};local choices, talents, captured={},{},{}
     do
         local layouts=Parser.archetype_layouts(archetype)
@@ -190,7 +210,7 @@ function L.trait_text(trait)
 end
 -- a match saved before blessing ids were kept has only "Wrath IV": the weapon's name gives its family, and that family's blessing of that name is the one
 local NUMERAL={I=1,II=2,III=3,IV=4}
-local weapon_templates,family_traits=nil,{}
+local weapon_templates,family_traits,Names=nil,{},nil
 local function template_of(name)
     if not weapon_templates then
         local definitions=master_items();if not definitions then return end
@@ -205,6 +225,7 @@ local function template_of(name)
     end
     return weapon_templates[name]
 end
+L.template_of=template_of
 local function traits_of(family)
     local found=family_traits[family];if found then return found end
     local definitions=master_items();if not definitions then return end
@@ -219,7 +240,8 @@ function L.blessing_refs(snapshot,slot)
     local saved=snapshot[slot.."_traits"]
     if type(saved)=="table" and #saved>0 then return saved end
     local refs,names={},{}
-    for part in (tostring(snapshot[slot.."_blessings"] or "")..","):gmatch("(.-),") do part=part:match("^%s*(.-)%s*$");if part~="" and part~="None" then names[#names+1]=part end end
+    Names=Names or get_mod("information_overload"):io_dofile("InformationOverload/scripts/mods/InformationOverload/attribution_blessing_names")
+    for _,part in ipairs(Names(snapshot[slot.."_blessings"])) do if part~="None" then names[#names+1]=part end end
     if #names==0 or type(snapshot[slot])~="string" then return refs end
     local template=snapshot[slot.."_template"] or template_of(snapshot[slot])
     local family=type(template)=="string" and template:gsub("_m%d+$","") or nil

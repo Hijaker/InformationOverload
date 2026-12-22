@@ -74,10 +74,21 @@ return function(mod)
  end
  local function faded(c,a,out)out[1],out[2],out[3],out[4]=c[1]*a,c[2],c[3],c[4];return out end
  local tint={0,0,0,0}
- -- a line cut short to its room, as the game cuts one; width in UI units and the font at its unscaled size
- local function crop(r,s,width,size)
-  if s~=""and Renderer.crop_text_width then local ok,t=pcall(Renderer.crop_text_width,r,s,"proxima_nova_bold",size,width);if ok and type(t)=="string"then return t end end
-  return s
+ -- a line's width in pixels, the spaces at its end too
+ local function measure(r,s,size,k)
+  local ok,w,_,_,caret=pcall(Renderer.text_size,r,s,"proxima_nova_bold",size*k)
+  if not ok or type(w)~="number"then return #s*size*k*.5 end
+  local x=caret and Vector3.to_elements and Vector3.to_elements(caret);return type(x)=="number"and x>w and x or w
+ end
+ -- a line cut short to its room, as the game cuts one; width in UI units and the font at its unscaled size. The game cuts to pixels, and adds
+ -- its dots after the cut, so a line they push over is cut again with room for them. id keeps the line until it changes
+ local function crop(r,id,s,width,size,k)
+  if s==""or not Renderer.crop_text_width then return s end
+  local c=state[id];if c and c.s==s and c.w==width and c.k==k then return c.t end
+  local function cut(px)local ok,t=pcall(Renderer.crop_text_width,r,s,"proxima_nova_bold",size,px);return ok and type(t)=="string"and t or s end
+  local px=width*k;local t=cut(px)
+  if measure(r,t,size,k)>px then t=cut(px-measure(r,"...",size,k))end
+  state[id]={s=s,w=width,k=k,t=t};return t
  end
  local function words(r,s,size,x,y,w,c,a,k)
   if a<=0 or s==""then return end
@@ -137,8 +148,9 @@ return function(mod)
   -- the headline, and under it the time left in gold then the card's own words for it, each on one line cut to its room
   local tx=x+19+PIC_W+18;local tw=x+w-(n>1 and 96 or 16)-tx;local sw=x+w-16-tx
   local left=countdown(slide);local body=type(slide.body_text)=="string"and slide.body_text or ""
-  local sub=left and "{#color(199,167,129)}"..left.."{#reset()}"..(body~=""and "  "..crop(renderer,body,sw-90,19)or "")or crop(renderer,body,sw,19)
-  local title=crop(renderer,type(slide.title)=="string"and slide.title or "",tw,24)
+  if left and state.left~=left or state.left_k~=k then state.left,state.left_k,state.left_w=left,k,left and measure(renderer,left.."  ",19,k)/k end
+  local sub=left and "{#color(199,167,129)}"..left.."{#reset()}"..(body~=""and "  "..crop(renderer,"body",body,sw-state.left_w,19,k)or "")or crop(renderer,"body",body,sw,19,k)
+  local title=crop(renderer,"title",type(slide.title)=="string"and slide.title or "",tw,24,k)
   if sub~=""then words(renderer,title,24,tx,y+14,tw,WHITE,a,k);words(renderer,sub,19,tx,y+44,sw,LABEL,a,k)
   else words(renderer,title,24,tx,y+(H-30)/2,tw,WHITE,a,k)end
   -- the arrows, and one tick a slide in a strip along the foot under the words, the one showing filling on the card's clock
